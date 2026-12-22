@@ -15,7 +15,9 @@ adding a command, a store or a harness.
    own queue, without the user relaying anything. Where that is not possible the message waits for
    the recipient's next turn, and the sender is told which of the two happened.
 3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
-   at a time across the machine. A hook refuses a heavy command started outside the gate.
+   at a time across the machine. A hook refuses a heavy command started outside the gate. The gate
+   takes nothing but tests, builds and checks, which it knows by name. A user who lets agents use it
+   without being asked allows what a project's own tests can do.
 4. **Delegation.** A session hands a bounded task, or a question, to another vendor's CLI and gets
    the result back, with a record of what ran.
 5. **Wiring.** One command installs the hooks and the MCP server into each harness it finds, checks
@@ -85,7 +87,8 @@ The previous tool is also called `ork` and stays in daily use until this one cov
 - **One job at a time, in this order:** the gate, presence, mail, delegation. `ork setup` arrives
   with the gate and grows with each job.
 - **Each job switches over in one step.** The previous tool's hooks for a job are removed when this
-  one's go in. Two gates cannot see each other's queue, and two mailboxes split the mail.
+  one's go in. Two gates cannot see each other's queue, and two mailboxes split the mail. For the
+  same reason this hook refuses a heavy command behind the previous `ork gate`.
 - **Nothing is imported.** The two keep their state in different directories.
 
 The binary takes the name `ork` when all four jobs have switched. This section is deleted then.

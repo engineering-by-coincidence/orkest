@@ -5,7 +5,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitCode, ExitStatus};
 use std::time::{Duration, Instant};
 
-use ork_gate::{Gate, Holder, Turn};
+use ork_gate::{Gate, Holder, Kind, Turn};
 
 use crate::commands::home;
 use crate::environment::{Environment, GATE_HELD};
@@ -16,6 +16,14 @@ use crate::output;
 const NOTABLE_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) fn run(command: &[OsString], environment: &Environment) -> Result<ExitCode, Error> {
+    let words: Vec<_> = command
+        .iter()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    if ork_gate::kind(&words) == Kind::Other {
+        // Whoever lets an agent use the gate has not let it run just anything.
+        return Err(Error::NotACheck(line(command)));
+    }
     if environment.gate_held {
         // Part of a command that is already inside. Waiting for itself would never end.
         return execute(command, None);

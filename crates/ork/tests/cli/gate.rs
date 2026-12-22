@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::support::{Running, Sandbox};
+use crate::support::{Invocation, Running, Sandbox};
 
 const SHELL: &str = "/bin/sh";
 
@@ -22,10 +22,17 @@ fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
+/// Puts a script in the gate, which takes it for a check because of its name.
+fn gated(sandbox: &Sandbox, script: &str) -> Invocation {
+    fs::write(sandbox.path("check.sh"), script).expect("the script can be written");
+    sandbox.prepare(&["gate", "--", SHELL, "check.sh"])
+}
+
 /// Starts a second command and waits until it is in the queue. Its notes go to a file, so that
 /// they can be read while it waits.
 fn queue_second(sandbox: &Sandbox) -> Running {
-    let script = "exec \"$0\" gate -- /bin/sh -c 'echo > second' 2> notes";
+    fs::write(sandbox.path("check-2.sh"), "echo > second").expect("the script can be written");
+    let script = "exec \"$0\" gate -- /bin/sh check-2.sh 2> notes";
     let ork = env!("CARGO_BIN_EXE_ork");
     let second = sandbox.program(SHELL, &["-c", script, ork]).start();
     wait_until("the second command to queue", || {
@@ -48,7 +55,7 @@ fn logs(sandbox: &Sandbox) -> Vec<PathBuf> {
 #[test]
 fn the_exit_code_is_the_commands_own() {
     let sandbox = Sandbox::new();
-    let code = |script: &str| sandbox.ork(&["gate", "--", SHELL, "-c", script]).code;
+    let code = |script: &str| gated(&sandbox, script).run().code;
     assert_eq!(code("exit 0"), Some(0));
     assert_eq!(code("exit 3"), Some(3));
     assert_eq!(code("kill -9 $$"), Some(137));
@@ -56,9 +63,30 @@ fn the_exit_code_is_the_commands_own() {
 
 #[test]
 fn a_command_that_does_not_exist_is_reported_as_a_shell_would() {
-    let run = Sandbox::new().ork(&["gate", "--", "no-such-command"]);
+    let run = Sandbox::new().ork(&["gate", "--", "vitest", "run"]);
     assert_eq!(run.code, Some(127));
-    assert!(run.stderr.contains("no-such-command"), "{}", run.stderr);
+    assert!(run.stderr.contains("vitest"), "{}", run.stderr);
+}
+
+#[test]
+fn only_a_check_that_ends_is_let_in() {
+    let sandbox = Sandbox::new();
+    for command in [
+        &[SHELL, "-c", "echo ran"][..],
+        &["/bin/echo", "ran"],
+        &["vitest", "--watch"],
+        &["env", "CI=1", "git", "push"],
+    ] {
+        let arguments = [&["gate", "--"], command].concat();
+        let outside = sandbox.ork(&arguments);
+        let inside = sandbox.prepare(&arguments).env("ORK_GATE_HELD", "1").run();
+        for run in [outside, inside] {
+            assert_eq!(run.code, Some(1), "{command:?}: {}", run.stdout);
+            assert_eq!(run.stdout, "", "{command:?}");
+            assert!(run.stderr.contains(&command.join(" ")), "{}", run.stderr);
+        }
+    }
+    assert!(!sandbox.user_home().join(".ork").exists());
 }
 
 #[test]
@@ -69,8 +97,7 @@ fn a_missing_command_is_a_usage_error() {
 #[test]
 fn output_is_shown_and_kept() {
     let sandbox = Sandbox::new();
-    let run = sandbox
-        .prepare(&["gate", "--", SHELL, "-c", "/bin/cat; echo oops >&2"])
+    let run = gated(&sandbox, "/bin/cat; echo oops >&2")
         .input("typed\n")
         .run();
     assert_eq!(run.stdout, "typed\n");
@@ -87,12 +114,12 @@ fn output_is_shown_and_kept() {
 #[test]
 fn a_second_command_waits_for_the_first() {
     let sandbox = Sandbox::new();
-    let first = sandbox.prepare(&["gate", "--", SHELL, "-c", HOLD]).start();
+    let first = gated(&sandbox, HOLD).start();
     wait_until("the first command", || sandbox.path("started").exists());
 
     let second = queue_second(&sandbox);
     let notes = notes(&sandbox);
-    assert!(notes.starts_with("gate: waiting for \"/bin/sh -c echo > started"));
+    assert!(notes.starts_with("gate: waiting for \"/bin/sh check.sh\" in /"));
     assert!(notes.ends_with(&format!("(process {})\n", first.id())));
     assert!(!sandbox.path("second").exists());
 
@@ -105,10 +132,10 @@ fn a_second_command_waits_for_the_first() {
 #[test]
 fn a_killed_holder_does_not_keep_the_gate_shut() {
     let sandbox = Sandbox::new();
-    let first = sandbox.prepare(&["gate", "--", SHELL, "-c", HOLD]).start();
+    let first = gated(&sandbox, HOLD).start();
     wait_until("the first command", || sandbox.path("started").exists());
     drop(first);
-    let run = sandbox.ork(&["gate", "--", SHELL, "-c", "echo in"]);
+    let run = gated(&sandbox, "echo in").run();
     fs::write(sandbox.path("release"), "").unwrap();
     assert_eq!(run.stdout, "in\n", "{}", run.stderr);
 }
@@ -117,7 +144,7 @@ fn a_killed_holder_does_not_keep_the_gate_shut() {
 fn a_background_process_does_not_keep_the_gate_shut() {
     let sandbox = Sandbox::new();
     // It outlives the time limit of a test, so waiting for it would fail.
-    let run = sandbox.ork(&["gate", "--", SHELL, "-c", "/bin/sleep 12 & echo done"]);
+    let run = gated(&sandbox, "/bin/sleep 12 & echo done").run();
     assert_eq!(run.code, Some(0));
     assert_eq!(run.stdout, "done\n");
 }
@@ -125,8 +152,11 @@ fn a_background_process_does_not_keep_the_gate_shut() {
 #[test]
 fn a_gated_command_can_use_the_gate_itself() {
     let sandbox = Sandbox::new();
+    let script = "exec \"$1\" gate -- /bin/sh check-2.sh";
+    fs::write(sandbox.path("check.sh"), script).unwrap();
+    fs::write(sandbox.path("check-2.sh"), "echo inner").unwrap();
     let ork = env!("CARGO_BIN_EXE_ork");
-    let run = sandbox.ork(&["gate", "--", ork, "gate", "--", SHELL, "-c", "echo inner"]);
+    let run = sandbox.ork(&["gate", "--", SHELL, "check.sh", ork]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(run.stdout, "inner\n");
     assert_eq!(logs(&sandbox).len(), 1);
@@ -137,10 +167,7 @@ fn a_broken_gate_does_not_stop_the_command() {
     let sandbox = Sandbox::new();
     let file = sandbox.path("file");
     fs::write(&file, "").unwrap();
-    let run = sandbox.ork_with(
-        &["gate", "--", SHELL, "-c", "echo ran"],
-        &[("ORK_HOME", file.as_os_str())],
-    );
+    let run = gated(&sandbox, "echo ran").env("ORK_HOME", &file).run();
     assert_eq!(run.code, Some(0));
     assert_eq!(run.stdout, "ran\n");
     assert!(
@@ -165,7 +192,7 @@ fn forbid_writing(sandbox: &Sandbox) {
 fn a_lock_that_can_only_be_read_still_keeps_others_out() {
     let sandbox = Sandbox::new();
     forbid_writing(&sandbox);
-    let first = sandbox.prepare(&["gate", "--", SHELL, "-c", HOLD]).start();
+    let first = gated(&sandbox, HOLD).start();
     wait_until("the first command", || sandbox.path("started").exists());
 
     let second = queue_second(&sandbox);
@@ -187,7 +214,7 @@ fn only_recent_logs_are_kept() {
     for index in 0..45 {
         fs::write(directory.join(format!("{index:012}-1.log")), "").unwrap();
     }
-    let run = sandbox.ork(&["gate", "--", SHELL, "-c", "echo newest"]);
+    let run = gated(&sandbox, "echo newest").run();
     let kept = logs(&sandbox);
     assert_eq!(kept.len(), 40);
     assert!(!directory.join("000000000005-1.log").exists());
