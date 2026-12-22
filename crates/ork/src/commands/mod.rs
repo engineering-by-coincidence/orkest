@@ -3,6 +3,7 @@
 mod gate;
 mod hook;
 mod paths;
+mod setup;
 
 use std::process::ExitCode;
 
@@ -17,8 +18,8 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
     let format = Format::from_json_flag(cli.json);
     match &cli.command {
         Command::Gate { command } => gate::run(command, environment),
-        Command::Hook => {
-            if let Some(answer) = hook::run(environment)? {
+        Command::Hook { harness } => {
+            if let Some(answer) = hook::run(*harness, environment)? {
                 output::json(&answer)?;
             }
             Ok(ExitCode::SUCCESS)
@@ -26,6 +27,20 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
         Command::Paths => {
             output::emit(&paths::run(environment)?, format)?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Setup { check, remove } => {
+            let task = match (check, remove) {
+                (true, _) => setup::Task::Check,
+                (_, true) => setup::Task::Remove,
+                _ => setup::Task::Install,
+            };
+            let report = setup::run(task, environment)?;
+            output::emit(&report, format)?;
+            Ok(if report.is_good {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
         }
     }
 }

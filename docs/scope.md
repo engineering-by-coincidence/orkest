@@ -62,7 +62,8 @@ they offer nothing a command lacks.
 
 ## Harnesses
 
-Presence and mail come first for Claude Code, Codex and OpenCode. `ork run` and `ork consult`
+The gate covers Claude Code, Codex and Antigravity. Presence and mail come first for Claude Code,
+Codex and OpenCode. `ork run` and `ork consult`
 target Codex, Antigravity, Claude Code, OpenCode and Kiro. Another harness is added when someone
 uses it.
 

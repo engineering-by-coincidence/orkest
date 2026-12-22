@@ -21,7 +21,8 @@ fn before_shell(command: &str) -> String {
 }
 
 fn hook(event: &str) -> Run {
-    Sandbox::new().prepare(&["hook"]).input(event).run()
+    let sandbox = Sandbox::new();
+    sandbox.prepare(&["hook", "claude-code"]).input(event).run()
 }
 
 #[test]
@@ -35,6 +36,37 @@ fn a_heavy_command_is_refused_with_what_to_do_instead() {
     assert_eq!(decision["permissionDecision"], "deny");
     let reason = decision["permissionDecisionReason"].as_str().unwrap();
     assert!(reason.contains("`ork gate -- yarn test`"), "{reason}");
+
+    let codex = Sandbox::new()
+        .prepare(&["hook", "codex"])
+        .input(&before_shell("cd web && yarn test | tail -5"))
+        .run();
+    assert_eq!((codex.code, codex.stdout), (Some(0), run.stdout));
+}
+
+#[test]
+fn antigravity_is_answered_in_its_own_words() {
+    let hook = |line: &str| {
+        let event = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": "/work/project",
+            "conversationId": "a3e73e79-0000-4000-8000-000000000000",
+            "stepIdx": 4,
+            "toolCall": { "id": "1", "name": "run_command", "args": { "CommandLine": line } },
+        });
+        let sandbox = Sandbox::new();
+        let hook = sandbox.prepare(&["hook", "antigravity"]);
+        hook.input(&event.to_string()).run()
+    };
+    let refused = hook("yarn test");
+    assert_eq!(refused.code, Some(0), "{}", refused.stderr);
+    let answer: Value = serde_json::from_str(&refused.stdout).unwrap();
+    assert_eq!(answer["decision"], "deny");
+    let reason = answer["reason"].as_str().unwrap();
+    assert!(reason.contains("`ork gate -- yarn test`"), "{reason}");
+
+    let allowed = hook("yarn test src/a.test.ts");
+    assert_eq!((allowed.code, allowed.stdout.as_str()), (Some(0), ""));
 }
 
 #[test]
@@ -45,7 +77,7 @@ fn the_refusal_uses_the_name_ork_was_installed_under() {
     // The second one waits in the queue of another program, where it keeps nobody out of this one.
     for command in ["yarn test", "ork gate --heavy -- yarn test"] {
         let run = sandbox
-            .program(installed.to_str().unwrap(), &["hook"])
+            .program(installed.to_str().unwrap(), &["hook", "claude-code"])
             .input(&before_shell(command))
             .run();
         assert!(
@@ -85,11 +117,12 @@ fn a_failing_hook_never_blocks() {
     let sandbox = Sandbox::new();
     let heavy = before_shell("yarn test");
     for (arguments, event) in [
-        (&["hook"][..], "not json"),
-        (&["hook"], ""),
-        (&["hook", "--unknown"], &heavy),
-        (&["hook", "extra"], &heavy),
-        (&["--unknown", "hook"], &heavy),
+        (&["hook", "codex"][..], "not json"),
+        (&["hook", "codex"], ""),
+        (&["hook"], &heavy),
+        (&["hook", "no-such-harness"], &heavy),
+        (&["hook", "codex", "extra"], &heavy),
+        (&["--unknown", "hook", "codex"], &heavy),
     ] {
         let run = sandbox.prepare(arguments).input(event).run();
         // Code 2 would block the command. This one lets it run.
