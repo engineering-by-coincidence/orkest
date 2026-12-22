@@ -4,6 +4,7 @@ Usage: ork [OPTIONS] <COMMAND>
 
 Commands:
   gate   Run a heavy command when no other one is running
+  hook   Answer a harness hook. Harnesses call this; people do not
   paths  Show where ork keeps its state
   help   Print this message or the help of the given subcommand(s)
 

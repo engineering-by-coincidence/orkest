@@ -28,6 +28,8 @@ pub(crate) enum Command {
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
     },
+    /// Answer a harness hook. Harnesses call this; people do not.
+    Hook,
     /// Show where ork keeps its state.
     Paths,
 }

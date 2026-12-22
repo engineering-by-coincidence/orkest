@@ -18,7 +18,7 @@ input. The fields the gate needs have the same names and meaning as in
 ## Answers
 
 The same as in Claude Code, outcome for outcome: the JSON refusal and exit code 2 stop the command.
-Exit codes 1 and 101, unreadable output and a timeout let it run.
+Exit codes 1 and 101, a signal, unreadable output and a timeout let it run.
 
 The agent sees a refusal after the words `Command blocked by PreToolUse hook:`.
 

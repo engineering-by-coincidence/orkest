@@ -23,26 +23,9 @@ const MAX_ADAPTER_LINES: usize = 2_000;
 
 /// Everything allowed at the repository root.
 const TOP_LEVEL: &[&str] = &[
-    ".cargo",
-    ".editorconfig",
-    ".gitattributes",
-    ".githooks",
-    ".github",
-    ".gitignore",
-    "AGENTS.md",
-    "CLAUDE.md",
-    "Cargo.lock",
-    "Cargo.toml",
-    "LICENSE",
-    "README.md",
-    "adapters",
-    "clippy.toml",
-    "crates",
-    "deny.toml",
-    "docs",
-    "renovate.json",
-    "rust-toolchain.toml",
-    "rustfmt.toml",
+    ".cargo", ".editorconfig", ".gitattributes", ".githooks", ".github", ".gitignore", "AGENTS.md",
+    "CLAUDE.md", "Cargo.lock", "Cargo.toml", "LICENSE", "README.md", "adapters", "clippy.toml",
+    "crates", "deny.toml", "docs", "renovate.json", "rust-toolchain.toml", "rustfmt.toml",
 ];
 
 /// Languages allowed only under adapters, where a host application loads them.
@@ -58,11 +41,7 @@ struct Entry {
 
 pub(crate) fn check(context: &Context) -> bool {
     let list = [
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
+        "ls-files", "--cached", "--others", "--exclude-standard", "-z",
     ];
     let Some(listing) = process::capture(context, "git", &list) else {
         say("structure: git could not list the files");

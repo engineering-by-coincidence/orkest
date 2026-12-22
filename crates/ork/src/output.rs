@@ -29,14 +29,22 @@ pub(crate) fn emit<Report: Serialize + Display>(
     report: &Report,
     format: Format,
 ) -> Result<(), Error> {
-    let mut stdout = io::stdout().lock();
     match format {
-        Format::Text => writeln!(stdout, "{report}")?,
-        Format::Json => {
-            serde_json::to_writer_pretty(&mut stdout, report)?;
-            writeln!(stdout)?;
-        }
+        Format::Text => writeln!(io::stdout().lock(), "{report}")?,
+        Format::Json => json(report)?,
     }
+    Ok(())
+}
+
+/// Writes one value to standard output as JSON.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this module is where reports reach the terminal"
+)]
+pub(crate) fn json(value: &impl Serialize) -> Result<(), Error> {
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer_pretty(&mut stdout, value)?;
+    writeln!(stdout)?;
     Ok(())
 }
 

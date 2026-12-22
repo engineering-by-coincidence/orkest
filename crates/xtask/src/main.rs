@@ -23,6 +23,10 @@ usage: cargo xtask <task>
   setup            point git at the hooks in .githooks
   hook <name> ...  run one git hook; the scripts in .githooks call this";
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the arguments are read here and passed down"
+)]
 fn main() -> ExitCode {
     let context = Context::capture();
     let arguments: Vec<String> = std::env::args().skip(1).collect();

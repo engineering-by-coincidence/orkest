@@ -11,13 +11,14 @@ pub(crate) enum Error {
     Encode(serde_json::Error),
     Write(io::Error),
     Run(String, io::Error),
+    Event(serde_json::Error),
 }
 
 impl Error {
     /// True when whoever was reading the output went away, which is not a failure.
     pub(crate) fn is_closed_pipe(&self) -> bool {
         let kind = match self {
-            Self::Home(_) | Self::Run(..) => None,
+            Self::Home(_) | Self::Run(..) | Self::Event(_) => None,
             Self::Encode(error) => error.io_error_kind(),
             Self::Write(error) => Some(error.kind()),
         };
@@ -31,6 +32,7 @@ impl fmt::Display for Error {
             Self::Home(error) => error.fmt(formatter),
             Self::Encode(error) => write!(formatter, "could not encode the report: {error}"),
             Self::Write(error) => write!(formatter, "could not write the report: {error}"),
+            Self::Event(error) => write!(formatter, "could not read the hook event: {error}"),
             Self::Run(command, error) => write!(formatter, "could not run {command}: {error}"),
         }
     }
