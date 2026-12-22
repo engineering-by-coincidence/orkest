@@ -15,3 +15,4 @@ cargo run -p ork -- paths
 ```
 
 [AGENTS.md](AGENTS.md) has the layout and the rules every change follows.
+[docs/scope.md](docs/scope.md) says what `ork` does and what it leaves out.

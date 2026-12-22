@@ -59,3 +59,5 @@ one is a commit of its own that says why.
   licence, declare it once in `[workspace.dependencies]`, and make `cargo xtask check --full` pass.
   Allowing a new licence in `deny.toml` is a separate decision.
 - **Delete before adding.** A command or module nobody uses is removed, not kept.
+- **Scope.** [docs/scope.md](docs/scope.md) lists what `ork` does and what it deliberately does
+  not. A change that adds a command, a store or a harness changes that file first.
