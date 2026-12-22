@@ -75,7 +75,8 @@ Seen in interactive sessions, with a stand-in for the model.
 This was seen with `codex sandbox`, which runs one command there and asks no model, in the mode
 `workspace-write`. The command could read the user's home but write in few places. It could lock a
 file that it might only read, and that lock counted on both sides of the sandbox. It could ask with
-`kill(pid, 0)` whether a process exists, also one that it might not signal.
+`kill(pid, 0)` whether a process exists, also one that it might not signal. Hooks run outside the
+sandbox: with that mode set, one could write to a directory that a command could not.
 
 ## What follows for ork
 
@@ -92,5 +93,5 @@ file that it might only read, and that lock counted on both sides of the sandbox
 
 ## Not tested
 
-Whether hooks run inside the sandbox, sub-agents, commands in the background, two hooks that disagree,
-and the desktop app. The answers above were seen in headless runs (`codex exec`).
+Sub-agents, commands in the background, two hooks that disagree, and the desktop app. The answers
+above were seen in headless runs (`codex exec`).
