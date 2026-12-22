@@ -2,9 +2,9 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,7 +19,7 @@ pub(crate) struct Sandbox {
     root: PathBuf,
 }
 
-/// What one run of the binary produced.
+/// What one run of a program produced.
 pub(crate) struct Run {
     pub(crate) code: Option<i32>,
     pub(crate) stdout: String,
@@ -52,23 +52,40 @@ impl Sandbox {
 
     /// Runs the binary with only the sandbox's own environment.
     pub(crate) fn ork(&self, arguments: &[&str]) -> Run {
-        self.ork_with(arguments, &[])
+        self.prepare(arguments).run()
     }
 
     /// Runs the binary with extra environment variables.
     pub(crate) fn ork_with(&self, arguments: &[&str], variables: &[(&str, &OsStr)]) -> Run {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ork"));
+        variables
+            .iter()
+            .fold(self.prepare(arguments), |invocation, (name, value)| {
+                invocation.env(name, value)
+            })
+            .run()
+    }
+
+    /// The binary, for a test that sets up more than its arguments.
+    pub(crate) fn prepare(&self, arguments: &[&str]) -> Invocation {
+        self.program(env!("CARGO_BIN_EXE_ork"), arguments)
+    }
+
+    /// Another program, named by its full path, in the same environment as the binary.
+    pub(crate) fn program(&self, path: &str, arguments: &[&str]) -> Invocation {
+        let mut command = Command::new(path);
         command
             .args(arguments)
             .current_dir(&self.root)
             .env_clear()
             .env("HOME", self.user_home())
             .env("PATH", self.root.join("bin"))
-            .envs(variables.iter().copied())
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        finish(command)
+        Invocation {
+            command,
+            input: Vec::new(),
+        }
     }
 }
 
@@ -78,25 +95,88 @@ impl Drop for Sandbox {
     }
 }
 
-fn finish(mut command: Command) -> Run {
-    let mut child = command.spawn().expect("the binary starts");
-    let stdout = reader(child.stdout.take());
-    let stderr = reader(child.stderr.take());
-    let deadline = Instant::now() + TIME_LIMIT;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("the binary can be waited for") {
-            break status;
+/// A program that is ready to run.
+pub(crate) struct Invocation {
+    command: Command,
+    input: Vec<u8>,
+}
+
+impl Invocation {
+    pub(crate) fn env(mut self, name: &str, value: impl AsRef<OsStr>) -> Self {
+        self.command.env(name, value);
+        self
+    }
+
+    pub(crate) fn without(mut self, name: &str) -> Self {
+        self.command.env_remove(name);
+        self
+    }
+
+    /// What the program reads on its standard input, which then ends.
+    pub(crate) fn input(mut self, text: &str) -> Self {
+        text.as_bytes().clone_into(&mut self.input);
+        self
+    }
+
+    pub(crate) fn run(self) -> Run {
+        self.start().finish()
+    }
+
+    /// Starts the program and returns at once, so that a test can have several running.
+    pub(crate) fn start(mut self) -> Running {
+        let mut child = Reaped(self.command.spawn().expect("the program starts"));
+        if let Some(mut stdin) = child.0.stdin.take() {
+            // A program that exits without reading its input has not failed.
+            thread::spawn(move || stdin.write_all(&self.input));
         }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            panic!("the binary was still running after {TIME_LIMIT:?}");
+        Running {
+            stdout: reader(child.0.stdout.take()),
+            stderr: reader(child.0.stderr.take()),
+            child,
         }
-        thread::sleep(Duration::from_millis(2));
-    };
-    Run {
-        code: status.code(),
-        stdout: stdout.join().expect("standard output is readable"),
-        stderr: stderr.join().expect("standard error is readable"),
+    }
+}
+
+/// A program that was started. Dropping it stops it.
+pub(crate) struct Running {
+    child: Reaped,
+    stdout: thread::JoinHandle<String>,
+    stderr: thread::JoinHandle<String>,
+}
+
+impl Running {
+    pub(crate) fn id(&self) -> u32 {
+        self.child.0.id()
+    }
+
+    pub(crate) fn finish(mut self) -> Run {
+        let deadline = Instant::now() + TIME_LIMIT;
+        let status = loop {
+            let status = self.child.0.try_wait();
+            if let Some(status) = status.expect("the program can be waited for") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the program was still running after {TIME_LIMIT:?}"
+            );
+            thread::sleep(Duration::from_millis(2));
+        };
+        Run {
+            code: status.code(),
+            stdout: self.stdout.join().expect("standard output is readable"),
+            stderr: self.stderr.join().expect("standard error is readable"),
+        }
+    }
+}
+
+/// A child process that never outlives its test.
+struct Reaped(Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -127,7 +207,8 @@ pub(crate) fn assert_snapshot(name: &str, actual: &str) {
         fs::write(&path, actual).expect("the snapshot can be written");
         return;
     }
-    let expected = fs::read_to_string(&path).unwrap_or_default();
+    let expected = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{name}: {error}; to create it, run: cargo xtask bless"));
     assert_eq!(
         actual, expected,
         "{name} changed; read the diff, then run: cargo xtask bless"
