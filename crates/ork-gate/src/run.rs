@@ -32,9 +32,7 @@ pub fn run(
 ) -> io::Result<ExitStatus> {
     let copy = || log.map(|log| log.file.try_clone()).transpose();
     let (stdout_log, stderr_log) = (copy()?, copy()?);
-    let mut child = Command::new("/usr/bin/nice")
-        .args(["-n", NICENESS])
-        .args(command)
+    let mut child = at_low_priority(command)
         .env(variable.0, variable.1)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -56,6 +54,27 @@ pub fn run(
         let _ = finished.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     }
     Ok(status)
+}
+
+/// Some sandboxes forbid a change of priority, and nice then complains on every run. So it is
+/// tried first on a command that does nothing. Both programs report a missing command as 127.
+fn at_low_priority(command: &[OsString]) -> Command {
+    let nice = || {
+        let mut nice = Command::new("/usr/bin/nice");
+        nice.args(["-n", NICENESS]);
+        nice
+    };
+    let is_allowed = nice()
+        .arg("/usr/bin/true")
+        .output()
+        .is_ok_and(|trial| trial.status.success() && trial.stderr.is_empty());
+    let mut runner = if is_allowed {
+        nice()
+    } else {
+        Command::new("/usr/bin/env")
+    };
+    runner.args(command);
+    runner
 }
 
 /// Copies output as it comes. It keeps reading after the terminal has gone away, so that the

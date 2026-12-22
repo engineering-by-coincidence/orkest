@@ -1,11 +1,12 @@
 //! ork gate.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::support::Sandbox;
+use crate::support::{Running, Sandbox};
 
 const SHELL: &str = "/bin/sh";
 
@@ -19,6 +20,22 @@ fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "waited too long for {what}");
         thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// Starts a second command and waits until it is in the queue. Its notes go to a file, so that
+/// they can be read while it waits.
+fn queue_second(sandbox: &Sandbox) -> Running {
+    let script = "exec \"$0\" gate -- /bin/sh -c 'echo > second' 2> notes";
+    let ork = env!("CARGO_BIN_EXE_ork");
+    let second = sandbox.program(SHELL, &["-c", script, ork]).start();
+    wait_until("the second command to queue", || {
+        notes(sandbox).ends_with('\n')
+    });
+    second
+}
+
+fn notes(sandbox: &Sandbox) -> String {
+    fs::read_to_string(sandbox.path("notes")).unwrap_or_default()
 }
 
 fn logs(sandbox: &Sandbox) -> Vec<PathBuf> {
@@ -73,14 +90,10 @@ fn a_second_command_waits_for_the_first() {
     let first = sandbox.prepare(&["gate", "--", SHELL, "-c", HOLD]).start();
     wait_until("the first command", || sandbox.path("started").exists());
 
-    // The notes go to a file so that they can be read while the command waits.
-    let script = "exec \"$0\" gate -- /bin/sh -c 'echo > second' 2> notes";
-    let ork = env!("CARGO_BIN_EXE_ork");
-    let second = sandbox.program(SHELL, &["-c", script, ork]).start();
-    let notes = || fs::read_to_string(sandbox.path("notes")).unwrap_or_default();
-    wait_until("the second command to queue", || notes().ends_with(")\n"));
-    assert!(notes().contains("gate: waiting for \"/bin/sh -c echo > started"));
-    assert!(notes().contains(&format!("(process {})", first.id())));
+    let second = queue_second(&sandbox);
+    let notes = notes(&sandbox);
+    assert!(notes.starts_with("gate: waiting for \"/bin/sh -c echo > started"));
+    assert!(notes.ends_with(&format!("(process {})\n", first.id())));
     assert!(!sandbox.path("second").exists());
 
     fs::write(sandbox.path("release"), "").unwrap();
@@ -135,6 +148,35 @@ fn a_broken_gate_does_not_stop_the_command() {
         "{}",
         run.stderr
     );
+}
+
+/// Leaves the gate of the sandbox as a command sees it whose own sandbox forbids writing there.
+fn forbid_writing(sandbox: &Sandbox) {
+    let gate = sandbox.user_home().join(".ork/gate");
+    fs::create_dir_all(&gate).expect("the gate's directory can be created");
+    fs::write(gate.join("lock"), "").expect("the lock file can be created");
+    for (path, mode) in [(gate.join("lock"), 0o400), (gate, 0o500)] {
+        fs::set_permissions(path, PermissionsExt::from_mode(mode))
+            .expect("the permissions can be changed");
+    }
+}
+
+#[test]
+fn a_lock_that_can_only_be_read_still_keeps_others_out() {
+    let sandbox = Sandbox::new();
+    forbid_writing(&sandbox);
+    let first = sandbox.prepare(&["gate", "--", SHELL, "-c", HOLD]).start();
+    wait_until("the first command", || sandbox.path("started").exists());
+
+    let second = queue_second(&sandbox);
+    assert_eq!(notes(&sandbox), "gate: waiting for another command\n");
+    assert!(!sandbox.path("second").exists());
+
+    fs::write(sandbox.path("release"), "").unwrap();
+    let first = first.finish();
+    assert_eq!((first.code, first.stderr.as_str()), (Some(0), ""));
+    assert_eq!(second.finish().code, Some(0));
+    assert!(sandbox.path("second").exists());
 }
 
 #[test]
