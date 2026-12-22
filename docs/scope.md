@@ -7,12 +7,13 @@ adding a command, a store or a harness.
 ## What ork does
 
 1. **Presence.** Every agent session on the machine is known by name, with its harness, account,
-   project and worktree, whether it is working or idle, and a one-line caption of what it is
+   project and worktree, whether it is working, idle or gone, and a one-line caption of what it is
    doing. A session registers through its harness's hooks, however it was started. A session that
    starts in a worktree where another is already working is told so.
 2. **Mail.** A session sends a message to another session, or to every session in a project,
-   whatever harness or account either runs under. The message reaches an idle recipient without
-   the user relaying it.
+   whatever harness or account either runs under. An idle recipient is woken through its harness's
+   own queue, without the user relaying anything. Where that is not possible the message waits for
+   the recipient's next turn, and the sender is told which of the two happened.
 3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
    at a time across the machine. A hook refuses a heavy command started outside the gate.
 4. **Delegation.** A session hands a bounded task, or a question, to another vendor's CLI and gets
@@ -32,7 +33,7 @@ adding a command, a store or a harness.
 | `ork mail`         | Send, read, wait for and acknowledge mail.                                       |
 | `ork gate`         | Run a heavy command when the gate is free.                                       |
 | `ork run`          | Run a bounded task on another harness and model; follow it or steer it.          |
-| `ork consult`      | Ask another model for a review or an investigation. It cannot edit.              |
+| `ork consult`      | Ask another model for a review or an investigation, in its CLI's no-write mode.  |
 | `ork models`       | List the exact model identifiers each installed CLI offers.                      |
 | `ork paths`        | Show where `ork` keeps its state.                                                |
 
@@ -41,8 +42,12 @@ they offer nothing a command lacks.
 
 ## Rules that keep it small
 
-- **State is derived where it can be.** Whether a session is working, idle or waiting comes from
-  its hook events. Who shares a worktree comes from presence. Agents report neither.
+- **State is derived, not reported.** Working and idle come from hook events. Gone comes from
+  checking that the session's process is alive, because a killed session sends no last event. Who
+  shares a worktree comes from presence. Agents report none of it. "Waiting for the user" is shown
+  only for a harness that says so itself; a question asked in plain text looks the same as idle.
+- **A failing hook never stops an agent.** If `ork hook` breaks or runs out of time, the harness
+  carries on as if it had not been called. Refusing a heavy command is an answer, not a failure.
 - **A coordinator is a session, not a subsystem.** It reads `ork status` and sends mail like any
   other session.
 - **Stores prune themselves.** Each store drops what has expired when it writes. There is no
@@ -57,7 +62,33 @@ they offer nothing a command lacks.
 
 Presence and mail come first for Claude Code, Codex and OpenCode. `ork run` and `ork consult`
 target Codex, Antigravity, Claude Code, OpenCode and Kiro. Another harness is added when someone
-uses it, and its contract is written down before its code.
+uses it.
+
+A harness's contract is a page under `docs/`, written before its code. It states, from a test
+against the real CLI:
+
+- which hook events it sends, and which it skips when a session is interrupted or killed;
+- how an idle session is woken. The three above each take a message from another process into the
+  session's own queue: Claude Code through a local socket, Codex through its app server, OpenCode
+  through its API. None of them needs a terminal multiplexer;
+- how its no-write mode is switched on, with an attempted write that was refused. `ork consult`
+  does not offer a CLI until this is shown;
+- which account a child process runs under. `ork run` and `ork consult` say which one they used
+  and never switch it on their own.
+
+## Replacing the previous tool
+
+The previous tool is also called `ork` and stays in daily use until this one covers it.
+
+- **A temporary name.** This binary is installed as `ork2` until the switch. Hooks and messages use
+  the name it was installed under, so an agent is never told to run the other one.
+- **One job at a time, in this order:** the gate, presence, mail, delegation. `ork setup` arrives
+  with the gate and grows with each job.
+- **Each job switches over in one step.** The previous tool's hooks for a job are removed when this
+  one's go in. Two gates cannot see each other's queue, and two mailboxes split the mail.
+- **Nothing is imported.** The two keep their state in different directories.
+
+The binary takes the name `ork` when all four jobs have switched. This section is deleted then.
 
 ## What ork does not do
 
