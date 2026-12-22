@@ -4,6 +4,13 @@
 # Share the agent instructions even where a machine-wide ignore hides AGENTS.md.
 !AGENTS.md
 
+# Folders that agent harnesses write in a checkout. Shared instructions belong in AGENTS.md.
+.claude/
+.codex/
+.gemini/
+.kiro/
+.opencode/
+
 .DS_Store
 .env
 .env.*
