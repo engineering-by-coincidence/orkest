@@ -13,6 +13,7 @@ allow-unwrap-in-tests = true
 # The process environment and the terminal are read and written in one place per
 # binary, so every other function can be tested without touching globals.
 disallowed-methods = [
+    { path = "std::env::current_dir", reason = "capture the environment once at the edge and pass it down" },
     { path = "std::env::home_dir", reason = "capture the environment once at the edge and pass it down" },
     { path = "std::env::var", reason = "capture the environment once at the edge and pass it down" },
     { path = "std::env::var_os", reason = "capture the environment once at the edge and pass it down" },

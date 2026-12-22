@@ -133,7 +133,16 @@ name = "ork"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "ork-gate",
  "ork-home",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ork-gate"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
 ]
