@@ -3,6 +3,13 @@
 What `ork` relies on in Claude Code. Each statement was seen in a run of the real CLI, version
 2.1.355 on macOS, unless it says otherwise. Test again before relying on something not listed.
 
+## Where hooks are
+
+In `settings.json`, in the home of an account: `~/.claude`, or the directory that
+`CLAUDE_CONFIG_DIR` names. An open session picks up a changed hook within seconds. That was seen in
+a headless run, with the hook in the settings of a project. `"disableAllHooks": true` in the same
+file switches every hook off.
+
 ## Before a shell command
 
 A `PreToolUse` hook with the matcher `Bash` runs once before each shell command. It gets one JSON

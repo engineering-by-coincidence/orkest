@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 
 use clap::{Parser, Subcommand};
+use ork_harness::Harness;
 
 /// Upper bound on top-level commands. Raising it is a change of its own.
 #[cfg(test)]
@@ -29,9 +30,32 @@ pub(crate) enum Command {
         command: Vec<OsString>,
     },
     /// Answer a harness hook. Harnesses call this; people do not.
-    Hook,
+    Hook {
+        /// The harness that calls: claude-code, codex or antigravity.
+        #[arg(value_parser = harness)]
+        harness: Harness,
+    },
     /// Show where ork keeps its state.
     Paths,
+    /// Install the hook in every harness on this machine.
+    Setup {
+        /// Change nothing, and fail if a hook is missing or will not run.
+        #[arg(long, conflicts_with = "remove")]
+        check: bool,
+        /// Take the hook out again.
+        #[arg(long)]
+        remove: bool,
+    },
+}
+
+fn harness(name: &str) -> Result<Harness, String> {
+    let mut all = Harness::ALL.into_iter();
+    all.find(|harness| harness.name() == name).ok_or_else(|| {
+        format!(
+            "the harnesses are {}",
+            Harness::ALL.map(Harness::name).join(", ")
+        )
+    })
 }
 
 #[cfg(test)]

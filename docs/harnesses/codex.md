@@ -22,14 +22,25 @@ Exit codes 1 and 101, a signal, unreadable output and a timeout let it run.
 
 The agent sees a refusal after the words `Command blocked by PreToolUse hook:`.
 
+## Where hooks are
+
+In `hooks.json` in `~/.codex`, or in the directory that `CODEX_HOME` names, in the form that Claude
+Code uses. `hooks = false` under `[features]` in `config.toml` switches all of them off. They are on
+without that line.
+
 ## Trust
 
-Codex runs a hook only after the user has trusted it. The tests used
-`--dangerously-bypass-hook-trust`, so the steps below come from the previous tool's code and
-have not been tested here:
+Codex runs a hook only after the user has trusted it, which they do in Codex, under `/hooks`. The
+runs above used `--dangerously-bypass-hook-trust` instead.
 
-- Codex stores a hash with its trust, so a hook whose definition changes has to be trusted again.
-- The user grants trust in Codex, under `/hooks`.
+- **Trust belongs to a place in the file:** the event, the number of the group and the number of the
+  hook in it. When a group goes, those after it move up and lose their trust. An empty group,
+  `{"hooks": []}`, keeps their places.
+- **Trust belongs to a definition.** Another command, matcher or timeout has to be trusted again.
+- **Codex says what it trusts.** `codex app-server --stdio` takes one JSON object per line:
+  `initialize`, then the notification `initialized`, then `hooks/list` with the parameter `cwds`. For
+  each hook it answers with `command`, `enabled` and a `trustStatus` of `trusted`, `untrusted` or
+  `modified`. It lists none when hooks are off. This took 0.03 seconds and asked no model.
 
 ## What follows for ork
 
@@ -37,8 +48,10 @@ have not been tested here:
 - The hook definition `ork setup` writes for Codex stays the same from release to release. Anything
   that varies belongs in the binary, or every update would switch the gate off until the user
   trusted it again.
+- `ork setup` puts its hook where the one it replaces was, and leaves an empty group when it takes
+  one out that others follow.
 - `ork setup` reports a Codex hook that is installed but not trusted. It looks installed and does
-  nothing.
+  nothing. Trusting it is left to the user.
 
 ## Not tested
 

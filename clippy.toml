@@ -15,6 +15,7 @@ allow-unwrap-in-tests = true
 disallowed-methods = [
     { path = "std::env::args", reason = "capture the environment once at the edge and pass it down" },
     { path = "std::env::args_os", reason = "capture the environment once at the edge and pass it down" },
+    { path = "std::env::current_exe", reason = "capture the environment once at the edge and pass it down" },
     { path = "std::env::current_dir", reason = "capture the environment once at the edge and pass it down" },
     { path = "std::env::home_dir", reason = "capture the environment once at the edge and pass it down" },
     { path = "std::env::var", reason = "capture the environment once at the edge and pass it down" },

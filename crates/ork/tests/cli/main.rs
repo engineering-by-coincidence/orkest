@@ -12,4 +12,5 @@ mod help;
 mod hook;
 mod paths;
 mod sandbox;
+mod setup;
 mod support;
