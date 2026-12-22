@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::kind::Kind;
+
 /// With more files than this, a run that names its files is as heavy as a whole one.
 const MANY_FILES: usize = 10;
 
@@ -11,10 +13,13 @@ pub(crate) const TOOLS: &[&str] = &[
     "webpack",
 ];
 
+/// Programs that only ever check, and quickly.
+pub(crate) const QUICK_TOOLS: &[&str] = &["mypy", "oxlint", "prettier", "pyright", "ruff"];
+
 /// Options that only ask for information.
-pub(crate) const INFORMATION: &[&str] = &[
-    "--help", "--init", "--list", "--listTests", "--print-config", "--showConfig", "--version",
-    "-V", "-h", "-v",
+const INFORMATION: &[&str] = &[
+    "--collect-only", "--help", "--init", "--list", "--listTests", "--print-config",
+    "--showConfig", "--version", "-V", "-h",
 ];
 /// Options that narrow a test run to what changed or to a pattern.
 const NARROWING: &[&str] = &[
@@ -53,77 +58,101 @@ const CARGO_PARTS: &[&str] = &[
     "--bin", "--doc", "--example", "--lib", "--package", "--test", "-p",
 ];
 
-pub(crate) fn python(module: &str, arguments: &[String]) -> bool {
-    match module {
-        "pytest" => {
-            !has(arguments, &["--collect-only", "--help", "--version", "-h"])
-                && is_whole(arguments, PYTEST_VALUES)
-        }
+/// Heavy or light, for a check that runs to its end.
+pub(crate) fn judge(arguments: &[String], is_check: bool, is_whole: bool) -> Kind {
+    if !is_check || is_endless(arguments) {
+        Kind::Other
+    } else if is_whole && !has(arguments, INFORMATION) {
+        Kind::Heavy
+    } else {
+        Kind::Light
+    }
+}
+
+pub(crate) fn python(module: &str, arguments: &[String]) -> Kind {
+    let is_whole = match module {
+        "pytest" => is_whole(arguments, PYTEST_VALUES),
         "unittest" => {
             let discovers =
                 arguments.is_empty() || arguments.iter().any(|argument| argument == "discover");
             discovers && !has(arguments, &["--pattern", "-k", "-p"])
         }
-        _ => false,
-    }
+        _ => return Kind::Other,
+    };
+    judge(arguments, true, is_whole)
 }
 
-pub(crate) fn cargo(arguments: &[String]) -> bool {
+pub(crate) fn cargo(arguments: &[String]) -> Kind {
     let arguments = match arguments {
         [toolchain, rest @ ..] if toolchain.starts_with('+') => rest,
         all => all,
     };
     let Some((command, arguments)) = arguments.split_first() else {
-        return false;
+        return Kind::Other;
     };
-    let whole = !has(arguments, CARGO_PARTS) && !has(arguments, &["--help", "--list", "-h"]);
+    let is_whole = !has(arguments, CARGO_PARTS);
     match command.as_str() {
-        "t" | "test" => whole && is_whole(arguments, CARGO_VALUES),
-        "b" | "build" => whole && has(arguments, &["--release", "-r"]),
-        _ => false,
+        "t" | "test" => judge(
+            arguments,
+            true,
+            is_whole && self::is_whole(arguments, CARGO_VALUES),
+        ),
+        "b" | "build" => judge(
+            arguments,
+            true,
+            is_whole && has(arguments, &["--release", "-r"]),
+        ),
+        "bench" | "c" | "check" | "clippy" | "doc" | "fmt" | "nextest" | "xtask" => Kind::Light,
+        _ => Kind::Other,
     }
 }
 
-pub(crate) fn tool(name: &str, arguments: &[String]) -> bool {
+pub(crate) fn tool(name: &str, arguments: &[String]) -> Kind {
     let subcommand = arguments.first().map_or("", String::as_str);
     let after = arguments.get(1..).unwrap_or_default();
-    match name {
+    let (is_check, is_whole) = match name {
         // Type checking a few named files is quick; a project is not.
         "tsc" => {
             let is_code = |target: &str| {
                 is_file(target) && Path::new(target).extension() != Some("json".as_ref())
             };
-            !is_endless(arguments) && !targets(arguments, TSC_VALUES).any(is_code)
+            (true, !targets(arguments, TSC_VALUES).any(is_code))
         }
         "eslint" => {
             let broad = |target: &str| !is_file(target) && !target.contains('$');
-            !has(arguments, &["--stdin"])
-                && (is_whole(arguments, ESLINT_VALUES)
-                    || targets(arguments, ESLINT_VALUES).any(broad))
+            let is_whole =
+                is_whole(arguments, ESLINT_VALUES) || targets(arguments, ESLINT_VALUES).any(broad);
+            (true, is_whole && !has(arguments, &["--stdin"]))
         }
-        "jest" => tests(arguments),
+        "jest" => (true, tests(arguments)),
         "vitest" => match subcommand {
-            "dev" | "init" | "list" | "watch" => false,
-            "bench" | "related" | "run" => tests(after),
-            _ => tests(arguments),
+            "dev" | "init" | "watch" => (false, false),
+            "list" => (true, false),
+            "bench" | "related" | "run" => (true, tests(after)),
+            _ => (true, tests(arguments)),
         },
-        "playwright" => {
-            subcommand == "test" && !is_endless(after) && is_whole(after, PLAYWRIGHT_VALUES)
-        }
-        "next" | "storybook" | "vite" => subcommand == "build" && !is_endless(after),
+        "playwright" => (subcommand == "test", is_whole(after, PLAYWRIGHT_VALUES)),
+        "next" | "storybook" | "vite" => (subcommand == "build", true),
         // The bundlers build unless told otherwise.
-        _ => subcommand != "serve" && !is_endless(arguments),
-    }
+        _ => (subcommand != "serve", true),
+    };
+    // Jest takes a number of workers there. The others watch, whatever comes after it.
+    let watches = name != "jest" && has(arguments, &["-w"]);
+    judge(
+        arguments,
+        is_check && !watches,
+        is_whole && !has(arguments, &["-v"]),
+    )
 }
 
 fn tests(arguments: &[String]) -> bool {
     let narrowed =
         has(arguments, NARROWING) && targets(arguments, TEST_VALUES).count() <= MANY_FILES;
-    !narrowed && !is_endless(arguments) && is_whole(arguments, TEST_VALUES)
+    !narrowed && is_whole(arguments, TEST_VALUES)
 }
 
-/// True for a command that keeps running. Inside the gate it would never let anyone else in.
-pub(crate) fn is_endless(arguments: &[String]) -> bool {
+/// True for a command that keeps running.
+fn is_endless(arguments: &[String]) -> bool {
     let mut arguments = arguments.iter().map(String::as_str).peekable();
     while let Some(argument) = arguments.next() {
         let watches = match argument {

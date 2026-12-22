@@ -42,15 +42,18 @@ fn the_refusal_uses_the_name_ork_was_installed_under() {
     let sandbox = Sandbox::new();
     let installed = sandbox.path("ork2");
     symlink(env!("CARGO_BIN_EXE_ork"), &installed).unwrap();
-    let run = sandbox
-        .program(installed.to_str().unwrap(), &["hook"])
-        .input(&before_shell("yarn test"))
-        .run();
-    assert!(
-        run.stdout.contains("`ork2 gate -- yarn test`"),
-        "{}",
-        run.stdout
-    );
+    // The second one waits in the queue of another program, where it keeps nobody out of this one.
+    for command in ["yarn test", "ork gate --heavy -- yarn test"] {
+        let run = sandbox
+            .program(installed.to_str().unwrap(), &["hook"])
+            .input(&before_shell(command))
+            .run();
+        assert!(
+            run.stdout.contains("`ork2 gate -- yarn test`"),
+            "{command}: {}",
+            run.stdout
+        );
+    }
 }
 
 #[test]

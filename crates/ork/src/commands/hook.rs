@@ -52,7 +52,7 @@ pub(crate) fn run(environment: &Environment) -> Result<Option<Answer>, Error> {
         .tool_input
         .command
         .as_deref()
-        .and_then(ork_gate::heavy);
+        .and_then(|line| ork_gate::heavy(line, &environment.program));
     Ok(heavy.map(|command| refusal(&command, &environment.program)))
 }
 
