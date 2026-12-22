@@ -161,6 +161,9 @@ fn replace(
 }
 
 /// What the harness runs: this program, told which harness it is that calls.
+///
+/// A shell reads this. `exec` makes it become ork, so that the parent process of ork is the harness.
+/// Some shells would stay in between and end right after, and the session would seem gone.
 pub(crate) fn command(harness: Harness, program: &Path) -> String {
     let path = program.to_string_lossy();
     let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "/._-+".contains(letter);
@@ -169,7 +172,7 @@ pub(crate) fn command(harness: Harness, program: &Path) -> String {
     } else {
         format!("'{}'", path.replace('\'', r"'\''"))
     };
-    format!("{path} hook {}", harness.name())
+    format!("exec {path} hook {}", harness.name())
 }
 
 /// True for the hook of an ork, wherever that was and under either name.
@@ -209,7 +212,7 @@ mod tests {
     use super::{command, install, is_off, is_ours, is_previous_gate, remove};
     use crate::Harness::{self, Antigravity, ClaudeCode, Codex};
 
-    const COMMAND: &str = "/bin/ork2 hook codex";
+    const COMMAND: &str = "exec /bin/ork2 hook codex";
 
     fn group(command: &str) -> Value {
         json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": command, "timeout": 10 }] })
@@ -287,7 +290,8 @@ mod tests {
     fn the_hook_of_an_ork_is_known_wherever_it_was() {
         for command in [
             "/usr/local/bin/ork hook codex",
-            "'/my tools/ork2' hook codex",
+            "exec /usr/local/bin/ork hook codex",
+            "exec '/my tools/ork2' hook codex",
             "/elsewhere/my-tool hook codex",
         ] {
             assert!(
@@ -306,9 +310,9 @@ mod tests {
     #[test]
     fn a_path_that_a_shell_would_split_is_quoted() {
         for (path, expected) in [
-            ("/usr/local/bin/ork2", "/usr/local/bin/ork2 hook codex"),
-            ("/my tools/ork", "'/my tools/ork' hook codex"),
-            ("/it's/ork", r"'/it'\''s/ork' hook codex"),
+            ("/usr/local/bin/ork2", "exec /usr/local/bin/ork2 hook codex"),
+            ("/my tools/ork", "exec '/my tools/ork' hook codex"),
+            ("/it's/ork", r"exec '/it'\''s/ork' hook codex"),
         ] {
             let command = command(Codex, Path::new(path));
             assert_eq!(command, expected);

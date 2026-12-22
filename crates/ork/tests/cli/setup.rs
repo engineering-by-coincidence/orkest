@@ -100,14 +100,16 @@ done
 
     /// What a harness has to run to call ork.
     fn command(&self, harness: &str) -> String {
-        format!("{} hook {harness}", self.ork.display())
+        format!("exec {} hook {harness}", self.ork.display())
     }
 
     /// Calls ork as a harness does, with a command from its file.
     fn call(&self, command: Option<&Value>, event: &Value) -> Run {
         let command = command.and_then(Value::as_str);
         let command = command.expect("the file has a command there");
-        let shell = self.sandbox.program("/bin/sh", &["-c", command]);
+        // Not every shell becomes the last command of its line. With one more, none of them does.
+        let line = format!("{command}; true");
+        let shell = self.sandbox.program("/bin/sh", &["-c", &line]);
         shell.input(&event.to_string()).run()
     }
 }
