@@ -155,8 +155,18 @@ fn forward(context: &Context, name: &str, arguments: &[&str], input: &[u8]) -> b
     let Some(hook) = global_hook(context, name) else {
         return true;
     };
-    // A hook that cannot be started, for example one that is not executable, is skipped.
-    process::feed(context, &hook, arguments, input).unwrap_or(true)
+    start(context, &hook, arguments, input)
+}
+
+/// Runs the machine-wide hook. It is a guard, so one that cannot be started refuses.
+fn start(context: &Context, hook: &Path, arguments: &[&str], input: &[u8]) -> bool {
+    process::feed(context, hook, arguments, input).unwrap_or_else(|| {
+        say(&format!(
+            "hook: {} could not be started; is it executable?",
+            hook.display()
+        ));
+        false
+    })
 }
 
 fn global_hook(context: &Context, name: &str) -> Option<PathBuf> {
@@ -182,7 +192,8 @@ fn expand_home(path: &str, user_home: Option<&Path>) -> Option<PathBuf> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{expand_home, moves_protected_branch, subject_problem};
+    use super::{expand_home, moves_protected_branch, start, subject_problem};
+    use crate::context::Context;
 
     const ZERO: &str = "0000000000000000000000000000000000000000";
     const SOME: &str = "3d3c42e5aac5ba805825da76410c181273ba90b1";
@@ -228,6 +239,14 @@ mod tests {
         assert!(!update(SOME, "refs/heads/main", ZERO));
         assert!(!update(SOME, "refs/heads/topic", SOME));
         assert!(!moves_protected_branch(""));
+    }
+
+    #[test]
+    fn a_machine_wide_hook_that_cannot_start_refuses() {
+        let context = Context::capture();
+        assert!(start(&context, Path::new("true"), &[], b""));
+        assert!(!start(&context, Path::new("false"), &[], b""));
+        assert!(!start(&context, Path::new("/no/such/hook"), &[], b""));
     }
 
     #[test]
