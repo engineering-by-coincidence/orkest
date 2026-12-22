@@ -1,8 +1,8 @@
 # orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
-ground-up rewrite as a single Rust binary. It has one command so far, `ork paths`; the gate,
-the test harness and the git hooks around it are in place.
+ground-up rewrite as a single Rust binary. So far it has `ork gate`, which runs one
+heavy command at a time across the machine, and `ork paths`.
 
 ## Develop
 

@@ -1,5 +1,7 @@
 //! The command line, as types.
 
+use std::ffi::OsString;
+
 use clap::{Parser, Subcommand};
 
 /// Upper bound on top-level commands. Raising it is a change of its own.
@@ -20,6 +22,12 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Run a heavy command when no other one is running.
+    Gate {
+        /// The command and its arguments.
+        #[arg(last = true, required = true)]
+        command: Vec<OsString>,
+    },
     /// Show where ork keeps its state.
     Paths,
 }

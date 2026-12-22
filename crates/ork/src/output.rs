@@ -3,6 +3,7 @@
 use std::fmt::Display;
 use std::io::{self, Write};
 
+use ork_gate::Streams;
 use serde::Serialize;
 
 use crate::error::Error;
@@ -37,6 +38,27 @@ pub(crate) fn emit<Report: Serialize + Display>(
         }
     }
     Ok(())
+}
+
+/// The terminal, for the output of a command that ork runs.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this module is where a command's output reaches the terminal"
+)]
+pub(crate) fn streams() -> Streams {
+    Streams {
+        stdout: Box::new(io::stdout()),
+        stderr: Box::new(io::stderr()),
+    }
+}
+
+/// Writes one line about progress to standard error, apart from the output it is about.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this module is where notes reach the terminal"
+)]
+pub(crate) fn note(text: &str) {
+    let _ = writeln!(io::stderr().lock(), "{text}");
 }
 
 /// Writes a failure to standard error. If that fails too there is nowhere left to report it.
