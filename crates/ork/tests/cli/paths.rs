@@ -14,7 +14,7 @@ fn the_default_home_sits_under_the_user_home() {
     let report: Value = serde_json::from_str(&run.stdout).unwrap();
     assert_eq!(
         report,
-        json!({ "home": sandbox.user_home().join(".ork"), "source": "default" })
+        json!({ "home": sandbox.user_home().join(".cache/ork"), "source": "default" })
     );
 }
 

@@ -71,16 +71,16 @@ impl Gate {
     /// the file be read, and that is enough to lock it.
     fn open(&self) -> io::Result<File> {
         let path = self.directory.join("lock");
-        create_private(&self.directory)
-            .and_then(|()| {
-                OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .open(&path)
-            })
+        // Without the directory, opening the file fails and says why.
+        let _ = create_private(&self.directory);
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
             .or_else(|refused| File::open(&path).map_err(|_| refused))
+            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
     }
 
     /// A new file for the output of one run. The oldest ones are removed.

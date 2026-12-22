@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 pub const VARIABLE: &str = "ORK_HOME";
 
 /// Directory used under the user's home when the variable is not set.
-pub const DEFAULT_DIRECTORY: &str = ".ork";
+///
+/// A harness can run an agent's commands in a sandbox, and the gate needs its files there too.
+/// Antigravity's sandbox hides the user's home apart from a few places. This is in one of them.
+pub const DEFAULT_DIRECTORY: &str = ".cache/ork";
 
 /// How a [Home] was chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +133,7 @@ mod tests {
     #[test]
     fn an_empty_variable_counts_as_unset() {
         let home = Home::resolve(Some(OsStr::new("")), Some(Path::new("/users/someone"))).unwrap();
-        assert_eq!(home.root(), Path::new("/users/someone/.ork"));
+        assert_eq!(home.root(), Path::new("/users/someone/.cache/ork"));
         assert_eq!(home.source(), Source::Default);
     }
 

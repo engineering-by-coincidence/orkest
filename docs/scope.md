@@ -74,6 +74,7 @@ against the real CLI:
 - how an idle session is woken. The three above each take a message from another process into the
   session's own queue: Claude Code through a local socket, Codex through its app server, OpenCode
   through its API. None of them needs a terminal multiplexer;
+- what a command in its sandbox can read, write and lock, because agents call `ork` from there;
 - how its no-write mode is switched on, with an attempted write that was refused. `ork consult`
   does not offer a CLI until this is shown;
 - which account a child process runs under. `ork run` and `ork consult` say which one they used

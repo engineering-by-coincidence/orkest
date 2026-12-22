@@ -46,7 +46,7 @@ fn notes(sandbox: &Sandbox) -> String {
 }
 
 fn logs(sandbox: &Sandbox) -> Vec<PathBuf> {
-    fs::read_dir(sandbox.user_home().join(".ork/gate/logs"))
+    fs::read_dir(sandbox.ork_home().join("gate/logs"))
         .expect("the log directory exists")
         .map(|entry| entry.expect("the entry is readable").path())
         .collect()
@@ -86,7 +86,7 @@ fn only_a_check_that_ends_is_let_in() {
             assert!(run.stderr.contains(&command.join(" ")), "{}", run.stderr);
         }
     }
-    assert!(!sandbox.user_home().join(".ork").exists());
+    assert!(!sandbox.ork_home().exists());
 }
 
 #[test]
@@ -170,16 +170,14 @@ fn a_broken_gate_does_not_stop_the_command() {
     let run = gated(&sandbox, "echo ran").env("ORK_HOME", &file).run();
     assert_eq!(run.code, Some(0));
     assert_eq!(run.stdout, "ran\n");
-    assert!(
-        run.stderr.starts_with("gate: running without a turn: "),
-        "{}",
-        run.stderr
-    );
+    let lock = file.join("gate/lock");
+    let note = format!("gate: running without a turn: {}: ", lock.display());
+    assert!(run.stderr.starts_with(&note), "{}", run.stderr);
 }
 
 /// Leaves the gate of the sandbox as a command sees it whose own sandbox forbids writing there.
 fn forbid_writing(sandbox: &Sandbox) {
-    let gate = sandbox.user_home().join(".ork/gate");
+    let gate = sandbox.ork_home().join("gate");
     fs::create_dir_all(&gate).expect("the gate's directory can be created");
     fs::write(gate.join("lock"), "").expect("the lock file can be created");
     for (path, mode) in [(gate.join("lock"), 0o400), (gate, 0o500)] {
@@ -209,7 +207,7 @@ fn a_lock_that_can_only_be_read_still_keeps_others_out() {
 #[test]
 fn only_recent_logs_are_kept() {
     let sandbox = Sandbox::new();
-    let directory = sandbox.user_home().join(".ork/gate/logs");
+    let directory = sandbox.ork_home().join("gate/logs");
     fs::create_dir_all(&directory).unwrap();
     for index in 0..45 {
         fs::write(directory.join(format!("{index:012}-1.log")), "").unwrap();

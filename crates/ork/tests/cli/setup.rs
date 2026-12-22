@@ -266,7 +266,7 @@ fn a_check_changes_nothing_and_fails_until_every_hook_is_there() {
     let missing = check.stdout.matches("not installed").count();
     assert_eq!(missing, 3, "{}", check.stdout);
     assert_eq!(machine.read(".claude/settings.json"), "{}");
-    assert!(!machine.path(".ork").exists());
+    assert!(!machine.sandbox.ork_home().exists());
 
     assert_eq!(machine.setup(&[]).code, Some(0));
     assert_eq!(machine.setup(&["--check"]).code, Some(0));
@@ -394,5 +394,5 @@ fn the_homes_that_variables_name_are_set_up_too() {
 fn the_gate_is_ready_for_a_sandbox_that_cannot_create_it() {
     let machine = Machine::new();
     assert_eq!(machine.setup(&[]).code, Some(0));
-    assert!(machine.path(".ork/gate/lock").is_file());
+    assert!(machine.sandbox.ork_home().join("gate/lock").is_file());
 }
