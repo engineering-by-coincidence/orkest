@@ -18,6 +18,27 @@ pub struct Places<'a> {
     pub codex_home: Option<&'a Path>,
 }
 
+impl<'a> Places<'a> {
+    fn usual(&self, harness: Harness) -> Option<PathBuf> {
+        let name = match harness {
+            Harness::ClaudeCode => ".claude",
+            Harness::Codex => ".codex",
+            Harness::Antigravity => ".gemini/config",
+        };
+        self.user_home.map(|home| home.join(name))
+    }
+
+    /// The home that a variable names, if it is not the usual one.
+    pub fn other(&self, harness: Harness) -> Option<&'a Path> {
+        let named = match harness {
+            Harness::ClaudeCode => self.claude_home,
+            Harness::Codex => self.codex_home,
+            Harness::Antigravity => None,
+        };
+        named.filter(|home| self.usual(harness).as_deref() != Some(home))
+    }
+}
+
 /// One home of a harness. Someone with two accounts can have two of them.
 #[derive(Debug)]
 pub struct Installation {
@@ -49,21 +70,17 @@ pub enum Obstacle {
 impl Installation {
     /// Every home on the machine.
     pub fn all(places: &Places<'_>) -> Vec<Self> {
-        let default = |name: &str| places.user_home.map(|home| home.join(name));
-        let named = |home: Option<&Path>| home.map(Path::to_path_buf);
+        let usual = Harness::ALL.map(|harness| (harness, places.usual(harness)));
+        let other =
+            Harness::ALL.map(|harness| (harness, places.other(harness).map(Path::to_path_buf)));
         let accounts = places.user_home.into_iter().flat_map(more_accounts);
-        let homes: BTreeSet<_> = [
-            (Harness::ClaudeCode, default(".claude")),
-            (Harness::ClaudeCode, named(places.claude_home)),
-            (Harness::Codex, default(".codex")),
-            (Harness::Codex, named(places.codex_home)),
-            (Harness::Antigravity, default(".gemini/config")),
-        ]
-        .into_iter()
-        .filter_map(|(harness, home)| Some((harness, home?)))
-        .chain(accounts.map(|home| (Harness::ClaudeCode, home)))
-        .filter(|(_, home)| home.is_dir())
-        .collect();
+        let homes: BTreeSet<_> = usual
+            .into_iter()
+            .chain(other)
+            .filter_map(|(harness, home)| Some((harness, home?)))
+            .chain(accounts.map(|home| (Harness::ClaudeCode, home)))
+            .filter(|(_, home)| home.is_dir())
+            .collect();
         let installation = |(harness, home)| Self { harness, home };
         homes.into_iter().map(installation).collect()
     }

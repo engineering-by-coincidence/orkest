@@ -9,11 +9,12 @@ mod run;
 mod shell;
 mod tools;
 
-use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
+use std::fmt;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, Write};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
+use ork_home::create_private;
 use serde::{Deserialize, Serialize};
 
 pub use crate::kind::{Kind, heavy, kind};
@@ -31,6 +32,21 @@ pub struct Holder {
     pub pid: u32,
     pub command: String,
     pub directory: PathBuf,
+}
+
+impl fmt::Display for Holder {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let directory = self.directory.display();
+        let Self { pid, command, .. } = self;
+        write!(formatter, "\"{command}\" in {directory} (process {pid})")
+    }
+}
+
+/// Whether somebody is inside the gate. One whose sandbox forbids writing leaves no name.
+#[derive(Debug, Default, Serialize)]
+pub struct Inside {
+    pub is_taken: bool,
+    pub holder: Option<Holder>,
 }
 
 /// The right to run a heavy command. It ends when this value is dropped or the process exits.
@@ -67,10 +83,33 @@ impl Gate {
         Ok(Turn { lock })
     }
 
+    /// Looks who is inside, without waiting for a turn.
+    pub fn inside(&self) -> io::Result<Inside> {
+        let path = self.lock();
+        let mut lock = match File::open(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Inside::default()),
+            lock => lock.map_err(|error| at(&path, &error))?,
+        };
+        // A lock that is free is taken by this, and given back when the file closes right after.
+        match lock.try_lock_shared() {
+            // A holder that was killed leaves its name, so that alone means nothing.
+            Ok(()) => Ok(Inside::default()),
+            Err(TryLockError::WouldBlock) => Ok(Inside {
+                is_taken: true,
+                holder: read(&mut lock),
+            }),
+            Err(TryLockError::Error(error)) => Err(at(&path, &error)),
+        }
+    }
+
+    fn lock(&self) -> PathBuf {
+        self.directory.join("lock")
+    }
+
     /// Opens the lock file, which it creates if need be. A sandbox that forbids both still lets
     /// the file be read, and that is enough to lock it.
     fn open(&self) -> io::Result<File> {
-        let path = self.directory.join("lock");
+        let path = self.lock();
         // Without the directory, opening the file fails and says why.
         let _ = create_private(&self.directory);
         OpenOptions::new()
@@ -80,7 +119,7 @@ impl Gate {
             .truncate(false)
             .open(&path)
             .or_else(|refused| File::open(&path).map_err(|_| refused))
-            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
+            .map_err(|error| at(&path, &error))
     }
 
     /// A new file for the output of one run. The oldest ones are removed.
@@ -98,12 +137,8 @@ impl Drop for Turn {
     }
 }
 
-/// Command lines and their output can hold secrets, so only the user may read them.
-fn create_private(directory: &Path) -> io::Result<()> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(directory)
+fn at(path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 fn sign(lock: &mut File, holder: &Holder) -> io::Result<()> {

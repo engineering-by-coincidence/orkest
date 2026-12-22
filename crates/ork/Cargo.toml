@@ -11,6 +11,7 @@ clap = { workspace = true }
 ork-gate = { workspace = true }
 ork-harness = { workspace = true }
 ork-home = { workspace = true }
+ork-sessions = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

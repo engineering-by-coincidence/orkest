@@ -4,6 +4,7 @@ mod gate;
 mod hook;
 mod paths;
 mod setup;
+mod status;
 
 use std::process::ExitCode;
 
@@ -41,6 +42,10 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Command::Status => {
+            output::emit(&status::run(environment)?, format)?;
+            Ok(ExitCode::SUCCESS)
         }
     }
 }

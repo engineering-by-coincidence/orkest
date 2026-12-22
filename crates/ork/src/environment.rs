@@ -3,7 +3,11 @@
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::parent_id;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use ork_harness::Places;
 
 /// Set for a command that runs inside the gate, and for everything it starts.
 pub(crate) const GATE_HELD: &str = "ORK_GATE_HELD";
@@ -13,8 +17,8 @@ pub(crate) struct Environment {
     /// From HOME alone. The standard library would fall back to the account database, so a
     /// process with a scrubbed environment would reach the real home without being told to.
     pub(crate) user_home: Option<PathBuf>,
-    pub(crate) claude_home: Option<PathBuf>,
-    pub(crate) codex_home: Option<PathBuf>,
+    claude_home: Option<PathBuf>,
+    codex_home: Option<PathBuf>,
     path: OsString,
     /// This binary.
     executable: Option<PathBuf>,
@@ -24,6 +28,10 @@ pub(crate) struct Environment {
     pub(crate) program: String,
     /// True when the arguments ask for the hook, even if the rest of them make no sense.
     pub(crate) is_hook: bool,
+    /// The process that started this one. For a hook, that is the harness.
+    pub(crate) parent: u32,
+    /// Seconds since 1970.
+    pub(crate) now: u64,
 }
 
 impl Environment {
@@ -51,6 +59,19 @@ impl Environment {
             executable: std::env::current_exe().ok(),
             directory: std::env::current_dir().ok(),
             gate_held: std::env::var_os(GATE_HELD).is_some(),
+            parent: parent_id(),
+            now: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs()),
+        }
+    }
+
+    /// Where the harnesses may be.
+    pub(crate) fn places(&self) -> Places<'_> {
+        Places {
+            user_home: self.user_home.as_deref(),
+            claude_home: self.claude_home.as_deref(),
+            codex_home: self.codex_home.as_deref(),
         }
     }
 

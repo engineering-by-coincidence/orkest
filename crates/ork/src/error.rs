@@ -16,6 +16,8 @@ pub(crate) enum Error {
     NotOnPath(String),
     NoHarness,
     Gate(io::Error),
+    Record(io::Error),
+    Look(io::Error),
 }
 
 impl Error {
@@ -45,6 +47,8 @@ impl fmt::Display for Error {
             ),
             Self::NoHarness => write!(formatter, "found no harness on this machine"),
             Self::Gate(error) => write!(formatter, "could not create the gate: {error}"),
+            Self::Record(error) => write!(formatter, "could not record the session: {error}"),
+            Self::Look(error) => write!(formatter, "could not look up the state: {error}"),
             Self::NotACheck(command) => write!(
                 formatter,
                 "the gate only runs a test, a build or a check that ends by itself, and this does \

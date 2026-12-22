@@ -122,6 +122,9 @@ fn a_second_command_waits_for_the_first() {
     assert!(notes.starts_with("gate: waiting for \"/bin/sh check.sh\" in /"));
     assert!(notes.ends_with(&format!("(process {})\n", first.id())));
     assert!(!sandbox.path("second").exists());
+    let status = || sandbox.ork(&["status"]).stdout;
+    let inside = notes.replace("waiting for ", "");
+    assert!(status().ends_with(&inside), "{}", status());
 
     fs::write(sandbox.path("release"), "").unwrap();
     assert_eq!(first.finish().code, Some(0));

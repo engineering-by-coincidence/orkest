@@ -1,6 +1,7 @@
-//! What a harness sends before it runs a shell command, and how to refuse that.
+//! What a harness tells ork, and how to refuse a command.
 
 use std::io::Read;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
@@ -8,6 +9,32 @@ use crate::Harness;
 
 /// The event before a tool call. Every harness so far has the same name for it.
 pub(crate) const BEFORE_TOOL: &str = "PreToolUse";
+
+/// What an event means to ork.
+pub enum Event {
+    /// A shell command is about to run.
+    Command(String),
+    /// A session starts, works, waits or ends.
+    Session(SessionEvent),
+    /// Nothing.
+    Other,
+}
+
+pub struct SessionEvent {
+    pub id: String,
+    pub phase: Phase,
+    pub directory: PathBuf,
+    /// Not every event names it.
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Phase {
+    Working,
+    /// The session waits for its user.
+    Idle,
+    Ended,
+}
 
 impl Harness {
     /// The tool that runs shell commands.
@@ -18,9 +45,16 @@ impl Harness {
         }
     }
 
-    /// The shell command that is about to run, or nothing when the event is about something else.
-    pub fn shell_command(self, event: impl Read) -> serde_json::Result<Option<String>> {
-        let event: Value = serde_json::from_reader(event)?;
+    /// Reads one event.
+    pub fn event(self, input: impl Read) -> serde_json::Result<Event> {
+        let event: Value = serde_json::from_reader(input)?;
+        let command = self.command(&event).map(Event::Command);
+        let meaning = command.or_else(|| self.session(&event).map(Event::Session));
+        Ok(meaning.unwrap_or(Event::Other))
+    }
+
+    /// The shell command that is about to run.
+    fn command(self, event: &Value) -> Option<String> {
         let (name, tool, command) = match self {
             Self::ClaudeCode | Self::Codex => {
                 ("/hook_event_name", "/tool_name", "/tool_input/command")
@@ -29,9 +63,51 @@ impl Harness {
                 "/hookEventName", "/toolCall/name", "/toolCall/args/CommandLine",
             ),
         };
-        let text = |pointer| event.pointer(pointer).and_then(Value::as_str);
-        let is_shell = text(name) == Some(BEFORE_TOOL) && text(tool) == Some(self.shell_tool());
-        Ok(text(command).filter(|_| is_shell).map(str::to_owned))
+        let is_shell = text(event, name)? == BEFORE_TOOL && text(event, tool)? == self.shell_tool();
+        text(event, command).filter(|_| is_shell).map(str::to_owned)
+    }
+
+    /// What the event says about its session.
+    fn session(self, event: &Value) -> Option<SessionEvent> {
+        let (name, id, model) = match self {
+            Self::ClaudeCode | Self::Codex => ("/hook_event_name", "/session_id", "/model"),
+            Self::Antigravity => ("/hookEventName", "/conversationId", "/modelName"),
+        };
+        let phase = self.phase(text(event, name)?, event)?;
+        (!self.is_from_sub_agent(event)).then_some(SessionEvent {
+            id: text(event, id)?.to_owned(),
+            phase,
+            directory: text(event, "/cwd")?.into(),
+            model: text(event, model).map(str::to_owned),
+        })
+    }
+
+    /// What a sub-agent does says nothing about whether its session works or waits.
+    fn is_from_sub_agent(self, event: &Value) -> bool {
+        match self {
+            Self::ClaudeCode | Self::Codex => text(event, "/agent_id").is_some(),
+            Self::Antigravity => {
+                let root = text(event, "/rootConversationId");
+                root.is_some_and(|root| text(event, "/conversationId") != Some(root))
+            }
+        }
+    }
+
+    fn phase(self, name: &str, event: &Value) -> Option<Phase> {
+        match (self, name) {
+            // Claude Code also sends this when it has made room in the middle of its work.
+            (Self::ClaudeCode, "SessionStart") => {
+                (text(event, "/source") != Some("compact")).then_some(Phase::Idle)
+            }
+            (Self::ClaudeCode, "Stop") if waits_for_sub_agent(event) => Some(Phase::Working),
+            (Self::ClaudeCode | Self::Codex, "UserPromptSubmit")
+            | (Self::Antigravity, "PreInvocation") => Some(Phase::Working),
+            (_, "Stop")
+            | (Self::ClaudeCode, "StopFailure")
+            | (Self::ClaudeCode | Self::Codex, "Interrupt") => Some(Phase::Idle),
+            (Self::ClaudeCode | Self::Codex, "SessionEnd") => Some(Phase::Ended),
+            _ => None,
+        }
     }
 
     /// The answer that keeps the command from running and tells the agent why.
@@ -47,4 +123,16 @@ impl Harness {
             Self::Antigravity => json!({ "decision": "deny", "reason": reason }),
         }
     }
+}
+
+/// The session goes on when the sub-agent is done. A shell command may be a server that never is.
+fn waits_for_sub_agent(event: &Value) -> bool {
+    let tasks = event.get("background_tasks").and_then(Value::as_array);
+    tasks.into_iter().flatten().any(|task| {
+        text(task, "/type") == Some("subagent") && text(task, "/status") == Some("running")
+    })
+}
+
+fn text<'a>(event: &'a Value, pointer: &str) -> Option<&'a str> {
+    event.pointer(pointer)?.as_str()
 }

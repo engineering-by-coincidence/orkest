@@ -8,6 +8,7 @@ mod commands;
 mod environment;
 mod error;
 mod output;
+mod table;
 
 use std::process::ExitCode;
 
