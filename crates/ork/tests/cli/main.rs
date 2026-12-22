@@ -9,6 +9,7 @@
 
 mod gate;
 mod help;
+mod hook;
 mod paths;
 mod sandbox;
 mod support;

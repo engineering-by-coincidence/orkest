@@ -1,0 +1,97 @@
+//! ork hook, with events as the harnesses send them.
+
+use std::os::unix::fs::symlink;
+
+use serde_json::{Value, json};
+
+use crate::support::{Run, Sandbox};
+
+fn before_shell(command: &str) -> String {
+    json!({
+        "session_id": "ccbe4032-68f4-480e-aefd-2b74383198d2",
+        "transcript_path": null,
+        "cwd": "/work/project",
+        "permission_mode": "default",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": command, "description": "Run the tests" },
+        "tool_use_id": "toolu_1",
+    })
+    .to_string()
+}
+
+fn hook(event: &str) -> Run {
+    Sandbox::new().prepare(&["hook"]).input(event).run()
+}
+
+#[test]
+fn a_heavy_command_is_refused_with_what_to_do_instead() {
+    let run = hook(&before_shell("cd web && yarn test | tail -5"));
+    // Any other exit code would make the harness ignore the answer, or show it as a crash.
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let answer: Value = serde_json::from_str(&run.stdout).unwrap();
+    let decision = &answer["hookSpecificOutput"];
+    assert_eq!(decision["hookEventName"], "PreToolUse");
+    assert_eq!(decision["permissionDecision"], "deny");
+    let reason = decision["permissionDecisionReason"].as_str().unwrap();
+    assert!(reason.contains("`ork gate -- yarn test`"), "{reason}");
+}
+
+#[test]
+fn the_refusal_uses_the_name_ork_was_installed_under() {
+    let sandbox = Sandbox::new();
+    let installed = sandbox.path("ork2");
+    symlink(env!("CARGO_BIN_EXE_ork"), &installed).unwrap();
+    let run = sandbox
+        .program(installed.to_str().unwrap(), &["hook"])
+        .input(&before_shell("yarn test"))
+        .run();
+    assert!(
+        run.stdout.contains("`ork2 gate -- yarn test`"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn everything_else_goes_ahead_without_a_word() {
+    let other_tool = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Read",
+        "tool_input": { "file_path": "/work/yarn test" },
+    });
+    let other_event = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    for event in [
+        before_shell("yarn test src/a.test.ts"),
+        before_shell("ork gate -- yarn test"),
+        other_tool.to_string(),
+        other_event.to_string(),
+    ] {
+        let run = hook(&event);
+        assert_eq!(run.code, Some(0), "{event}: {}", run.stderr);
+        assert_eq!(
+            (run.stdout.as_str(), run.stderr.as_str()),
+            ("", ""),
+            "{event}"
+        );
+    }
+}
+
+#[test]
+fn a_failing_hook_never_blocks() {
+    let sandbox = Sandbox::new();
+    let heavy = before_shell("yarn test");
+    for (arguments, event) in [
+        (&["hook"][..], "not json"),
+        (&["hook"], ""),
+        (&["hook", "--unknown"], &heavy),
+        (&["hook", "extra"], &heavy),
+        (&["--unknown", "hook"], &heavy),
+    ] {
+        let run = sandbox.prepare(arguments).input(event).run();
+        // Code 2 would block the command. This one lets it run.
+        assert_eq!(run.code, Some(1), "{arguments:?}");
+        assert_eq!(run.stdout, "", "{arguments:?}");
+        assert!(run.stderr.starts_with("error: "), "{}", run.stderr);
+    }
+}

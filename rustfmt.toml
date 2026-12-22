@@ -1,2 +1,4 @@
 style_edition = "2024"
 newline_style = "Unix"
+# Lists of words fill their lines instead of taking one line each.
+short_array_element_width_threshold = 30

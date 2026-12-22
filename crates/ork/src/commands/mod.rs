@@ -1,6 +1,7 @@
 //! One module per command. A command returns a typed report, or passes on what it runs.
 
 mod gate;
+mod hook;
 mod paths;
 
 use std::process::ExitCode;
@@ -16,6 +17,12 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
     let format = Format::from_json_flag(cli.json);
     match &cli.command {
         Command::Gate { command } => gate::run(command, environment),
+        Command::Hook => {
+            if let Some(answer) = hook::run(environment)? {
+                output::json(&answer)?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Paths => {
             output::emit(&paths::run(environment)?, format)?;
             Ok(ExitCode::SUCCESS)

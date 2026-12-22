@@ -3,8 +3,11 @@
 //! The gate is a lock on one file. The operating system releases it when its holder exits, so a
 //! crash cannot leave the gate shut.
 
+mod heavy;
 mod logs;
 mod run;
+mod shell;
+mod tools;
 
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, Write};
@@ -13,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::heavy::heavy;
 pub use crate::logs::Log;
 pub use crate::run::{Streams, run};
 

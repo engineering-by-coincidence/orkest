@@ -28,6 +28,7 @@ It also sends `transcript_path`, `permission_mode`, `model`, `effort`, `prompt_i
 | Exits 0 and prints a refusal (below)     | Does not run  | The reason                           |
 | Exits 2                                  | Does not run  | The hook's command line and stderr   |
 | Exits 1 or 101                           | Runs          | Nothing                              |
+| Is killed by a signal                    | Runs          | Nothing                              |
 | Exits 0 and prints something else        | Runs          | Nothing                              |
 | Is still running at its `timeout`        | Runs          | Nothing                              |
 
@@ -50,7 +51,8 @@ sentence that makes sense there.
 
 - **`ork hook` never exits 2.** That is the code for a usage error everywhere else in `ork`, and
   here it would block every shell command of every session. It refuses with JSON and exit code 0.
-- **A crash lets the command through.** A Rust panic exits 101.
+- **A crash lets the command through.** A panic ends the release build with a signal, and a debug
+  build with code 101.
 - **The hook entry sets its own short `timeout`.** A slow hook holds up the command until then. The
   test used 5 seconds; the default was not measured.
 

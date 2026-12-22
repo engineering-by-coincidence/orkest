@@ -10,22 +10,11 @@ use crate::{hooks, process, structure};
 const TEST: &[&str] = &["test", "--workspace", "--locked", "--", "--test-threads=2"];
 
 const LINT: &[&str] = &[
-    "clippy",
-    "--workspace",
-    "--all-targets",
-    "--locked",
-    "--",
-    "-D",
-    "warnings",
+    "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings",
 ];
 
 const LINT_FIX: &[&str] = &[
-    "clippy",
-    "--fix",
-    "--allow-dirty",
-    "--allow-staged",
-    "--workspace",
-    "--all-targets",
+    "clippy", "--fix", "--allow-dirty", "--allow-staged", "--workspace", "--all-targets",
     "--locked",
 ];
 

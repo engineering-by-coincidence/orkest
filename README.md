@@ -2,7 +2,8 @@
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
 ground-up rewrite as a single Rust binary. So far it has `ork gate`, which runs one
-heavy command at a time across the machine, and `ork paths`.
+heavy command at a time across the machine, `ork hook`, which refuses a heavy command started
+outside the gate, and `ork paths`. Nothing installs the hook yet.
 
 ## Develop
 
