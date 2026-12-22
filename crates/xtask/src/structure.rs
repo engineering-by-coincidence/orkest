@@ -9,7 +9,7 @@ use crate::console::say;
 use crate::context::Context;
 use crate::process;
 
-/// Longest Rust source file.
+/// Longest source file, in Rust or in a host application's language.
 const MAX_SOURCE_LINES: usize = 500;
 
 /// Longest Markdown file: documentation says what the reader needs, once.
@@ -17,6 +17,9 @@ const MAX_MARKDOWN_LINES: usize = 200;
 
 /// All shipped Rust: every src directory under crates, except xtask.
 const MAX_PRODUCT_LINES: usize = 20_000;
+
+/// Everything under adapters. An adapter passes data to its host; the logic stays in Rust.
+const MAX_ADAPTER_LINES: usize = 2_000;
 
 /// Everything allowed at the repository root.
 const TOP_LEVEL: &[&str] = &[
@@ -102,11 +105,14 @@ fn violations(entries: &[Entry]) -> Vec<String> {
         .flat_map(|entry| [misplaced(entry), foreign(entry), too_long(entry)])
         .flatten()
         .collect();
-    let product = product_lines(entries);
-    if product > MAX_PRODUCT_LINES {
-        problems.push(format!(
-            "{product} product lines, the budget is {MAX_PRODUCT_LINES}"
-        ));
+    let budgets = [
+        ("product", product_lines(entries), MAX_PRODUCT_LINES),
+        ("adapter", adapter_lines(entries), MAX_ADAPTER_LINES),
+    ];
+    for (kind, total, budget) in budgets {
+        if total > budget {
+            problems.push(format!("{total} {kind} lines, the budget is {budget}"));
+        }
     }
     problems
 }
@@ -127,6 +133,7 @@ fn too_long(entry: &Entry) -> Option<String> {
     let limit = match extension(&entry.path)? {
         "rs" => MAX_SOURCE_LINES,
         "md" => MAX_MARKDOWN_LINES,
+        other if FOREIGN_EXTENSIONS.contains(&other) => MAX_SOURCE_LINES,
         _ => return None,
     };
     (entry.lines > limit).then(|| {
@@ -145,6 +152,14 @@ fn product_lines(entries: &[Entry]) -> usize {
     entries
         .iter()
         .filter(|entry| is_product_source(&entry.path))
+        .map(|entry| entry.lines)
+        .sum()
+}
+
+fn adapter_lines(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| entry.path.starts_with("adapters/"))
         .map(|entry| entry.lines)
         .sum()
 }
@@ -207,7 +222,7 @@ mod tests {
             entry("Cargo.toml", 40),
             entry("crates/ork/src/main.rs", MAX_SOURCE_LINES),
             entry("docs/design.md", MAX_MARKDOWN_LINES),
-            entry("adapters/host/panel.js", 900),
+            entry("adapters/host/panel.js", MAX_SOURCE_LINES),
             entry(".githooks/pre-commit", 3),
         ];
         assert_eq!(violations(&entries), Vec::<String>::new());
@@ -236,12 +251,14 @@ mod tests {
         let problems = violations(&[
             entry("crates/ork/src/big.rs", 501),
             entry("docs/plan.md", 201),
+            entry("adapters/host/panel.js", 501),
         ]);
         assert_eq!(
             problems,
             [
                 "crates/ork/src/big.rs: 501 lines, the limit is 500",
                 "docs/plan.md: 201 lines, the limit is 200",
+                "adapters/host/panel.js: 501 lines, the limit is 500",
             ]
         );
     }
@@ -269,6 +286,17 @@ mod tests {
         assert_eq!(
             violations(&entries),
             ["20500 product lines, the budget is 20000"]
+        );
+    }
+
+    #[test]
+    fn adapters_have_a_budget_of_their_own() {
+        let entries: Vec<Entry> = (0..5)
+            .map(|index| entry(&format!("adapters/host/part_{index}.css"), 401))
+            .collect();
+        assert_eq!(
+            violations(&entries),
+            ["2005 adapter lines, the budget is 2000"]
         );
     }
 

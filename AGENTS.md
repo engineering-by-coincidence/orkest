@@ -36,8 +36,8 @@ A new top-level entry must be added to the allowlist in `crates/xtask/src/struct
 - **One place reads the environment and one place prints.** In the binary those are
   `environment.rs` and `output.rs`. Everything else takes values and returns reports, so it can be
   tested without globals.
-- **Size.** A Rust file has at most 500 lines and a Markdown file 200. Shipped code has at most
-  20,000 lines in total, and the binary at most 12 top-level commands.
+- **Size.** A source file has at most 500 lines and a Markdown file 200. Shipped Rust has at most
+  20,000 lines in total, `adapters/` 2,000, and the binary at most 12 top-level commands.
 - **One language.** Python, JavaScript, shell and similar files fail the gate outside `adapters/`.
 - **Commit subjects** have the form `type(scope): description`.
 - **`main` moves only through pull requests.** The pre-push hook refuses a direct push.
