@@ -28,6 +28,9 @@ In `hooks.json` in `~/.codex`, or in the directory that `CODEX_HOME` names, in t
 Code uses. `hooks = false` under `[features]` in `config.toml` switches all of them off. They are on
 without that line.
 
+An open session keeps the hooks it started with. One that starts after a change has the new ones, also
+in the same window.
+
 ## Trust
 
 Codex runs a hook only after the user has trusted it, which they do in Codex, under `/hooks`. The

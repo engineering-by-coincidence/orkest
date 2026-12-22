@@ -24,8 +24,12 @@ In `hooks.json`, as named groups. `ork` has a group of its own:
 ```
 
 This is the user's own file, `~/.gemini/config/hooks.json`, which `ork setup` writes. A workspace
-can have one too, `.agents/hooks.json`, and the answers below were seen with that. The timeout is in
-seconds. According to the CLI's documentation, `"enabled": false` in a group switches it off.
+can have one too, `.agents/hooks.json`, and the answers below were seen with that. An open session
+picks up a changed file by its next prompt. The timeout is in seconds. According to the CLI's
+documentation, `"enabled": false` in a group switches it off.
+
+The events other than `PreToolUse` and `PostToolUse` have no matcher. Their hooks stand in the list
+itself, without the level of the group.
 
 ## Before a shell command
 
@@ -103,6 +107,5 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
 
 ## Not tested
 
-Two hooks that disagree, whether an open session picks up a changed hook, and the Antigravity app and
-IDE. According to the documentation these two read the same hooks. The answers above were seen in
-headless runs.
+Two hooks that disagree, and the Antigravity app and IDE. According to the documentation these two read
+the same hooks. The answers above were seen in headless runs.
