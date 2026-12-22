@@ -46,22 +46,22 @@ pub struct Installation {
     pub home: PathBuf,
 }
 
-/// Whether a harness will call the hook.
+/// Whether a harness calls ork.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
     Installed,
-    /// There is one, but it is not the one that setup would write, or the previous gate is there.
+    /// Something is there, but not all that setup would write, or the previous gate is.
     Outdated,
     Missing,
 }
 
-/// What keeps a harness from running a hook that is installed.
+/// What keeps a harness from running the hooks that are installed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Obstacle {
-    /// The user has not told Codex yet that they trust it, or it has changed since.
+    /// The user has not told Codex yet that they trust one, or it has changed since.
     Untrusted,
-    /// It is switched off, by itself or with every other hook.
+    /// One is switched off, by itself or with every other hook.
     Off,
     /// Codex did not say.
     Unknown,
@@ -90,7 +90,7 @@ impl Installation {
         hooks::command(self.harness, program)
     }
 
-    /// Whether the hook with this command is there.
+    /// Whether the hooks with this command are there.
     pub fn state(&self, command: &str) -> Result<State, FileError> {
         let path = self.file();
         if !file::would_change(&path, |text| hooks::install(self.harness, text, command))? {
@@ -105,21 +105,21 @@ impl Installation {
         })
     }
 
-    /// Puts the hook in and takes the previous gate out. Returns whether anything changed.
+    /// Puts the hooks in and takes the previous gate out. Returns whether anything changed.
     pub fn install(&self, command: &str) -> Result<bool, FileError> {
         file::change(&self.file(), |text| {
             hooks::install(self.harness, text, command)
         })
     }
 
-    /// Takes the hook out. Returns whether there was one.
+    /// Takes the hooks out. Returns whether there were any.
     pub fn remove(&self, command: &str) -> Result<bool, FileError> {
         file::change(&self.file(), |text| {
             hooks::remove(self.harness, text, command)
         })
     }
 
-    /// What keeps the hook with this command from running. Only Codex itself knows that about its
+    /// What keeps the hooks with this command from running. Only Codex itself knows that about its
     /// hooks, so it needs the path of that program.
     pub fn obstacle(&self, command: &str, codex: Option<&Path>) -> Option<Obstacle> {
         if self.harness == Harness::Codex {

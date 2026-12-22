@@ -17,14 +17,17 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// How long it may take to stop once it has answered.
 const GOODBYE: Duration = Duration::from_secs(1);
 
-/// What keeps the hook with this command from running, according to Codex.
+/// What keeps a hook with this command from running, according to Codex.
 pub(crate) fn obstacle(codex: &Path, home: &Path, command: &str) -> Option<Obstacle> {
     let Some(hooks) = hooks(codex, home) else {
         return Some(Obstacle::Unknown);
     };
-    let Some(hook) = hooks.iter().find(|hook| hook["command"] == command) else {
-        return Some(Obstacle::Off);
-    };
+    let mut ours = hooks.iter().filter(|hook| hook["command"] == command);
+    let first = ours.next().map_or(Some(Obstacle::Off), obstacle_of);
+    first.or_else(|| ours.find_map(obstacle_of))
+}
+
+fn obstacle_of(hook: &Value) -> Option<Obstacle> {
     match hook["trustStatus"].as_str() {
         _ if hook["enabled"] != true => Some(Obstacle::Off),
         Some("trusted") => None,

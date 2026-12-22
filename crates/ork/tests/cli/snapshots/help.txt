@@ -6,7 +6,7 @@ Commands:
   gate    Run a heavy command when no other one is running
   hook    Answer a harness hook. Harnesses call this; people do not
   paths   Show where ork keeps its state
-  setup   Install the hook in every harness on this machine
+  setup   Install the hooks in every harness on this machine
   status  Show which sessions are open and who is inside the gate
   help    Print this message or the help of the given subcommand(s)
 
