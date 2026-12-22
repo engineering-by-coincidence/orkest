@@ -66,7 +66,8 @@ Seen in interactive sessions, with a stand-in for the model.
 - Every event has `session_id`, `cwd` and `transcript_path`, and all but `SessionEnd` have `model`.
 - **The parent process of a hook outlives the session.** All windows with the same `CODEX_HOME` share
   one app server, which calls the hooks and keeps running when they close. `codex exec` calls its
-  hooks itself and sends `SessionEnd` when it is done.
+  hooks itself and sends `SessionEnd` when it is done. A shell runs the command, and with `exec` in
+  front it does not stay in between.
 - `SessionEnd` comes when no window has had the session open for a minute. The documentation says 30
   minutes. It also comes when the app server gets a SIGTERM.
 - Sessions that start within a minute of each other share the first 8 characters of `session_id`.

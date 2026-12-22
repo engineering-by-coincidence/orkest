@@ -81,7 +81,8 @@ Seen in interactive sessions. The documentation calls a session a conversation.
 - **An open conversation is locked.** While it is open, also in a headless run, the process holds a lock
   on `~/.gemini/antigravity-cli/presence/<conversationId>.lock`. After `/clear`, `/exit` or `kill -9`
   the lock is free. The documentation does not mention it.
-- The parent process of a hook is the `agy` process of its session.
+- The parent process of a hook is the `agy` process of its session. That needs `exec` in front of the
+  command: a shell runs it, and some shells stay in between.
 
 ## In the sandbox
 

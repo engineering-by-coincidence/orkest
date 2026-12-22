@@ -83,7 +83,8 @@ Seen in interactive sessions.
   a `status`. When a sub-agent there ends, the session goes on.
 - A `SubagentStop` without an `agent_type` can follow an ordinary turn.
 - The parent process of a hook is the `claude` process of its session, also in the background
-  (`claude --bg`) and in a headless run.
+  (`claude --bg`) and in a headless run. That needs `exec` in front of the command: a shell runs it,
+  and some shells stay in between.
 - A `SessionEnd` hook has 1.5 seconds, according to the documentation, unless its entry has a
   `timeout`.
 
