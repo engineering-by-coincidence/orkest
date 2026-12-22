@@ -1,4 +1,4 @@
-# orkest2
+# orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
 ground-up rewrite as a single Rust binary. It has one command so far, `ork paths`; the gate,
