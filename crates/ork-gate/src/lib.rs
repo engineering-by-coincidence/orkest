@@ -45,16 +45,15 @@ impl Gate {
         }
     }
 
+    /// Creates the lock file. A command in a sandbox may not be able to, and can still use it.
+    pub fn prepare(&self) -> io::Result<()> {
+        self.open().map(drop)
+    }
+
     /// Waits until nobody else is inside, then enters. Calls `waiting` once if there is a wait,
     /// with the current holder when it is known.
     pub fn enter(&self, holder: &Holder, waiting: impl FnOnce(Option<Holder>)) -> io::Result<Turn> {
-        create_private(&self.directory)?;
-        let mut lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.directory.join("lock"))?;
+        let mut lock = self.open()?;
         match lock.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
@@ -63,10 +62,25 @@ impl Gate {
             }
             Err(TryLockError::Error(error)) => return Err(error),
         }
-        lock.set_len(0)?;
-        lock.rewind()?;
-        lock.write_all(&serde_json::to_vec(holder)?)?;
+        // The turn does not depend on this. Without it, those who wait see no name.
+        let _ = sign(&mut lock, holder);
         Ok(Turn { lock })
+    }
+
+    /// Opens the lock file, which it creates if need be. A sandbox that forbids both still lets
+    /// the file be read, and that is enough to lock it.
+    fn open(&self) -> io::Result<File> {
+        let path = self.directory.join("lock");
+        create_private(&self.directory)
+            .and_then(|()| {
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&path)
+            })
+            .or_else(|refused| File::open(&path).map_err(|_| refused))
     }
 
     /// A new file for the output of one run. The oldest ones are removed.
@@ -90,6 +104,12 @@ fn create_private(directory: &Path) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(directory)
+}
+
+fn sign(lock: &mut File, holder: &Holder) -> io::Result<()> {
+    lock.set_len(0)?;
+    lock.rewind()?;
+    lock.write_all(&serde_json::to_vec(holder)?)
 }
 
 fn read(lock: &mut File) -> Option<Holder> {
