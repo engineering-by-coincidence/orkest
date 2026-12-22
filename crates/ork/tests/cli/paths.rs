@@ -53,6 +53,20 @@ fn a_relative_home_is_refused() {
 }
 
 #[test]
+fn without_a_user_home_nothing_is_guessed() {
+    let sandbox = Sandbox::new();
+    let unset = sandbox.prepare(&["paths"]).without("HOME").run();
+    let empty = sandbox.prepare(&["paths"]).env("HOME", "").run();
+    for run in [unset, empty] {
+        assert_eq!(run.code, Some(1), "{}", run.stdout);
+        assert_eq!(
+            run.stderr,
+            "error: no home directory found; set ORK_HOME to an absolute path\n"
+        );
+    }
+}
+
+#[test]
 fn asking_for_paths_creates_nothing() {
     let sandbox = Sandbox::new();
     let state = sandbox.path("state");

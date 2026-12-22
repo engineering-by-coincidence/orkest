@@ -9,4 +9,5 @@
 
 mod help;
 mod paths;
+mod sandbox;
 mod support;
