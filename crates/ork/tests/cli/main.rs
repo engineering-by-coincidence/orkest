@@ -1,0 +1,12 @@
+//! Behaviour tests. Each one runs the built binary inside a private sandbox:
+//! an empty environment, its own home, and a PATH with nothing on it.
+
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a panic in test support is a failed test, which is what it should be"
+)]
+
+mod help;
+mod paths;
+mod support;

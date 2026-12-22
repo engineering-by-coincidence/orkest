@@ -1,0 +1,6 @@
+# CI installs exactly this toolchain. A machine without rustup ignores the file,
+# and "cargo xtask check" says so when its compiler differs.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

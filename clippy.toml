@@ -1,0 +1,23 @@
+too-many-lines-threshold = 80
+too-many-arguments-threshold = 6
+cognitive-complexity-threshold = 15
+excessive-nesting-threshold = 4
+
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-unwrap-in-tests = true
+
+# The process environment and the terminal are read and written in one place per
+# binary, so every other function can be tested without touching globals.
+disallowed-methods = [
+    { path = "std::env::home_dir", reason = "capture the environment once at the edge and pass it down" },
+    { path = "std::env::var", reason = "capture the environment once at the edge and pass it down" },
+    { path = "std::env::var_os", reason = "capture the environment once at the edge and pass it down" },
+    { path = "std::env::vars", reason = "capture the environment once at the edge and pass it down" },
+    { path = "std::env::vars_os", reason = "capture the environment once at the edge and pass it down" },
+    { path = "std::io::stderr", reason = "report through the output module" },
+    { path = "std::io::stdout", reason = "report through the output module" },
+]

@@ -1,0 +1,301 @@
+//! Rules about the shape of the repository that no compiler checks.
+//!
+//! Every limit is a constant in this file, so raising one is a visible change.
+
+use std::fs;
+use std::path::Path;
+
+use crate::console::say;
+use crate::context::Context;
+use crate::process;
+
+/// Longest Rust source file.
+const MAX_SOURCE_LINES: usize = 500;
+
+/// Longest Markdown file: documentation says what the reader needs, once.
+const MAX_MARKDOWN_LINES: usize = 200;
+
+/// All shipped Rust: every src directory under crates, except xtask.
+const MAX_PRODUCT_LINES: usize = 20_000;
+
+/// Everything allowed at the repository root.
+const TOP_LEVEL: &[&str] = &[
+    ".cargo",
+    ".editorconfig",
+    ".gitattributes",
+    ".githooks",
+    ".github",
+    ".gitignore",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "LICENSE",
+    "README.md",
+    "adapters",
+    "clippy.toml",
+    "crates",
+    "deny.toml",
+    "docs",
+    "renovate.json",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+];
+
+/// Languages allowed only under adapters, where a host application loads them.
+const FOREIGN_EXTENSIONS: &[&str] = &[
+    "bash", "cjs", "go", "js", "jsx", "lua", "mjs", "pl", "py", "rb", "sh", "ts", "tsx", "zsh",
+];
+
+/// One file in the repository.
+struct Entry {
+    path: String,
+    lines: usize,
+}
+
+pub(crate) fn check(context: &Context) -> bool {
+    let list = [
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ];
+    let Some(listing) = process::capture(context, "git", &list) else {
+        say("structure: git could not list the files");
+        return false;
+    };
+    let entries: Vec<Entry> = listing
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .filter_map(|path| entry(&context.root, path))
+        .collect();
+    let mut problems = violations(&entries);
+    problems.extend(manifests_without_workspace_lints(&context.root, &entries));
+    for problem in &problems {
+        say(&format!("structure: {problem}"));
+    }
+    let product = product_lines(&entries);
+    say(&format!(
+        "structure: {} files, {product} of {MAX_PRODUCT_LINES} product lines",
+        entries.len()
+    ));
+    problems.is_empty()
+}
+
+/// Reads one listed file. A path that is listed but already deleted is skipped.
+fn entry(root: &Path, path: &str) -> Option<Entry> {
+    let bytes = fs::read(root.join(path)).ok()?;
+    Some(Entry {
+        path: path.to_owned(),
+        lines: line_count(&bytes),
+    })
+}
+
+fn line_count(bytes: &[u8]) -> usize {
+    String::from_utf8_lossy(bytes).lines().count()
+}
+
+fn violations(entries: &[Entry]) -> Vec<String> {
+    let mut problems: Vec<String> = entries
+        .iter()
+        .flat_map(|entry| [misplaced(entry), foreign(entry), too_long(entry)])
+        .flatten()
+        .collect();
+    let product = product_lines(entries);
+    if product > MAX_PRODUCT_LINES {
+        problems.push(format!(
+            "{product} product lines, the budget is {MAX_PRODUCT_LINES}"
+        ));
+    }
+    problems
+}
+
+fn misplaced(entry: &Entry) -> Option<String> {
+    let first = entry.path.split('/').next().unwrap_or_default();
+    (!TOP_LEVEL.contains(&first))
+        .then(|| format!("{}: {first} is not an allowed top-level entry", entry.path))
+}
+
+fn foreign(entry: &Entry) -> Option<String> {
+    let extension = extension(&entry.path)?;
+    (FOREIGN_EXTENSIONS.contains(&extension) && !entry.path.starts_with("adapters/"))
+        .then(|| format!("{}: .{extension} files belong under adapters/", entry.path))
+}
+
+fn too_long(entry: &Entry) -> Option<String> {
+    let limit = match extension(&entry.path)? {
+        "rs" => MAX_SOURCE_LINES,
+        "md" => MAX_MARKDOWN_LINES,
+        _ => return None,
+    };
+    (entry.lines > limit).then(|| {
+        format!(
+            "{}: {} lines, the limit is {limit}",
+            entry.path, entry.lines
+        )
+    })
+}
+
+fn extension(path: &str) -> Option<&str> {
+    Path::new(path).extension()?.to_str()
+}
+
+fn product_lines(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| is_product_source(&entry.path))
+        .map(|entry| entry.lines)
+        .sum()
+}
+
+fn is_product_source(path: &str) -> bool {
+    path.starts_with("crates/")
+        && !path.starts_with("crates/xtask/")
+        && path.contains("/src/")
+        && extension(path) == Some("rs")
+}
+
+/// A crate that does not inherit the workspace lints is silently unchecked.
+fn manifests_without_workspace_lints(root: &Path, entries: &[Entry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|entry| is_crate_manifest(&entry.path))
+        .filter(|entry| {
+            fs::read_to_string(root.join(&entry.path))
+                .is_ok_and(|manifest| !inherits_workspace_lints(&manifest))
+        })
+        .map(|entry| format!("{}: add a [lints] table with workspace = true", entry.path))
+        .collect()
+}
+
+fn is_crate_manifest(path: &str) -> bool {
+    path.strip_prefix("crates/")
+        .and_then(|rest| rest.strip_suffix("/Cargo.toml"))
+        .is_some_and(|name| !name.contains('/'))
+}
+
+fn inherits_workspace_lints(manifest: &str) -> bool {
+    let mut in_lints = false;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_lints = line == "[lints]";
+        } else if in_lints && line.replace(' ', "") == "workspace=true" {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Entry, MAX_MARKDOWN_LINES, MAX_PRODUCT_LINES, MAX_SOURCE_LINES, inherits_workspace_lints,
+        is_crate_manifest, line_count, violations,
+    };
+
+    fn entry(path: &str, lines: usize) -> Entry {
+        Entry {
+            path: path.to_owned(),
+            lines,
+        }
+    }
+
+    #[test]
+    fn a_well_formed_tree_has_no_violations() {
+        let entries = [
+            entry("Cargo.toml", 40),
+            entry("crates/ork/src/main.rs", MAX_SOURCE_LINES),
+            entry("docs/design.md", MAX_MARKDOWN_LINES),
+            entry("adapters/host/panel.js", 900),
+            entry(".githooks/pre-commit", 3),
+        ];
+        assert_eq!(violations(&entries), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_unknown_top_level_entry_is_reported() {
+        let problems = violations(&[entry("scripts/build.toml", 1)]);
+        assert_eq!(
+            problems,
+            ["scripts/build.toml: scripts is not an allowed top-level entry"]
+        );
+    }
+
+    #[test]
+    fn another_language_outside_adapters_is_reported() {
+        let problems = violations(&[entry("crates/ork/helper.py", 1)]);
+        assert_eq!(
+            problems,
+            ["crates/ork/helper.py: .py files belong under adapters/"]
+        );
+    }
+
+    #[test]
+    fn long_files_are_reported() {
+        let problems = violations(&[
+            entry("crates/ork/src/big.rs", 501),
+            entry("docs/plan.md", 201),
+        ]);
+        assert_eq!(
+            problems,
+            [
+                "crates/ork/src/big.rs: 501 lines, the limit is 500",
+                "docs/plan.md: 201 lines, the limit is 200",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_product_budget_ignores_tests_and_xtask() {
+        let entries: Vec<Entry> = (0..=MAX_PRODUCT_LINES / MAX_SOURCE_LINES)
+            .flat_map(|index| {
+                [
+                    entry(
+                        &format!("crates/ork/src/module_{index}.rs"),
+                        MAX_SOURCE_LINES,
+                    ),
+                    entry(
+                        &format!("crates/ork/tests/cli/case_{index}.rs"),
+                        MAX_SOURCE_LINES,
+                    ),
+                    entry(
+                        &format!("crates/xtask/src/task_{index}.rs"),
+                        MAX_SOURCE_LINES,
+                    ),
+                ]
+            })
+            .collect();
+        assert_eq!(
+            violations(&entries),
+            ["20500 product lines, the budget is 20000"]
+        );
+    }
+
+    #[test]
+    fn lines_are_counted_with_or_without_a_final_newline() {
+        assert_eq!(line_count(b""), 0);
+        assert_eq!(line_count(b"one\ntwo\n"), 2);
+        assert_eq!(line_count(b"one\ntwo"), 2);
+    }
+
+    #[test]
+    fn only_manifests_directly_under_crates_are_crate_manifests() {
+        assert!(is_crate_manifest("crates/ork/Cargo.toml"));
+        assert!(!is_crate_manifest("Cargo.toml"));
+        assert!(!is_crate_manifest("crates/ork/tests/fixture/Cargo.toml"));
+    }
+
+    #[test]
+    fn workspace_lints_must_be_inherited_in_the_lints_table() {
+        assert!(inherits_workspace_lints(
+            "[package]\nname = \"a\"\n\n[lints]\nworkspace = true\n"
+        ));
+        assert!(!inherits_workspace_lints(
+            "[package]\nversion.workspace = true\n"
+        ));
+        assert!(!inherits_workspace_lints(
+            "[dependencies]\nworkspace = true\n[lints]\n"
+        ));
+    }
+}

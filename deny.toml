@@ -1,0 +1,25 @@
+# The dependency audit: "cargo xtask check --full". Needs cargo-deny.
+
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Every licence a dependency may carry. Adding one is a decision of its own.
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[licenses.private]
+# The workspace's own crates are unpublished and declare no licence.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

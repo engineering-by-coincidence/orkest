@@ -1,0 +1,63 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Every dependency is declared here once; crates opt in with "workspace = true".
+[workspace.dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+ork-home = { path = "crates/ork-home" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[workspace.lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+# The gate runs clippy with "-D warnings", so every level below is an error there.
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Suppressions must name the lint they expect and say why.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+# Hooks run on every agent turn: nothing in shipped code may panic.
+expect_used = "warn"
+indexing_slicing = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+
+# Output and process control stay at the edge of the binary.
+dbg_macro = "warn"
+exit = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+
+# Size limits; the thresholds are in clippy.toml.
+cognitive_complexity = "warn"
+excessive_nesting = "warn"
+
+# Pedantic lints that cost more than they catch here.
+missing_errors_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = "symbols"

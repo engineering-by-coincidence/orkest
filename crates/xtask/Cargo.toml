@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+description = "The gate, the test runner and the git hooks for this repository"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

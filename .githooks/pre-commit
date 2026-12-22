@@ -1,0 +1,3 @@
+#!/bin/sh
+# Forwards to tested Rust: crates/xtask/src/hooks.rs.
+exec cargo xtask hook pre-commit "$@"

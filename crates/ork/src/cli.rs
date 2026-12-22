@@ -1,0 +1,46 @@
+//! The command line, as types.
+
+use clap::{Parser, Subcommand};
+
+/// Upper bound on top-level commands. Raising it is a change of its own.
+#[cfg(test)]
+const MAX_COMMANDS: usize = 12;
+
+/// Coordinates coding agents from several vendors on one codebase.
+#[derive(Debug, Parser)]
+#[command(name = "ork", version, propagate_version = true)]
+pub(crate) struct Cli {
+    /// Print the report as JSON.
+    #[arg(long, global = true)]
+    pub(crate) json: bool,
+
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// Show where ork keeps its state.
+    Paths,
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::{Cli, MAX_COMMANDS};
+
+    #[test]
+    fn the_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn the_command_count_stays_within_the_cap() {
+        let count = Cli::command().get_subcommands().count();
+        assert!(
+            count <= MAX_COMMANDS,
+            "{count} top-level commands, the cap is {MAX_COMMANDS}"
+        );
+    }
+}

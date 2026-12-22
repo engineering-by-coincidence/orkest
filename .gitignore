@@ -1,0 +1,12 @@
+/target/
+.worktrees/
+
+# Share the agent instructions even where a machine-wide ignore hides AGENTS.md.
+!AGENTS.md
+
+.DS_Store
+.env
+.env.*
+.idea/
+.vscode/
+*.log
