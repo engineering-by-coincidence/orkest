@@ -27,6 +27,9 @@ object on standard input. The fields the gate needs:
 It also sends `transcript_path`, `permission_mode`, `model`, `effort`, `prompt_id` and
 `context_window`. Read what is needed and ignore the rest.
 
+A command that runs in the background sends the same event. So does one from a sub-agent, with the
+`session_id` of its parent, and with `agent_id` and `agent_type` besides.
+
 ## Answers
 
 | The hook                                 | The command   | The agent sees                       |
@@ -54,11 +57,42 @@ A refusal:
 The agent sees the reason after the words `PreToolUse:Bash hook error:`, so write it as a full
 sentence that makes sense there.
 
+## The life of a session
+
+Seen in interactive sessions.
+
+| What happens                                             | Events                                                                          |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| It opens                                                 | `SessionStart` with the `source` `startup`                                      |
+| It is resumed                                            | `SessionStart` with the `source` `resume` and the same `session_id`             |
+| `/clear`                                                 | `SessionEnd`, then `SessionStart` with the `source` `clear` and a new id         |
+| `/compact`                                               | `SessionStart` with the `source` `compact` and the same id                      |
+| The user sends a prompt, also while the agent works      | `UserPromptSubmit`                                                              |
+| The agent goes on because background work has ended      | `UserPromptSubmit`                                                              |
+| The agent is done                                        | `Stop`                                                                          |
+| The request to the model fails                           | `StopFailure`, and no `Stop`                                                    |
+| The user presses `Esc`                                   | `Interrupt`, and no `Stop`                                                      |
+| The agent asks for permission or asks a question         | `PermissionRequest`, and `Notification` 6 seconds later                         |
+| Another hook blocks the prompt                           | `UserPromptSubmit`, and nothing after it                                        |
+| It is closed, by `/exit`, a signal or a closed terminal  | `SessionEnd`                                                                    |
+| It is killed with `kill -9`                              | None                                                                            |
+
+- Every event has `session_id`, `cwd` and `transcript_path`. The events that end a turn have `model`
+  too. `SessionStart` can lack it, and `UserPromptSubmit` always does.
+- `Stop` lists in `background_tasks` what still runs, each with a `type`, `shell` or `subagent`, and
+  a `status`. When a sub-agent there ends, the session goes on.
+- A `SubagentStop` without an `agent_type` can follow an ordinary turn.
+- The parent process of a hook is the `claude` process of its session, also in the background
+  (`claude --bg`) and in a headless run.
+- A `SessionEnd` hook has 1.5 seconds, according to the documentation, unless its entry has a
+  `timeout`.
+
 ## In the sandbox
 
 Claude Code can run shell commands in a sandbox. A command there can read the user's home, apart from
 what the settings deny, and write in few places. It can lock a file that it may only read, and that
-lock counts on both sides of the sandbox. Hooks run outside it.
+lock counts on both sides of the sandbox. It can ask with `kill(pid, 0)` whether a process exists,
+also one that it may not signal. `ps` does not run there. Hooks run outside it.
 
 ## What follows for ork
 
@@ -69,8 +103,12 @@ lock counts on both sides of the sandbox. Hooks run outside it.
 - **`ork hook` creates the gate's lock file** when it is missing. A command in the sandbox cannot.
 - **The hook entry sets its own short `timeout`.** A slow hook holds up the command until then. The
   test used 5 seconds; the default was not measured.
+- **A session is gone** after its `SessionEnd`, or when its process has ended.
+- **A session whose `Stop` names a running sub-agent is still working.** One that only left a shell
+  command running is not, since that can be a server.
+- **After a blocked prompt a session looks as if it were working,** until its next event.
 
 ## Not tested
 
-Commands run by sub-agents or in the background, and two hooks that disagree. Apart from one refusal
-in an interactive session, the runs above were headless (`claude -p`).
+Two hooks that disagree, agent teams, and the desktop and web apps. The answers above were seen in
+headless runs (`claude -p`), and one refusal in an interactive session.
