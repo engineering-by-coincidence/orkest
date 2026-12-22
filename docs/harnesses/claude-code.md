@@ -7,8 +7,8 @@ What `ork` relies on in Claude Code. Each statement was seen in a run of the rea
 
 In `settings.json`, in the home of an account: `~/.claude`, or the directory that
 `CLAUDE_CONFIG_DIR` names. An open session picks up a changed hook within seconds. That was seen in
-a headless run, with the hook in the settings of a project. `"disableAllHooks": true` in the same
-file switches every hook off.
+a headless run with the settings of a project, and in an interactive session with the user's own.
+`"disableAllHooks": true` in the same file switches every hook off.
 
 ## Before a shell command
 
@@ -54,16 +54,23 @@ A refusal:
 The agent sees the reason after the words `PreToolUse:Bash hook error:`, so write it as a full
 sentence that makes sense there.
 
+## In the sandbox
+
+Claude Code can run shell commands in a sandbox. A command there can read the user's home, apart from
+what the settings deny, and write in few places. It can lock a file that it may only read, and that
+lock counts on both sides of the sandbox. Hooks run outside it.
+
 ## What follows for ork
 
 - **`ork hook` never exits 2.** That is the code for a usage error everywhere else in `ork`, and
   here it would block every shell command of every session. It refuses with JSON and exit code 0.
 - **A crash lets the command through.** A panic ends the release build with a signal, and a debug
   build with code 101.
+- **`ork hook` creates the gate's lock file** when it is missing. A command in the sandbox cannot.
 - **The hook entry sets its own short `timeout`.** A slow hook holds up the command until then. The
   test used 5 seconds; the default was not measured.
 
 ## Not tested
 
-Commands run by sub-agents or in the background, two hooks that disagree, and interactive sessions.
-The runs above were headless (`claude -p`).
+Commands run by sub-agents or in the background, and two hooks that disagree. Apart from one refusal
+in an interactive session, the runs above were headless (`claude -p`).

@@ -1,6 +1,7 @@
 //! ork hook, with events as the harnesses send them.
 
 use std::os::unix::fs::symlink;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -110,6 +111,21 @@ fn everything_else_goes_ahead_without_a_word() {
             "{event}"
         );
     }
+}
+
+#[test]
+fn the_gate_is_ready_again_after_its_directory_was_cleared() {
+    let sandbox = Sandbox::new();
+    let hook = |home: &Path| {
+        let hook = sandbox.prepare(&["hook", "claude-code"]);
+        let run = hook.env("ORK_HOME", home).input(&before_shell("ls")).run();
+        (run.code, run.stdout + &run.stderr)
+    };
+    let silent = (Some(0), String::new());
+    assert_eq!(hook(&sandbox.path("home")), silent);
+    assert!(sandbox.path("home/gate/lock").is_file());
+    // Nothing can be created inside a file.
+    assert_eq!(hook(&sandbox.path("home/gate/lock")), silent);
 }
 
 #[test]

@@ -23,10 +23,9 @@ In `hooks.json`, as named groups. `ork` has a group of its own:
 }
 ```
 
-The tests used the file of a workspace, `.agents/hooks.json`. `ork setup` writes the user's own,
-`~/.gemini/config/hooks.json`, which was not tested apart from that: the previous tool's gate is
-there and works. The timeout is in seconds. According to the CLI's documentation, `"enabled": false`
-in a group switches it off.
+This is the user's own file, `~/.gemini/config/hooks.json`, which `ork setup` writes. A workspace
+can have one too, `.agents/hooks.json`, and the answers below were seen with that. The timeout is in
+seconds. According to the CLI's documentation, `"enabled": false` in a group switches it off.
 
 ## Before a shell command
 
@@ -56,9 +55,21 @@ It also sends `cwd`, `conversationId`, `rootConversationId`, `workspacePaths`, `
 A refusal is `{"decision": "deny", "reason": "why, and what to run instead"}`. The agent sees the
 reason after the words `tool call denied by pre-tool hook:`.
 
+## In the sandbox
+
+Antigravity can run an agent's commands in a sandbox, and did so in these runs. A command there:
+
+- can change files in the workspace, in the temporary directories and in `~/.cache`;
+- can read the directories of common tools, such as `~/.local/bin`;
+- can read nothing else in the user's home, and for most of it `stat` fails too.
+
+A lock on a file in `~/.cache` counts on both sides of the sandbox.
+
 ## What follows for ork
 
 - **It needs its own answer.** The refusal of Claude Code and Codex counts as "something else".
+- **`ork` keeps its files in `~/.cache/ork`.** In most other places in the user's home, the gate could
+  not take turns here.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,
   `"decision": "allow"` also skips the question to the user.
 

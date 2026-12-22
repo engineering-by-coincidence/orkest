@@ -42,6 +42,12 @@ runs above used `--dangerously-bypass-hook-trust` instead.
   each hook it answers with `command`, `enabled` and a `trustStatus` of `trusted`, `untrusted` or
   `modified`. It lists none when hooks are off. This took 0.03 seconds and asked no model.
 
+## In the sandbox
+
+This was seen with `codex sandbox`, which runs one command there and asks no model, in the mode
+`workspace-write`. The command could read the user's home but write in few places. It could lock a
+file that it might only read, and that lock counted on both sides of the sandbox.
+
 ## What follows for ork
 
 - One answer format serves both harnesses, and the rule that `ork hook` never exits 2 holds here too.
@@ -55,5 +61,6 @@ runs above used `--dangerously-bypass-hook-trust` instead.
 
 ## Not tested
 
-Commands run by sub-agents or in the background, two hooks that disagree, and interactive sessions.
+Whether hooks run inside the sandbox, commands run by sub-agents or in the background, two hooks that
+disagree, and interactive sessions.
 The runs above were headless (`codex exec`).

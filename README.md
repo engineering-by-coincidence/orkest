@@ -27,6 +27,10 @@ Two things are yours to do, because they are decisions about trust:
   `/permissions`. The gate runs nothing but tests, builds, checks and scripts named after one of
   these, so this allows what a project's own tests can do.
 
+Commands in a sandbox take turns too. If they may not write to `~/.cache/ork`, those who wait see no
+name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWrite` in Claude Code's
+`settings.json`, or to `writable_roots` under `[sandbox_workspace_write]` in Codex's `config.toml`.
+
 ## Develop
 
 ```sh

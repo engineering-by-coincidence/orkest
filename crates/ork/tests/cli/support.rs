@@ -45,6 +45,11 @@ impl Sandbox {
         self.root.join("user")
     }
 
+    /// Where ork keeps its files when no variable names another place.
+    pub(crate) fn ork_home(&self) -> PathBuf {
+        self.user_home().join(".cache/ork")
+    }
+
     /// A path inside the sandbox that nothing has created.
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.root.join(name)

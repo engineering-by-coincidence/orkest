@@ -2,9 +2,11 @@
 
 use std::io;
 
+use ork_gate::Gate;
 use ork_harness::Harness;
 use serde_json::Value;
 
+use crate::commands::home;
 use crate::environment::Environment;
 use crate::error::Error;
 
@@ -13,9 +15,21 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<
     let line = harness
         .shell_command(io::stdin().lock())
         .map_err(Error::Event)?;
+    let Some(line) = line else {
+        return Ok(None);
+    };
+    prepare_gate(environment);
     let program = &environment.program;
-    let heavy = line.and_then(|line| ork_gate::heavy(&line, program));
+    let heavy = ork_gate::heavy(&line, program);
     Ok(heavy.map(|command| harness.refusal(&reason(&command, program))))
+}
+
+/// The command may need the gate in a sandbox where it cannot create the lock. `ork setup` did, in
+/// a directory that people clear now and then. If this fails, the gate itself says so.
+fn prepare_gate(environment: &Environment) {
+    if let Ok(home) = home(environment) {
+        let _ = Gate::new(home.root()).prepare();
+    }
 }
 
 fn reason(command: &str, program: &str) -> String {
