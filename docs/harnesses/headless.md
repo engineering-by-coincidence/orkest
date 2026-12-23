@@ -36,7 +36,7 @@ The prompt goes to standard input, which has no limit on its length.
 | Claude Code | `claude -p --output-format stream-json --verbose --model M`                     |
 | Codex       | `codex exec --json --model M -`                                                 |
 | Antigravity | `agy --print= --input-format stream-json --output-format stream-json --model M` |
-| OpenCode    | `opencode run --standalone --format json --model M`                             |
+| OpenCode    | `opencode run --standalone --format json --thinking --model M`                  |
 
 - Antigravity takes the prompt as a line `{"event":"user","message":{"content":"text"}}`. It works in
   the directory it starts in. `--new-project` is not needed and leaves a file behind each time.

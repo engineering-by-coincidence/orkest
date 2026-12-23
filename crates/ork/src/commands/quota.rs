@@ -4,9 +4,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use ork_harness::usage::{self, Credits, Usage};
-use ork_harness::{Launcher, Worker};
+use ork_harness::{Harness, Launcher, Worker};
 use ork_home::Home;
 use ork_quota::{Account, Mode, PaceNote, Quota, Reading, Window};
+use ork_sessions::Sessions;
+use rustix::process::setsid;
 use serde::Serialize;
 
 use crate::age::{age, until};
@@ -73,6 +75,53 @@ pub(crate) fn reading_for(
     home: &Home,
     environment: &Environment,
 ) -> Option<Reading> {
+    let (account, probe) = single_account(worker, launcher, account_id, environment)?;
+    Some(Quota::new(home.root()).read_one(
+        &account,
+        || environment::now().as_secs(),
+        |_| ask_cli(&probe, environment),
+    ))
+}
+
+/// True when `(harness, account)` is an installed quota-bearing account on this machine.
+pub(crate) fn can_probe(harness: &str, account: &str, environment: &Environment) -> bool {
+    session_probe(harness, account, environment).is_some()
+}
+
+/// Detached background entry point: asks one session's account and renews its Herdr label.
+pub(crate) fn refresh_session(harness: Harness, session_id: &str, environment: &Environment) {
+    let _ = setsid();
+    let Ok(home) = home(environment) else {
+        return;
+    };
+    let sessions = Sessions::new(home.root());
+    let now = environment::now().as_secs();
+    let Some(session) = sessions.get(harness.name(), session_id, now) else {
+        return;
+    };
+    let Some((account, probe)) = session_probe(&session.harness, &session.account, environment)
+    else {
+        return;
+    };
+    let ran = Quota::new(home.root()).refresh_one(
+        &account,
+        || environment::now().as_secs(),
+        |_| ask_cli(&probe, environment),
+    );
+    if ran
+        && let Some(current) =
+            sessions.get(harness.name(), session_id, environment::now().as_secs())
+    {
+        crate::herdr::renew_label(&home, &sessions, &current, environment);
+    }
+}
+
+fn single_account(
+    worker: Worker,
+    base: &Launcher,
+    account_id: &str,
+    environment: &Environment,
+) -> Option<(Account, Launcher)> {
     if worker == Worker::OpenCode || worker.account_variables().contains(&account_id) {
         return None;
     }
@@ -85,7 +134,7 @@ pub(crate) fn reading_for(
         let name = claude_name(&path, usual.as_deref());
         (name, (usual.as_ref() != Some(&path)).then_some(path))
     } else {
-        (worker_label(worker).to_owned(), launcher.home.clone())
+        (worker_label(worker).to_owned(), base.home.clone())
     };
     let account = Account {
         harness: worker.name().to_owned(),
@@ -94,32 +143,44 @@ pub(crate) fn reading_for(
     };
     let probe = Launcher {
         worker,
-        program: launcher.program.clone(),
-        without: launcher.without.clone(),
+        program: base.program.clone(),
+        without: base.without.clone(),
         home: probe_home,
     };
-    Some(Quota::new(home.root()).read_one(
-        &account,
-        || environment::now().as_secs(),
-        |_| {
-            probe
-                .worker
-                .usage(&probe, environment::now().as_secs(), &environment.temporary)
-                .map_err(|error| error.to_string())
-        },
-    ))
+    Some((account, probe))
+}
+
+fn session_probe(
+    harness: &str,
+    account_id: &str,
+    environment: &Environment,
+) -> Option<(Account, Launcher)> {
+    let worker = Worker::from_name(harness)?;
+    if worker == Worker::ClaudeCode
+        && !usage::claude_homes(&environment.places())
+            .iter()
+            .any(|home| home == Path::new(account_id))
+    {
+        return None;
+    }
+    let launcher = environment.launcher(worker)?;
+    single_account(worker, &launcher, account_id, environment)
+}
+
+fn ask_cli(launcher: &Launcher, environment: &Environment) -> Result<Usage, String> {
+    launcher
+        .worker
+        .usage(
+            launcher,
+            environment::now().as_secs(),
+            &environment.temporary,
+        )
+        .map_err(|error| error.to_string())
 }
 
 fn ask_probe(probe: &Probe, environment: &Environment) -> Result<Usage, String> {
     match probe {
-        Probe::Cli(launcher) => launcher
-            .worker
-            .usage(
-                launcher,
-                environment::now().as_secs(),
-                &environment.temporary,
-            )
-            .map_err(|error| error.to_string()),
+        Probe::Cli(launcher) => ask_cli(launcher, environment),
         Probe::OpenRouter {
             curl: Some(curl),
             key,
@@ -185,28 +246,14 @@ fn claude_name(home: &Path, usual: Option<&Path>) -> String {
 }
 
 fn claude_accounts(environment: &Environment, base: &Launcher) -> Vec<(Account, Probe)> {
-    let worker = Worker::ClaudeCode;
-    let usual = environment
-        .user_home
-        .as_ref()
-        .map(|home| home.join(".claude"));
-    let mut installed = Vec::new();
-    for home in usage::claude_homes(&environment.places()) {
-        let name = claude_name(&home, usual.as_deref());
-        let account = Account {
-            harness: worker.name().to_owned(),
-            account: home.display().to_string(),
-            name,
-        };
-        let launcher = Launcher {
-            worker,
-            program: base.program.clone(),
-            without: base.without.clone(),
-            home: (usual.as_ref() != Some(&home)).then_some(home),
-        };
-        installed.push((account, Probe::Cli(launcher)));
-    }
-    installed
+    usage::claude_homes(&environment.places())
+        .into_iter()
+        .filter_map(|home| {
+            let id = home.display().to_string();
+            let (account, probe) = single_account(Worker::ClaudeCode, base, &id, environment)?;
+            Some((account, Probe::Cli(probe)))
+        })
+        .collect()
 }
 
 impl fmt::Display for Report {

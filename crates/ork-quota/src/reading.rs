@@ -1,5 +1,8 @@
 //! Public readings, with pace fixed at the time of their successful answer.
 
+#[cfg(test)]
+mod tests;
+
 use ork_harness::usage::{Credits, Window as Allowance};
 use serde::Serialize;
 
@@ -40,6 +43,25 @@ pub struct Exhausted {
 pub enum PaceNote {
     RunsOutEarly,
     ExpiresUnused(u8),
+}
+
+/// The slice of an account's reading that applies to one model, free of account names and paths.
+#[derive(Clone, Debug, Serialize)]
+pub struct ForModel {
+    pub read: u64,
+    pub windows: Vec<ModelWindow>,
+    pub credits: Option<Credits>,
+}
+
+/// One quota window that counts for a model.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ModelWindow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
+    pub name: String,
+    pub minutes: Option<u32>,
+    pub left: f64,
+    pub resets: Option<u64>,
 }
 
 impl From<&Saved> for Reading {
@@ -131,6 +153,41 @@ impl Reading {
             has_credits,
         })
     }
+
+    /// Cuts this reading down to the pools that count for `model`, shortest window first.
+    pub fn for_model(&self, model: Option<&str>) -> Option<ForModel> {
+        let read = self.read?;
+        let model = model.unwrap_or_default();
+        let mut windows: Vec<ModelWindow> = self
+            .pools
+            .iter()
+            .filter(|pool| pool.counts_for(model))
+            .flat_map(|pool| {
+                let pool_name = pool
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned);
+                pool.windows.iter().map(move |window| ModelWindow {
+                    pool: pool_name.clone(),
+                    name: window.allowance.name.clone(),
+                    minutes: window.allowance.minutes,
+                    left: window.allowance.left,
+                    resets: window.allowance.resets,
+                })
+            })
+            .collect();
+        windows.sort_by_key(|window| window.minutes.unwrap_or(u32::MAX));
+        if windows.is_empty() && self.credits.is_none() {
+            return None;
+        }
+        Some(ForModel {
+            read,
+            windows,
+            credits: self.credits.clone(),
+        })
+    }
 }
 
 impl Window {
@@ -179,209 +236,4 @@ pub fn pace(window: &Allowance, read: u64) -> Option<f64> {
 
 fn tenth(value: f64) -> f64 {
     (value * 10.0).round() / 10.0 + 0.0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{PaceNote, Window as ReadingWindow, pace};
-    use ork_harness::usage::Window;
-
-    #[test]
-    fn pace_compares_quota_and_time_at_the_reading() {
-        let mut window = Window {
-            name: "daily".into(),
-            minutes: Some(1440),
-            left: 70.0,
-            resets: Some(86400),
-        };
-        assert_eq!(pace(&window, 43200), Some(20.0));
-        assert_eq!(pace(&window, 0), Some(-30.0));
-        assert_eq!(pace(&window, 90000), Some(70.0));
-        window.resets = Some(200_000);
-        assert_eq!(pace(&window, 0), Some(-30.0));
-        window.minutes = Some(300);
-        assert_eq!(pace(&window, 0), None);
-        window.minutes = Some(10080);
-        window.resets = None;
-        assert_eq!(pace(&window, 0), None);
-    }
-
-    #[test]
-    fn pace_and_window_left_serialize_with_at_most_one_decimal() {
-        for tenths in -1000i32..=1000 {
-            let value = super::tenth(f64::from(tenths) / 10.0 + 0.004);
-            let encoded = serde_json::to_string(&value).unwrap();
-            assert!(!encoded.starts_with("-0.0"), "{encoded}");
-            if let Some((_, decimals)) = encoded.split_once('.') {
-                assert!(decimals.len() <= 1, "{tenths} -> {encoded}");
-            }
-        }
-    }
-
-    #[test]
-    fn pace_notes_interpret_early_exhaustion_and_expiring_unused_quota() {
-        let make = |left: f64, read: u64, resets: u64| {
-            let allowance = Window {
-                name: "weekly".into(),
-                minutes: Some(10080),
-                left,
-                resets: Some(resets),
-            };
-            ReadingWindow {
-                pace: pace(&allowance, read),
-                allowance,
-            }
-        };
-        let week = 604_800u64;
-        assert_eq!(
-            make(50.0, week / 10, week).pace_note(Some(week / 10), week / 10),
-            Some(PaceNote::RunsOutEarly)
-        );
-        // Used-up windows say nothing about pace even when pace <= -10.
-        assert_eq!(
-            make(0.0, week / 2, week).pace_note(Some(week / 2), week / 2),
-            None
-        );
-        // 15+ points above even use, but >= 1/5 of the week remains: nothing.
-        let four_fifths = week * 4 / 5;
-        assert_eq!(
-            make(60.0, four_fifths, week).pace_note(Some(four_fifths), four_fifths),
-            None
-        );
-        // Less than 1/5 of the week remains (90% elapsed), 55% left -> 45% used -> 50% unused.
-        let nine_tenths = week * 9 / 10;
-        assert_eq!(
-            make(55.0, nine_tenths, week).pace_note(Some(nine_tenths), nine_tenths),
-            Some(PaceNote::ExpiresUnused(50))
-        );
-        // 100% left near rollover projects 100% expiring unused.
-        assert_eq!(
-            make(100.0, nine_tenths, week).pace_note(Some(nine_tenths), nine_tenths),
-            Some(PaceNote::ExpiresUnused(100))
-        );
-        // Less than 15 points above even use near rollover: nothing.
-        assert_eq!(
-            make(24.0, nine_tenths, week).pace_note(Some(nine_tenths), nine_tenths),
-            None
-        );
-    }
-
-    #[test]
-    fn unnamed_and_matching_named_pools_count_for_a_model() {
-        let pool = |name: Option<&str>| super::Pool {
-            name: name.map(str::to_owned),
-            windows: Vec::new(),
-        };
-        assert!(pool(None).counts_for("claude-opus-4-6"));
-        assert!(pool(Some("Fable")).counts_for("claude-fable-5"));
-        assert!(!pool(Some("Fable")).counts_for("claude-opus-4-6"));
-        assert!(pool(Some("Gemini Models")).counts_for("gemini-4-carbon-high"));
-        assert!(!pool(Some("Gemini Models")).counts_for("claude-sonnet-4-6"));
-        assert!(pool(Some("Claude & GPT-OSS")).counts_for("claude-sonnet-4-6"));
-        assert!(pool(Some("Claude & GPT-OSS")).counts_for("gpt-oss-120b-medium"));
-        assert!(!pool(Some("Claude & GPT-OSS")).counts_for("gpt-6-sol"));
-        assert!(pool(Some("GPT-5.3-Codex-Spark")).counts_for("gpt-5.3-codex-spark"));
-        assert!(!pool(Some("GPT-5.3-Codex-Spark")).counts_for("gpt-6-sol"));
-    }
-
-    #[test]
-    fn used_up_checks_matching_pools_half_percent_threshold_and_resets() {
-        use super::{Exhausted, Pool, Reading};
-        use crate::Account;
-        use ork_harness::usage::Credits;
-
-        let window = |name: &str, left: f64, resets: Option<u64>| ReadingWindow {
-            allowance: Window {
-                name: name.into(),
-                minutes: Some(300),
-                left,
-                resets,
-            },
-            pace: None,
-        };
-        let mut reading = Reading {
-            account: Account {
-                harness: "codex".into(),
-                account: "/u/.codex".into(),
-                name: "Codex".into(),
-            },
-            plan: None,
-            read: Some(100),
-            problem: None,
-            pools: vec![
-                Pool {
-                    name: None,
-                    windows: vec![window("5h", 0.5, Some(500))],
-                },
-                Pool {
-                    name: Some("Fable".into()),
-                    windows: vec![window("weekly", 0.0, Some(900))],
-                },
-            ],
-            credits: None,
-        };
-        assert_eq!(reading.used_up("gpt-6-sol", 200), None);
-        assert_eq!(
-            reading.used_up("claude-fable-5", 200),
-            Some(Exhausted {
-                window: "Fable weekly".into(),
-                resets: Some(900),
-                has_credits: false,
-            })
-        );
-        assert_eq!(reading.used_up("claude-fable-5", 900), None);
-
-        reading.pools[0].windows[0].allowance.left = 0.4;
-        reading.credits = Some(Credits {
-            left: Some(12.5),
-            currency: None,
-            unlimited: false,
-            resets: None,
-        });
-        assert_eq!(
-            reading.used_up("gpt-6-sol", 200),
-            Some(Exhausted {
-                window: "5h".into(),
-                resets: Some(500),
-                has_credits: true,
-            })
-        );
-        reading.problem = Some("offline".into());
-        assert_eq!(reading.used_up("gpt-6-sol", 200), None);
-    }
-
-    #[test]
-    fn kiro_is_used_up_only_when_bounded_credits_reach_zero() {
-        use super::{Exhausted, Reading};
-        use crate::Account;
-        use ork_harness::usage::Credits;
-
-        let make = |left: Option<f64>, unlimited: bool| Reading {
-            account: Account {
-                harness: "kiro".into(),
-                account: "/u/.kiro".into(),
-                name: "Kiro".into(),
-            },
-            plan: None,
-            read: Some(100),
-            problem: None,
-            pools: Vec::new(),
-            credits: Some(Credits {
-                left,
-                currency: None,
-                unlimited,
-                resets: Some(800),
-            }),
-        };
-        assert_eq!(make(Some(0.01), false).used_up("auto", 200), None);
-        assert_eq!(make(None, true).used_up("auto", 200), None);
-        assert_eq!(
-            make(Some(0.0), false).used_up("auto", 200),
-            Some(Exhausted {
-                window: "credits".into(),
-                resets: Some(800),
-                has_credits: false,
-            })
-        );
-    }
 }

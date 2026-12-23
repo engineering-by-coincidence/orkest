@@ -1,6 +1,7 @@
 //! The quota store. It owns freshness, locking and pace, and knows no CLI protocol.
 
 mod reading;
+mod refresh;
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,8 @@ use ork_harness::usage::Usage;
 use ork_home::{create_private, replace};
 use serde::{Deserialize, Serialize};
 
-pub use reading::{Exhausted, PaceNote, Pool, Reading, Window, pace};
+pub use reading::{Exhausted, ForModel, ModelWindow, PaceNote, Pool, Reading, Window, pace};
+pub use refresh::SESSION_REFRESH_AGE;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Account {
@@ -100,10 +102,37 @@ impl Quota {
         now: impl Fn() -> u64,
         ask: impl FnOnce(&Account) -> Result<Usage, String>,
     ) -> Reading {
+        self.ask_one(account, due, now, ask).0
+    }
+
+    /// What is currently on file for one account and model, without locking or asking any CLI.
+    pub fn cached_for_model(
+        &self,
+        harness: &str,
+        account: &str,
+        model: Option<&str>,
+    ) -> Option<ForModel> {
+        let known = self.load();
+        let found = known
+            .iter()
+            .find(|it| it.account.harness == harness && it.account.account == account)?;
+        Reading::from(found).for_model(model)
+    }
+
+    /// Asks a single account when `should_ask` says so under the store lock, merging its reading
+    /// into `readings.json` while keeping the saved readings of every other account.
+    pub(crate) fn ask_one(
+        &self,
+        account: &Account,
+        should_ask: impl FnOnce(&Saved, u64) -> bool,
+        now: impl Fn() -> u64,
+        ask: impl FnOnce(&Account) -> Result<Usage, String>,
+    ) -> (Reading, bool) {
         let lock = self.lock().ok();
         let mut known = self.load();
         let mut entry = saved(account, &known);
-        if due(&entry, now()) {
+        let ran = should_ask(&entry, now());
+        if ran {
             entry.record(ask(&entry.account), now());
             if let Some(existing) = known.iter_mut().find(|it| {
                 it.account.harness == account.harness && it.account.account == account.account
@@ -116,7 +145,7 @@ impl Quota {
                 let _ = self.save(&known);
             }
         }
-        Reading::from(&entry)
+        (Reading::from(&entry), ran)
     }
 
     fn save(&self, readings: &[Saved]) -> io::Result<()> {

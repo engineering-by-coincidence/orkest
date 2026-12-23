@@ -21,7 +21,7 @@ use ork_home::{at, beside, create_private, replace};
 use serde::{Deserialize, Serialize};
 
 pub use crate::agents::{Agent, SubAgent, SubAgents};
-pub use crate::focus::FocusError;
+pub use crate::focus::{FocusError, caption};
 use crate::place::Place;
 
 /// Seconds after which a session that nothing was heard of is dropped. Its next event brings it
@@ -53,6 +53,11 @@ pub fn in_main_worktree(directory: &Path) -> PathBuf {
 /// repository this is nothing.
 pub fn linked_worktree(directory: &Path) -> Option<(PathBuf, PathBuf)> {
     Place::of(directory).linked_worktree()
+}
+
+/// The branch checked out in a worktree, read directly from its Git `HEAD`.
+pub fn branch(worktree: &Path) -> Option<String> {
+    place::branch(worktree)
 }
 
 /// The open sessions of one ork home.
@@ -90,6 +95,8 @@ pub struct Session {
     pub id: String,
     /// The home of its harness, if that is not the usual one. A second account has one.
     pub home: Option<PathBuf>,
+    /// Whose account it uses: the home with its login, or the variable that overrides it.
+    pub account: String,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub directory: PathBuf,
@@ -129,6 +136,7 @@ pub struct Sighting<'a> {
     pub harness: &'a str,
     pub id: &'a str,
     pub home: Option<PathBuf>,
+    pub account: String,
     pub model: Option<String>,
     pub effort: Effort<'a>,
     pub directory: PathBuf,
@@ -152,6 +160,8 @@ pub struct Recorded {
     pub has_started: bool,
     /// The key of the session that this one has taken over, if it did.
     pub replaced: Option<String>,
+    /// True when the session on file changed.
+    pub changed: bool,
 }
 
 impl Sessions {
@@ -185,6 +195,7 @@ impl Sessions {
             harness: seen.harness.to_owned(),
             id: seen.id.to_owned(),
             home: seen.home,
+            account: seen.account,
             // Not every event has these, and a cleared session runs in the same process.
             model: seen.model.or_else(|| prior.and_then(|it| it.model.clone())),
             effort: match seen.effort {
@@ -214,7 +225,8 @@ impl Sessions {
             lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
         };
         let _ = remove(&path.with_extension(CLEAR));
-        if before.as_ref() != Some(&session) {
+        let changed = before.as_ref() != Some(&session);
+        if changed {
             create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
             if before.is_none() {
                 self.prune(now);
@@ -233,6 +245,7 @@ impl Sessions {
             is_new,
             has_started,
             replaced,
+            changed,
         })
     }
 
@@ -244,7 +257,7 @@ impl Sessions {
         model: Option<&str>,
         effort: Effort<'_>,
         now: u64,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         self.change(harness, id, now, |session| {
             session.note_model(model, effort);
             session.go_on(now);
@@ -260,7 +273,7 @@ impl Sessions {
         model: Option<&str>,
         effort: Effort<'_>,
         now: u64,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         self.change(harness, id, now, |session| {
             session.note_model(model, effort);
             session.go_on(now);
@@ -268,7 +281,7 @@ impl Sessions {
     }
 
     /// Notes that a hook makes an agent go on that was done.
-    pub fn keep_going(&self, harness: &str, id: &str, now: u64) -> io::Result<()> {
+    pub fn keep_going(&self, harness: &str, id: &str, now: u64) -> io::Result<bool> {
         self.change(harness, id, now, |session| session.work(now))
     }
 
@@ -279,17 +292,18 @@ impl Sessions {
         id: &str,
         now: u64,
         change: impl FnOnce(&mut Session),
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         let path = self.path(harness, id);
         let Some(before) = read(&path).filter(|before| is_open(&path, before, now)) else {
-            return Ok(());
+            return Ok(false);
         };
         let mut session = before.clone();
         change(&mut session);
         if session == before {
-            return Ok(());
+            return Ok(false);
         }
-        replace(&path, &serde_json::to_vec(&session)?)
+        replace(&path, &serde_json::to_vec(&session)?)?;
+        Ok(true)
     }
 
     /// True when a session is open in another process than this one. Two windows can show the same.
@@ -316,6 +330,11 @@ impl Sessions {
             replace(&path, text.as_bytes())?;
         }
         Ok(text)
+    }
+
+    /// One open session, with its current caption if it has set one.
+    pub fn get(&self, harness: &str, id: &str, now: u64) -> Option<Session> {
+        open(&self.path(harness, id), now)
     }
 
     /// Every session that is open now. Those in the same worktree follow each other.
@@ -428,6 +447,20 @@ impl Session {
             self.state = State::Working;
             self.since = now;
         }
+    }
+
+    /// Its state as a single word for labels: `working`, `idle`, `interrupted` or `asking`.
+    pub fn label_state(&self) -> &'static str {
+        if self.asking.is_empty() {
+            self.state.name()
+        } else {
+            "asking"
+        }
+    }
+
+    /// True while its own agent or one of its sub-agents is working.
+    pub fn is_busy(&self) -> bool {
+        self.state == State::Working || !self.agents.is_empty()
     }
 
     /// True when it only goes on once its user has answered: its own agent, or one of its sub-agents

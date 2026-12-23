@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ork_delegation::VARIABLE as RUN;
 use ork_harness::{Harness, Launcher, Places, Route, Worker, is_of_a_session};
+use rustix::process::{Pid, getsid};
 
 /// Set for a command that runs inside the gate, and for everything it starts: the process that holds
 /// the gate for it.
@@ -26,8 +27,9 @@ pub(crate) struct Environment {
     path: OsString,
     pub(crate) temporary: PathBuf,
     /// This binary.
-    executable: Option<PathBuf>,
+    pub(crate) executable: Option<PathBuf>,
     pub(crate) directory: Option<PathBuf>,
+    pub(crate) herdr: Option<ork_herdr::Context>,
     pub(crate) gate_held: Option<u32>,
     /// True for an agent that ork has started, and for its hooks.
     pub(crate) is_worker: bool,
@@ -83,6 +85,18 @@ impl Environment {
         };
         let mut arguments = std::env::args_os();
         let program = arguments.next().unwrap_or_default();
+        let parent = parent_id();
+        let herdr = match (
+            text(ork_herdr::TERMINAL_VARIABLE),
+            directory(ork_herdr::SOCKET_VARIABLE),
+        ) {
+            (Some(terminal), Some(socket)) => Some(ork_herdr::Context {
+                terminal,
+                socket,
+                process_session: session_leader(parent),
+            }),
+            _ => None,
+        };
         Self {
             program: Path::new(&program)
                 .file_name()
@@ -109,9 +123,10 @@ impl Environment {
             temporary: std::env::temp_dir(),
             executable: std::env::current_exe().ok(),
             directory: std::env::current_dir().ok(),
+            herdr,
             gate_held: text(GATE_HELD).and_then(|process| process.parse().ok()),
             is_worker: std::env::var_os(RUN).is_some(),
-            parent: parent_id(),
+            parent,
         }
     }
 
@@ -142,22 +157,36 @@ impl Environment {
             worker,
             program: self.find(worker.program())?,
             without: self.session_variables.clone(),
-            home: match worker {
-                Worker::ClaudeCode => self.claude_home.clone(),
-                Worker::Codex => self.codex_home.clone(),
-                _ => None,
-            },
+            home: self.home_for(worker).map(Path::to_path_buf),
         })
     }
 
     /// Whose account a worker uses: the variable that it prefers, or the home with its login.
     pub(crate) fn account(&self, launcher: &Launcher) -> String {
-        let mut preferred = launcher.worker.account_variables().iter();
+        self.account_of(launcher.worker, launcher.home.as_deref())
+    }
+
+    /// Whose account an interactive session of `harness` uses.
+    pub(crate) fn harness_account(&self, harness: Harness) -> String {
+        let worker = harness.worker();
+        self.account_of(worker, self.home_for(worker))
+    }
+
+    fn home_for(&self, worker: Worker) -> Option<&Path> {
+        match worker {
+            Worker::ClaudeCode => self.claude_home.as_deref(),
+            Worker::Codex => self.codex_home.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn account_of(&self, worker: Worker, home: Option<&Path>) -> String {
+        let mut preferred = worker.account_variables().iter();
         if let Some(variable) = preferred.find(|it| self.account_variables.contains(it)) {
             return (*variable).to_owned();
         }
-        launcher.home.as_ref().map_or_else(
-            || self.usual_account(launcher.worker),
+        home.map_or_else(
+            || self.usual_account(worker),
             |home| home.display().to_string(),
         )
     }
@@ -195,4 +224,10 @@ impl Environment {
             fs::canonicalize(&found).ok()? == fs::canonicalize(self.executable.as_ref()?).ok()?;
         is_this.then_some(found)
     }
+}
+
+fn session_leader(parent: u32) -> Option<u32> {
+    let pid = i32::try_from(parent).ok().and_then(Pid::from_raw);
+    let leader = getsid(pid).or_else(|_| getsid(None)).ok()?;
+    u32::try_from(leader.as_raw_nonzero().get()).ok()
 }

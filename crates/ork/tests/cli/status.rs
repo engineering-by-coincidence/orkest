@@ -1,5 +1,6 @@
 //! ork status, with sessions that harnesses report through ork hook.
 
+mod fields;
 mod more;
 
 use std::fs::{self, File};

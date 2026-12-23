@@ -8,6 +8,7 @@ mod cli;
 mod commands;
 mod environment;
 mod error;
+mod herdr;
 mod output;
 mod table;
 mod texts;

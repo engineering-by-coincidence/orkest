@@ -15,8 +15,15 @@ use crate::error::Error;
 use crate::table::Table;
 
 #[derive(Serialize)]
+struct ListedSession {
+    #[serde(flatten)]
+    session: Session,
+    branch: Option<String>,
+}
+
+#[derive(Serialize)]
 pub(crate) struct Status {
-    sessions: Vec<Session>,
+    sessions: Vec<ListedSession>,
     /// The name of the session that asks.
     you: Option<String>,
     /// What is handed to the CLI of another harness, and goes on.
@@ -35,9 +42,17 @@ pub(crate) fn run(environment: &Environment) -> Result<Status, Error> {
 /// What a session sees, if it is one that asks.
 pub(crate) fn look(home: &Home, own: Option<Session>) -> Result<Status, Error> {
     let now = environment::now().as_secs();
-    let sessions = Sessions::new(home.root());
+    let sessions = Sessions::new(home.root())
+        .open(now)
+        .map_err(Error::Look)?
+        .into_iter()
+        .map(|session| ListedSession {
+            branch: ork_sessions::branch(&session.worktree),
+            session,
+        })
+        .collect();
     Ok(Status {
-        sessions: sessions.open(now).map_err(Error::Look)?,
+        sessions,
         you: own.map(|session| session.name),
         runs: Runs::new(home.root()).going_on(),
         gate: Gate::new(home.root()).inside().map_err(Error::Look)?,
@@ -50,7 +65,7 @@ impl fmt::Display for Status {
         if self.sessions.is_empty() {
             writeln!(formatter, "no open sessions")?;
         }
-        let sessions = self.sessions.iter().map(|it| self.session(it));
+        let sessions = self.sessions.iter().map(|it| self.session(&it.session));
         let rows: Vec<_> = sessions
             .chain(self.runs.iter().map(|it| self.run(it)))
             .collect();

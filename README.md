@@ -28,6 +28,8 @@ ground-up rewrite as a single Rust binary. It does six jobs, for Claude Code, Co
   a key for it. It asks their own CLIs again when its numbers are more than a minute old.
 - **Files for a worktree.** A session or a worker that starts in a linked worktree of Git gets the ignored
   files that it needs from the main one, such as `.env`. [More about it below](#files-for-a-worktree).
+- **Herdr.** In a terminal of Herdr, `ork2` labels its terminals with what a session or a worker is
+  doing.
 
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
 commands.

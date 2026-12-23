@@ -48,6 +48,15 @@ pub enum Harness {
 impl Harness {
     pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];
 
+    /// Its worker counterpart.
+    pub const fn worker(self) -> Worker {
+        match self {
+            Self::ClaudeCode => Worker::ClaudeCode,
+            Self::Codex => Worker::Codex,
+            Self::Antigravity => Worker::Antigravity,
+        }
+    }
+
     /// Its name on the command line and in reports.
     pub fn name(self) -> &'static str {
         match self {

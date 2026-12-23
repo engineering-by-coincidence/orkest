@@ -13,6 +13,7 @@ mod focus;
 mod gate;
 mod harness;
 mod help;
+mod herdr;
 mod hook;
 mod mail;
 mod mcp;

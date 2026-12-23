@@ -78,6 +78,10 @@ pub(crate) enum Command {
         /// Show saved answers without asking any account.
         #[arg(long)]
         cached: bool,
+        #[arg(long, hide = true, requires = "session", value_parser = harness)]
+        harness: Option<Harness>,
+        #[arg(long, hide = true, requires = "harness")]
+        session: Option<String>,
     },
     /// Hand a task to another model, which works here by itself.
     ///
