@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::shell;
-use crate::tools::{self, QUICK_TOOLS, TOOLS, has, is_whole, judge};
+use crate::tools::{self, has, judge};
 
 /// `sh -c "sh -c ..."` is followed this far.
 const MAX_SCRIPTS: usize = 3;
@@ -20,13 +20,21 @@ const WRAPPERS: &[&str] = &[
     "caffeinate", "corepack", "env", "gtimeout", "nice", "nohup", "time", "timeout",
 ];
 const WRAPPER_VALUES: &[&str] = &["-k", "-n", "-o", "-s", "-t", "-u"];
-const SHELLS: &[&str] = &["bash", "dash", "sh", "zsh"];
-
-/// Words that say, in the name of a script, that it is a test, a build or a check.
-const CHECKS: &[&str] = &[
-    "build", "check", "checks", "e2e", "eslint", "lint", "test", "tests", "tsc", "typecheck",
-    "types",
+/// Those that do so behind the word `run` or `exec`.
+const RUNNERS: &[&str] = &["bundle", "coverage", "hatch", "pipenv", "poetry", "uv"];
+const RUNNER_VALUES: &[&str] = &[
+    "--allow-insecure-host", "--cache-dir", "--color", "--concurrency", "--config",
+    "--config-file", "--config-setting", "--context", "--data-dir", "--data-file",
+    "--default-index", "--directory", "--env", "--env-file", "--exclude-newer", "--extra",
+    "--extra-index-url", "--find-links", "--fork-strategy", "--gemfile", "--group", "--include",
+    "--index", "--index-strategy", "--index-url", "--keyring-provider", "--link-mode",
+    "--no-binary-package", "--no-build-isolation-package", "--no-build-package", "--no-extra",
+    "--no-group", "--omit", "--only-group", "--package", "--prerelease", "--project",
+    "--pypi-mirror", "--python", "--rcfile", "--refresh-package", "--reinstall-package",
+    "--resolution", "--save-signal", "--source", "--upgrade-package", "--with", "--with-editable",
+    "--with-requirements", "-C", "-P", "-e", "-f", "-i", "-p", "-w",
 ];
+const SHELLS: &[&str] = &["bash", "dash", "sh", "zsh"];
 
 /// Options of an interpreter that are followed by a value, and those that hold code.
 const INTERPRETER_VALUES: &[&str] = &[
@@ -35,16 +43,20 @@ const INTERPRETER_VALUES: &[&str] = &[
 const CODE: &[&str] = &["--eval", "--print", "-c", "-e", "-p", "-pe"];
 
 /// Options of a package manager that are followed by a value.
-const PACKAGE_VALUES: &[&str] = &[
-    "--cwd", "--dir", "--filter", "--prefix", "--workspace", "-C", "-F", "-w",
+pub(crate) const PACKAGE_VALUES: &[&str] = &[
+    "--cwd", "--dir", "--filter", "--loglevel", "--package", "--prefix", "--registry",
+    "--workspace", "--workspace-concurrency", "-C", "-F", "-p", "-w",
 ];
+/// Those of `yarn workspaces foreach`.
+const EACH_VALUES: &[&str] = &["--exclude", "--from", "--include", "--jobs", "-j"];
 
 /// What a command is to the gate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     /// A whole test suite, a production build or a check of a whole project.
     Heavy,
-    /// A smaller test, build or check, or a script whose name says no more than that it is one.
+    /// A smaller test, build or check, or a script or a task whose name says no more than that it
+    /// is one.
     Light,
     /// Anything else, and whatever keeps running: inside the gate it would let nobody else in.
     Other,
@@ -159,17 +171,30 @@ fn judged(words: &[String]) -> Kind {
     let Some((first, arguments)) = words.split_first() else {
         return Kind::Other;
     };
+    let first = without_version(first);
     match program(first) {
         "bunx" | "npx" | "pnpx" => judged(after_options(arguments, PACKAGE_VALUES)),
         "bun" | "npm" | "pnpm" | "yarn" => package_manager(arguments),
-        "pytest" => tools::python("pytest", arguments),
-        "cargo" => tools::cargo(arguments),
-        name if TOOLS.contains(&name) => tools::tool(name, arguments),
-        name if QUICK_TOOLS.contains(&name) => judge(arguments, true, false),
+        name if RUNNERS.contains(&name) => runner(arguments),
         name if name == "node" || name.starts_with("python") || SHELLS.contains(&name) => {
             interpreter(words, arguments)
         }
-        _ => own_script(first, arguments),
+        name => tools::tool(name, arguments).unwrap_or_else(|| tools::own_script(first, arguments)),
+    }
+}
+
+/// What `uv run` and its like start: a program, or a script that the project gave a name.
+fn runner(arguments: &[String]) -> Kind {
+    let command = match after_options(arguments, RUNNER_VALUES) {
+        [word, rest @ ..] if word == "run" || word == "exec" => after_options(rest, RUNNER_VALUES),
+        _ => return Kind::Other,
+    };
+    match judged(unwrapped(command)) {
+        Kind::Other => {
+            let task = command.first().map(String::as_str);
+            judge(command, tools::is_told_to_check(task), false)
+        }
+        known => known,
     }
 }
 
@@ -179,71 +204,52 @@ fn interpreter(words: &[String], arguments: &[String]) -> Kind {
     let options = arguments
         .get(..arguments.len() - rest.len())
         .unwrap_or_default();
-    match rest {
-        _ if script(words).is_some() || has(options, CODE) => Kind::Other,
-        [module, arguments @ ..] if has(options, &["-m"]) => tools::python(module, arguments),
-        _ if has(options, &["--test"]) => judge(arguments, true, false),
-        _ => judged(rest),
+    if script(words).is_some() || has(options, CODE) {
+        Kind::Other
+    } else if has(options, &["--test"]) {
+        judge(arguments, true, false)
+    } else {
+        // A module has the name of its program, as in `python -m pytest`.
+        judged(rest)
     }
 }
 
-/// A script of the repository's own that says it checks something, as in `scripts/check.sh` or
-/// `scripts/site.mjs build`.
-fn own_script(path: &str, arguments: &[String]) -> Kind {
-    let path = Path::new(path);
-    let is_code = path.extension().is_some();
-    let name = path
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    let mut parts = name.split(['-', '.', '_']);
-    let is_named_so = parts.any(|part| CHECKS.contains(&part));
-    let is_told_to = arguments
-        .first()
-        .is_some_and(|word| CHECKS.contains(&word.as_str()));
-    let is_file = is_code || path.components().count() > 1;
-    let is_check = is_file && is_named_so || is_code && is_told_to;
-    judge(arguments, is_check, false)
-}
-
 fn package_manager(arguments: &[String]) -> Kind {
-    let arguments = after_options(arguments, PACKAGE_VALUES);
-    let Some((first, rest)) = arguments.split_first() else {
+    let Some((first, rest)) = after_options(arguments, PACKAGE_VALUES).split_first() else {
         return Kind::Other;
     };
     match first.as_str() {
         // "yarn workspace NAME ..." names the package without a dash.
         "workspace" => package_manager(rest.get(1..).unwrap_or_default()),
+        "foreach" => package_manager(after_options(rest, EACH_VALUES)),
+        "run" | "run-script" | "workspaces" => package_manager(rest),
         "dlx" | "exec" | "x" => judged(after_options(rest, PACKAGE_VALUES)),
-        "run" | "run-script" => after_options(rest, PACKAGE_VALUES)
-            .split_first()
-            .map_or(Kind::Other, |(name, rest)| package_script(name, rest)),
-        name if TOOLS.contains(&name) || QUICK_TOOLS.contains(&name) => judged(arguments),
-        name => package_script(name, rest),
+        "t" | "tst" => tools::package_script("test", rest),
+        name => tools::tool(name, rest).unwrap_or_else(|| tools::package_script(name, rest)),
     }
 }
 
-/// A package script says what it does in its name: `test`, `build:prod`, `lint`. One that is
-/// named after something else first, as in `docs:build`, may be small.
-fn package_script(name: &str, arguments: &[String]) -> Kind {
-    let parts: Vec<&str> = name.split([':', '-', '_']).collect();
-    let says = |words: &[&str]| parts.iter().any(|part| words.contains(part));
-    let is_check = says(CHECKS) && !says(&["dev", "watch"]);
-    let is_named_after_it =
-        name == "type-check" || parts.first().is_some_and(|part| CHECKS.contains(part));
-    let is_narrow = says(&["affected", "changed", "file", "related", "staged"]);
-    let is_whole = is_named_after_it && !is_narrow && is_whole(arguments, PACKAGE_VALUES);
-    judge(arguments, is_check, is_whole && !has(arguments, &["-v"]))
+/// A package without the version behind its name. The `@` of a scope has a slash behind it, as in
+/// `@scope/tool`.
+fn without_version(package: &str) -> &str {
+    match package.rsplit_once('@') {
+        Some((name, version)) if !version.contains('/') => name,
+        _ => package,
+    }
 }
 
-/// The arguments after any options in front, given those that take a value.
-fn after_options<'words>(mut arguments: &'words [String], values: &[&str]) -> &'words [String] {
+/// The arguments after any options in front, given those that take a value. An option is no value.
+pub(crate) fn after_options<'words>(
+    mut arguments: &'words [String],
+    values: &[&str],
+) -> &'words [String] {
     while let [option, rest @ ..] = arguments {
         if !option.starts_with('-') {
             break;
         }
-        let taken = usize::from(values.contains(&option.as_str()));
-        arguments = rest.get(taken..).unwrap_or_default();
+        let has_value = values.contains(&option.as_str())
+            && rest.first().is_some_and(|value| !value.starts_with('-'));
+        arguments = rest.get(usize::from(has_value)..).unwrap_or_default();
     }
     arguments
 }

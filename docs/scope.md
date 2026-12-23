@@ -15,9 +15,10 @@ adding a command, a store or a harness.
    own queue, without the user relaying anything. Where that is not possible the message waits for
    the recipient's next turn, and the sender is told which of the two happened.
 3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
-   at a time across the machine. A hook refuses a heavy command started outside the gate. The gate
-   takes nothing but tests, builds and checks, which it knows by name. A user who lets agents use it
-   without being asked allows what a project's own tests can do.
+   at a time across the machine. A hook refuses a heavy command started outside the gate. It knows
+   whole runs of the tools that the [README](../README.md) names, and Cargo's check and clippy are
+   light on purpose. The gate takes nothing but tests, builds and checks, which it knows by name. A
+   user who lets agents use it without being asked allows what a project's own tests can do.
 4. **Delegation.** A session hands a bounded task, or a question, to another vendor's CLI and gets
    the result back, with a record of what ran.
 5. **Wiring.** One command installs the hooks and the MCP server into each harness it finds, checks

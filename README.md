@@ -4,7 +4,10 @@
 ground-up rewrite as a single Rust binary. It does four jobs, for Claude Code, Codex and Antigravity:
 
 - **The gate.** Heavy commands such as full test suites and builds run one at a time across the
-  machine. A hook refuses one that an agent starts outside the gate.
+  machine. A hook refuses one that an agent starts outside the gate: a whole run of Vitest, Jest,
+  Mocha, Playwright, pytest, unittest, `cargo test` or `tsc`, ESLint on more than single files, a
+  production build, or a package script named after one of these. Other build tools can take their
+  turn, but nobody makes them.
 - **Presence.** `ork2 status` lists the open sessions: which harness and model, in which worktree,
   whether they work, wait or ask their user something, and what they are doing. Hooks report all but
   the last, which an agent sets with `ork2 focus '...'`. A session that starts in a worktree where
@@ -46,8 +49,8 @@ Four things are yours to do, because they are decisions about trust:
 
 - In Codex, trust the hooks under `/hooks`. Codex ignores them until then.
 - Let agents use the gate without asking you. In Claude Code, allow `Bash(ork2 gate:*)` under
-  `/permissions`. The gate runs nothing but tests, builds, checks and scripts named after one of
-  these, so this allows what a project's own tests can do.
+  `/permissions`. The gate runs nothing but tests, builds, checks and scripts that are named after
+  one of these or told to test or build, so this allows what a project's own tests can do.
 - Let them use the tools as well, with `mcp__ork` under `/permissions` in Claude Code. In Antigravity,
   allow `mcp(ork/*)`. Codex does not ask. The tools list the open sessions, set a caption and pass on
   mail, nothing else.
