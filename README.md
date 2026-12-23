@@ -80,8 +80,10 @@ list in `~/.config/ork/policy.json` what may be used there:
 ```
 
 The closest directory counts. A worktree has to obey what its repository says as well. An account is what
-`ork2 run` calls it: the home with the login, or the name of the variable with a key. A mistake in this
-file, such as a directory that does not exist, stops both commands everywhere.
+`ork2 run` calls it: the home with the login, or the name of the variable with a key. For OpenCode and
+Kiro, `ork2` always names the home of the login, also when a key in the environment pays, so a policy
+cannot tell the two apart there. A mistake in this file, such as a directory that does not exist, stops
+both commands everywhere.
 
 ## Develop
 

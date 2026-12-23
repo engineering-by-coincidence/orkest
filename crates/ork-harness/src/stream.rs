@@ -1,13 +1,13 @@
 //! What a CLI prints while it works without a person.
 
+mod words;
+
 use std::mem;
 
 use serde_json::Value;
 
 use crate::worker::Worker;
-
-/// The most letters of a call or a refusal that are of use to someone who follows a worker.
-const LONGEST: usize = 200;
+use words::{call, is_true, line, reason, text};
 
 /// Something that a worker reports.
 #[derive(Debug, Eq, PartialEq)]
@@ -74,6 +74,11 @@ impl Stream {
             }
         }
         news
+    }
+
+    /// True once the CLI has ended its turn with an answer. It can stay open after that.
+    pub fn has_answer(&self) -> bool {
+        matches!(&self.end, Some(Ok(answer)) if !answer.trim().is_empty())
     }
 
     /// The answer, or why there is none if the CLI has said why.
@@ -196,8 +201,10 @@ impl Stream {
                 let failed = error.map(|error| News::Failed(line(Some(error))));
                 [News::Did(call)].into_iter().chain(failed).collect()
             }
-            "step_finish" if text(part, "reason") != "tool-calls" => {
-                self.end = Some(Ok(mem::take(&mut self.said)));
+            // The CLI goes on by itself after a step that was cut off at its limit. It does so after an
+            // empty step as well, but that ends like the last one, so what was said before it is kept.
+            "step_finish" if !matches!(text(part, "reason"), "tool-calls" | "length") => {
+                self.end = Some(Ok(self.said.clone()));
                 Vec::new()
             }
             "error" => {
@@ -218,9 +225,11 @@ impl Stream {
                 None
             }
             ("runFinished", _) => {
+                let stop = text(data, "stopReason");
                 self.end = Some(match text(data, "status") {
-                    "success" => Ok(self.part.clone()),
-                    status => Err(format!("{status} {}", text(data, "stopReason"))),
+                    "success" if stop == "end_turn" => Ok(self.part.clone()),
+                    "success" => Err(format!("its answer was cut off: {stop}")),
+                    status => Err(format!("{status} {stop}")),
                 });
                 None
             }
@@ -243,56 +252,6 @@ impl Stream {
         let said = News::Said(mem::take(&mut self.part));
         [said].into_iter().chain(news).collect()
     }
-}
-
-/// A field that is a text. Without one it is empty.
-fn text<'a>(value: &'a Value, field: &str) -> &'a str {
-    let value = value.get(field).and_then(Value::as_str);
-    value.unwrap_or_default()
-}
-
-fn is_true(value: &Value, field: &str) -> bool {
-    value.get(field).and_then(Value::as_bool) == Some(true)
-}
-
-/// The use of a tool, as one line.
-fn call(tool: &str, parameters: Option<&Value>) -> String {
-    let parameters = line(parameters);
-    format!("{tool} {parameters}").trim_end().to_owned()
-}
-
-/// All texts inside a value, as one line that is not too long.
-fn line(value: Option<&Value>) -> String {
-    let mut texts = Vec::new();
-    collect(value.unwrap_or(&Value::Null), &mut texts);
-    let words: Vec<&str> = texts.iter().flat_map(|it| it.split_whitespace()).collect();
-    let line = words.join(" ");
-    let mut letters = line.chars();
-    let start: String = letters.by_ref().take(LONGEST).collect();
-    if letters.next().is_none() {
-        start
-    } else {
-        start + "..."
-    }
-}
-
-fn collect<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
-    match value {
-        Value::String(text) => texts.push(text),
-        Value::Array(items) => items.iter().for_each(|item| collect(item, texts)),
-        Value::Object(fields) => fields
-            .iter()
-            .filter(|(name, _)| *name != "type")
-            .for_each(|(_, field)| collect(field, texts)),
-        _ => {}
-    }
-}
-
-/// Codex passes on what its vendor answers, which can be JSON.
-fn reason(text: &str) -> String {
-    let answer: Option<Value> = serde_json::from_str(text).ok();
-    let reason = answer.as_ref().and_then(|it| it.pointer("/error/message"));
-    reason.and_then(Value::as_str).unwrap_or(text).to_owned()
 }
 
 #[cfg(test)]
@@ -452,6 +411,20 @@ not json
     }
 
     #[test]
+    fn opencode_goes_on_after_a_step_that_was_cut_off() {
+        let half = r#"{"type":"text","sessionID":"s-1","part":{"text":"The first half."}}
+{"type":"step_finish","sessionID":"s-1","part":{"reason":"length"}}"#;
+        assert_eq!(read(Worker::OpenCode, half).1, Err(None));
+        let rest = r#"{"type":"text","sessionID":"s-1","part":{"text":"The second half."}}"#;
+        let stop = r#"{"type":"step_finish","sessionID":"s-1","part":{"reason":"stop"}}"#;
+        // In the second one, a step without a word comes between the two.
+        for lines in [&[half, rest, stop][..], &[half, stop, rest, stop]] {
+            let (_, end) = read(Worker::OpenCode, &lines.join("\n"));
+            assert_eq!(end, Ok("The first half.\n\nThe second half.".to_owned()));
+        }
+    }
+
+    #[test]
     fn opencode_begins_before_it_reports_a_tool() {
         let mut stream = Stream::new(Worker::OpenCode);
         let news = stream.read(r#"{"type":"step_start","sessionID":"s-1","part":{}}"#);
@@ -483,6 +456,25 @@ not json
         let line = r#"{"type":"runFinished","data":{"status":"error","stopReason":"refusal"}}"#;
         let (_, end) = read(Worker::Kiro, line);
         assert_eq!(end, Err(Some("error refusal".to_owned())));
+    }
+
+    #[test]
+    fn kiro_can_call_a_part_of_an_answer_a_success() {
+        let (news, end) = read(
+            Worker::Kiro,
+            r#"{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The first half of the ans"}}}}
+{"type":"runFinished","data":{"sessionId":"s-1","status":"success","stopReason":"max_tokens","finalText":"The first half of the ans","finalTextTruncated":false}}"#,
+        );
+        assert_eq!(news, ["The first half of the ans"]);
+        let reason = "its answer was cut off: max_tokens";
+        assert_eq!(end, Err(Some(reason.to_owned())));
+    }
+
+    #[test]
+    fn a_call_does_not_say_its_name_twice() {
+        let line = r#"{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","title":"Print hi to confirm the shell works","kind":"execute","rawInput":{"command":"echo hi","description":"Print hi to confirm the shell works"}}}}"#;
+        let (news, _) = read(Worker::Kiro, line);
+        assert_eq!(news, ["- Print hi to confirm the shell works echo hi"]);
     }
 
     #[test]

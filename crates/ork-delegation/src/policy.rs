@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::{fmt, fs, io};
+use std::{fmt, fs, io, iter};
 
+use ork_harness::Worker;
 use ork_home::at;
 use serde::Deserialize;
+use serde::de::{Deserializer, MapAccess, Visitor};
 
-use crate::Order;
+use crate::{Order, real_directory};
 
 /// The file, in the home of the user.
 const FILE: &str = ".config/ork/policy.json";
@@ -38,24 +40,14 @@ pub struct Refusal {
     file: PathBuf,
 }
 
+/// Takes what the file lists as it comes. A map would drop one of two entries with the same name.
+struct Entries;
+
 impl Policy {
     /// Reads the file, if there is one. A mistake in it is an error, because it could allow too much.
     pub fn read(user_home: &Path) -> io::Result<Self> {
         let file = user_home.join(FILE);
-        let text = match fs::read(&file) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => b"{}".to_vec(),
-            text => text.map_err(|error| at(&file, &error))?,
-        };
-        let listed: BTreeMap<PathBuf, Vec<Permit>> =
-            serde_json::from_slice(&text).map_err(|error| at(&file, &error.into()))?;
-        let mut directories = BTreeMap::new();
-        for (directory, mut permits) in listed {
-            for permit in &mut permits {
-                permit.account = permit.account.take().map(|it| expand(&it, user_home));
-            }
-            let directory = resolve(&expand(&directory, user_home));
-            directories.insert(directory.map_err(|error| at(&file, &error))?, permits);
-        }
+        let directories = list(&file, user_home).map_err(|error| at(&file, &error))?;
         Ok(Self { file, directories })
     }
 
@@ -79,6 +71,18 @@ impl Policy {
             }
         }
         Ok(())
+    }
+}
+
+impl<'de> Visitor<'de> for Entries {
+    type Value = Vec<(PathBuf, Vec<Permit>)>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("directories and what may be used there")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        iter::from_fn(|| map.next_entry().transpose()).collect()
     }
 }
 
@@ -117,6 +121,46 @@ impl fmt::Display for Refusal {
     }
 }
 
+/// What a file allows, by the directories that its paths lead to.
+fn list(file: &Path, user_home: &Path) -> io::Result<BTreeMap<PathBuf, Vec<Permit>>> {
+    let text = match fs::read(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // No file means no limits. A link that leads nowhere means that somebody wanted some.
+            let mut links = file.ancestors().filter(|it| it.is_symlink());
+            return match links.find(|it| !it.exists()) {
+                Some(link) => Err(mistake(&link.display(), "this link leads nowhere")),
+                None => Ok(BTreeMap::new()),
+            };
+        }
+        text => text?,
+    };
+    let mut reader = serde_json::Deserializer::from_slice(&text);
+    let entries = reader.deserialize_map(Entries)?;
+    reader.end()?;
+    let mut directories = BTreeMap::new();
+    for (path, mut permits) in entries {
+        for permit in &mut permits {
+            if Worker::from_name(&permit.harness).is_none() {
+                let names = Worker::ALL.map(Worker::name).join(", ");
+                let reason = format!("the harnesses are {names}");
+                return Err(mistake(&permit.harness, &reason));
+            }
+            permit.account = permit.account.take().map(|it| expand(&it, user_home));
+        }
+        let directory = resolve(&expand(&path, user_home))?;
+        if directories.insert(directory, permits).is_some() {
+            let reason = "another entry is about the same directory";
+            return Err(mistake(&path.display(), reason));
+        }
+    }
+    Ok(directories)
+}
+
+/// What is wrong with something in the file.
+fn mistake(subject: &dyn fmt::Display, reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{subject}: {reason}"))
+}
+
 fn describe(harness: &str, model: Option<&str>, account: Option<&str>) -> String {
     let model = model.map_or_else(String::new, |it| format!(" {it}"));
     let account = account.map_or_else(String::new, |it| format!(" on the account of {it}"));
@@ -129,13 +173,12 @@ fn expand(path: &Path, user_home: &Path) -> PathBuf {
     below.unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The directory that a path leads to. One that is missing would allow everything.
+/// The directory that a path leads to. An entry without one would allow everything.
 fn resolve(path: &Path) -> io::Result<PathBuf> {
     if path.is_relative() {
-        let reason = format!("{}: neither from / nor from ~", path.display());
-        return Err(io::Error::new(io::ErrorKind::InvalidData, reason));
+        return Err(mistake(&path.display(), "neither from / nor from ~"));
     }
-    fs::canonicalize(path).map_err(|error| at(path, &error))
+    real_directory(path).map_err(|error| at(path, &error))
 }
 
 fn fits(name: &str, pattern: &str) -> bool {

@@ -1,11 +1,11 @@
 //! ork run and ork consult: hand a task or a question to another model, through its own CLI.
 
-use std::{fmt, fs};
+use std::fmt;
 
-use ork_delegation::{Kind, Order, Policy, Record, RunError, Runs};
+use ork_delegation::{Kind, Order, Policy, Record, RunError, Runs, real_directory};
 use ork_harness::{Launcher, Worker};
 use ork_home::HomeError;
-use ork_sessions::{Sessions, project};
+use ork_sessions::{Sessions, in_main_worktree};
 use serde::Serialize;
 
 use crate::age::age;
@@ -51,7 +51,7 @@ pub(crate) fn run(
     };
     order.kind = kind;
     order.caller = running(&Sessions::new(home.root()), environment).map(|own| own.name);
-    order.directory = fs::canonicalize(&order.directory)
+    order.directory = real_directory(&order.directory)
         .map_err(|error| Error::NoDirectory(order.directory.clone(), error))?;
     check(&order, environment)?;
     let now = environment::now().as_secs();
@@ -64,6 +64,14 @@ pub(crate) fn run(
         answer: answer.map_err(fail)?,
         record: run.record.clone(),
     };
+    // Claude Code takes its usual effort when it does not know the one that it gets, and only says so on
+    // its standard error. Codex writes something there in most runs.
+    if launcher.worker == Worker::ClaudeCode
+        && report.answer.is_some()
+        && let Some(warning) = run.complaint()
+    {
+        output::note(&warning);
+    }
     if report.answer.is_some() || matches!(format, Format::Json) {
         output::emit(&report, format)?;
     }
@@ -113,7 +121,7 @@ fn check(order: &Order, environment: &Environment) -> Result<(), Error> {
     let user_home = environment.user_home.as_deref();
     let policy = Policy::read(user_home.ok_or(HomeError::NoUserHome)?).map_err(Error::Policy)?;
     // A worktree can be anywhere, and still belongs to its repository.
-    let places = [&*order.directory, &project(&order.directory)];
+    let places = [&*order.directory, &in_main_worktree(&order.directory)];
     policy.check(order, &places).map_err(Error::NotAllowed)
 }
 
