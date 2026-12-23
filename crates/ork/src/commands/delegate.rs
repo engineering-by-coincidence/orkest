@@ -168,7 +168,11 @@ fn resume(id: u32, runs: &Runs, environment: &Environment) -> Result<(Launcher, 
     let mut launcher = launcher(worker, environment)?;
     launcher.home.clone_from(&order.home);
     let account = environment.account(&launcher);
-    Ok((launcher, Order { account, ..order }))
+    if account != order.account {
+        let error = RunError::OtherAccount(id, order.account, account);
+        return Err(Error::Delegation(error, None));
+    }
+    Ok((launcher, order))
 }
 
 fn launcher(worker: Worker, environment: &Environment) -> Result<Launcher, Error> {

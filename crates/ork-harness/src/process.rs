@@ -1,7 +1,8 @@
 //! Programs of a harness, which may refuse or hang.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 use std::{error, fmt, io, thread};
 
@@ -9,6 +10,10 @@ use serde_json::Value;
 
 /// How long a program may take that asks nobody else. The slowest one took 0.1 seconds in a test.
 const PATIENCE: Duration = Duration::from_secs(3);
+
+/// How long to wait for the rest of its output when it has ended. All of it is there by then, but
+/// something that the program left behind can keep the pipe open for ever.
+const LAST: Duration = Duration::from_secs(1);
 
 /// Why a program did not do what it was asked for. Whoever shows this names the program first.
 #[derive(Debug)]
@@ -45,23 +50,36 @@ pub(crate) fn run_with(
     }
     let status = wait(&mut process, patience).map_err(CallError::Broken)?;
     let status = status.ok_or(CallError::Slow)?;
-    let output = output.join().unwrap_or_default();
+    let output = all(&output);
     if status.success() {
         return Ok(output);
     }
-    let complaints = complaints.join().unwrap_or_default();
-    Err(CallError::Refused(complaint(&output, &complaints)))
+    Err(CallError::Refused(complaint(&output, &all(&complaints))))
 }
 
-fn collect(source: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut source) = source {
-            // What came before a failure is still worth something.
-            let _ = source.read_to_end(&mut bytes);
-        }
-        bytes
-    })
+/// Reads as long as there is something, and hands it over in pieces.
+fn collect(source: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+    let (sender, pieces) = mpsc::channel();
+    if let Some(source) = source {
+        let mut source = BufReader::new(source);
+        thread::spawn(move || {
+            while let Some(piece) = next(&mut source)
+                && sender.send(piece).is_ok()
+            {}
+        });
+    }
+    pieces
+}
+
+fn next(source: &mut impl BufRead) -> Option<Vec<u8>> {
+    let piece = source.fill_buf().ok()?.to_vec();
+    source.consume(piece.len());
+    (!piece.is_empty()).then_some(piece)
+}
+
+fn all(pieces: &Receiver<Vec<u8>>) -> Vec<u8> {
+    let pieces = std::iter::from_fn(|| pieces.recv_timeout(LAST).ok());
+    pieces.flatten().collect()
 }
 
 /// What a program says about its failure: Antigravity in JSON, and Codex in its last line.

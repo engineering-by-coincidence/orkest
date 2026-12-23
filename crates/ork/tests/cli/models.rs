@@ -106,8 +106,20 @@ fn one_that_fails_does_not_hide_the_others() {
     let run = sandbox.ork(&["models"]);
     assert_eq!(run.code, Some(1));
     assert_eq!(run.stdout, "codex  gpt-large  low max\ncodex  gpt-small\n");
-    let reasons = "claude-code said: please log in\nopencode said: nothing about its models\n";
-    assert_eq!(run.stderr, reasons);
+    let notes = "\
+claude-code said: please log in
+opencode said: nothing about its models
+If that is not so outside of a sandbox, run this command there.
+";
+    assert_eq!(run.stderr, notes);
+}
+
+#[test]
+fn what_a_cli_leaves_behind_does_not_hold_up_its_answer() {
+    let sandbox = Sandbox::new();
+    sandbox.script("bin/kiro-cli", &format!("{KIRO}\n/bin/sleep 20 &"));
+    let run = sandbox.ork(&["models"]);
+    assert_eq!((run.code, run.stdout.as_str()), (Some(0), "kiro  auto\n"));
 }
 
 #[test]

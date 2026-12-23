@@ -15,6 +15,10 @@ use crate::{ADDITION, ANSWER, COMPLAINTS, Kind, PAUSE, Run, RunError, VARIABLE};
 /// How long a worker that has closed its output gets to end by itself.
 const LAST: Duration = Duration::from_secs(5);
 
+/// How long to read on when it has ended. All of its output is there by then, but something that it
+/// left behind can write for ever, or keep the output open.
+const REST: Duration = Duration::from_secs(1);
+
 /// What ends a worker, and how long to wait after each. The first one is what a user would send. It
 /// lets the worker end its own commands, which took up to three seconds in a test.
 const SIGNALS: [(Signal, Duration); 3] = [
@@ -99,23 +103,22 @@ impl Run {
         limit: Duration,
     ) -> io::Result<bool> {
         let mut is_late = false;
-        let mut has_ended = false;
-        loop {
+        let mut end: Option<Instant> = None;
+        while end.is_none_or(|end| end.elapsed() < REST) {
             match lines.recv_timeout(PAUSE) {
                 Ok(line) => self.note(&line, stream),
-                // A process that it has left behind can keep the output open for ever.
-                Err(RecvTimeoutError::Timeout) if has_ended => break,
-                Err(RecvTimeoutError::Timeout) => has_ended = child.try_wait()?.is_some(),
-                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) if end.is_none() => {}
+                Err(_) => break,
             }
-            if has_ended {
+            end = end.or(child.try_wait()?.map(|_| Instant::now()));
+            if end.is_some() {
                 continue;
             }
             is_late = self.begun.elapsed() >= limit;
             let is_wanted = || stream.session().is_some() && self.directory.join(ADDITION).exists();
             if is_late || is_wanted() {
                 stop(child)?;
-                has_ended = true;
+                end = Some(Instant::now());
             }
         }
         if !has_ended_within(child, LAST)? {

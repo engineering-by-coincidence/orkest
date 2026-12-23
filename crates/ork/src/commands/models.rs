@@ -9,6 +9,7 @@ use crate::environment::Environment;
 use crate::error::Error;
 use crate::output;
 use crate::table::Table;
+use crate::texts::OUTSIDE;
 
 #[derive(Serialize)]
 pub(crate) struct Report {
@@ -51,6 +52,9 @@ pub(crate) fn run(only: Option<Worker>, environment: &Environment) -> Result<Rep
                 report.is_complete = false;
             }
         }
+    }
+    if !report.is_complete {
+        output::note(OUTSIDE);
     }
     Ok(report)
 }

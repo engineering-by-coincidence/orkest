@@ -17,6 +17,9 @@ const ANTIGRAVITY_READS: &str =
     r#"{"permissions":{"deny":["write_file(*)","command(*)","execute_url(*)","mcp(*)"]}}"#;
 const ANTIGRAVITY_WORKS: &str = r#"{"permissions":{"deny":["mcp(*)"]}}"#;
 
+/// What `claude` does not do when its agent can only read. A hook of the user could write.
+const CLAUDE_CODE_READS: &str = r#"{"disableAllHooks":true}"#;
+
 /// How `codex` treats what its agent wants to do. The settings go in one by one, because a session that
 /// is resumed takes no options for them.
 const CODEX_READS: [&str; 2] = [r#"sandbox_mode="read-only""#, r#"approval_policy="never""#];
@@ -65,11 +68,14 @@ fn claude_code(command: &mut Command, turn: &Turn<'_>) {
         "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--model",
         turn.model,
     ]);
-    command.args(if turn.may_write {
-        ["--permission-mode", "auto", "--permission-prompts", "none"]
+    if turn.may_write {
+        command.args(["--permission-mode", "auto", "--permission-prompts", "none"]);
     } else {
-        ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"]
-    });
+        command.args([
+            "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob", "--settings",
+            CLAUDE_CODE_READS,
+        ]);
+    }
     add(command, "--effort", turn.effort);
     add(command, "--resume", turn.session);
 }
