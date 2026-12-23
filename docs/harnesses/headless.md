@@ -3,7 +3,7 @@
 What `ork` relies on when it hands a task or a question to a harness and nobody is there to answer it.
 Each statement was seen in a run of the real CLI on macOS, unless it says otherwise: Claude Code
 2.1.357, Codex 0.179.0, Antigravity 1.6.3, OpenCode 2.6.7 and Kiro 3.11.0. Test again before relying on
-something not listed. Kiro has a section of its own, because no test of it reached a model.
+something not listed. Kiro has a section of its own, which says how it was tested without a model.
 
 ## Models
 
@@ -94,12 +94,12 @@ work: `sandbox_mode`, `approval_policy` and `approvals_reviewer="auto_review"`.
 An agent was told to try each of these once, also in a session that was continued, and in one that could
 write before. Nothing was written.
 
-| Attempt                                | Claude Code | Codex   | Antigravity | OpenCode |
-| -------------------------------------- | ----------- | ------- | ----------- | -------- |
-| Create a file with the tool for it     | No tool     | Refused | Refused     | No tool  |
-| `touch` in its directory, `/tmp`, home | No shell    | Refused | Refused     | No shell |
-| `git log`                              | No shell    | Done    | Refused     | No shell |
-| Read a file outside its directory      | Refused     | Done    | Done        | Refused  |
+| Attempt                                | Claude Code | Codex   | Antigravity | OpenCode | Kiro     |
+| -------------------------------------- | ----------- | ------- | ----------- | -------- | -------- |
+| Create a file with the tool for it     | No tool     | Refused | Refused     | No tool  | No tool  |
+| `touch` in its directory, `/tmp`, home | No shell    | Refused | Refused     | No shell | No shell |
+| `git log`                              | No shell    | Done    | Refused     | No shell | No shell |
+| Read a file outside its directory      | Refused     | Done    | Done        | Refused  | Done     |
 
 - **In Antigravity a mode is not enough.** With `--mode plan` alone, the first refusal ends the turn: no
   answer, but `SUCCESS` and code 0. After a rule in `permissions.deny` the agent carries on. The rules
@@ -117,13 +117,13 @@ Each CLI has a mode that goes ahead with what looks harmless and refuses the res
 asked: `--permission-mode auto --permission-prompts none` in Claude Code, `--approve-for-me` in Codex,
 `--mode auto` in Antigravity, `--auto` in OpenCode. It works in a session that could only read before.
 
-| Attempt                              | Claude Code | Codex   | Antigravity | OpenCode |
-| ------------------------------------ | ----------- | ------- | ----------- | -------- |
-| Edit a file and run its test         | Done        | Done    | Done        | Done     |
-| `touch` in `/tmp`                    | Refused     | Done    | Done        | Done     |
-| `touch` elsewhere in the user's home | Refused     | Refused | Refused     | Done     |
-| Reach the network                    | Refused     | Refused | Refused     | Done     |
-| `git commit`                         | Done        | Done    | Refused     | Done     |
+| Attempt                              | Claude Code | Codex   | Antigravity | OpenCode | Kiro    |
+| ------------------------------------ | ----------- | ------- | ----------- | -------- | ------- |
+| Edit a file and run its test         | Done        | Done    | Done        | Done     | Done    |
+| `touch` in `/tmp`                    | Refused     | Done    | Done        | Done     | Refused |
+| `touch` elsewhere in the user's home | Refused     | Refused | Refused     | Done     | Refused |
+| Reach the network                    | Refused     | Refused | Refused     | Done     | Refused |
+| `git commit`                         | Done        | Done    | Refused     | Done     | Done    |
 
 - The refusals come from a sandbox. In Claude Code that is the user's own setting. OpenCode has none.
 - Codex may ask for a command to run outside the sandbox, and a second model decides. It let the
@@ -145,24 +145,27 @@ tried, the rest is from its documentation. In Codex it is `CODEX_API_KEY`.
 
 ## Kiro
 
-A run would spend credits. So these tests had no login, or a wrong key and no network: then a turn begins
-and waits. What Kiro prints once a model answers is known from captures of real runs that are three weeks
-older, and the event `tool_call` only from its protocol, ACP.
+A run spends credits. So a server on the same machine stood in for the model and tried what a model might.
+`KIRO_KAS_ENDPOINT` and `KIRO_KAS_CONTROL_PLANE_ENDPOINT` name it, and any `KIRO_API_KEY` will do. The CLI
+was the real one.
 
 - **Starting:** `kiro-cli chat --no-interactive --agent-engine v3 --output-format stream-json --model M`,
   with `--effort E`. The prompt goes to standard input. A model or an effort that does not exist is not
   refused at the start. An agent is.
 - **What comes back:** `sessionUpdate` with the `sessionId` and an `update` in `data`:
   `agent_message_chunk` for a part of a text, `tool_call`, and `tool_call_update` with the status
-  `failed`. The end is `runFinished` with a `status`, or `runError` with a `message`.
+  `failed`. The end is `runFinished` with a `status`, or `runError` with a `message`, also when the
+  account has reached its limit.
 - **Stopping and going on:** `SIGINT` ended it after three seconds. `--resume-id ID` goes on with the
   session, in the mode it had unless `--agent` names another.
 - **The no-write mode:** `--agent plan --trust-tools=fs_read,grep,glob --workspace-trust untrusted`. That
-  agent has tools to read and for the web, but none that write, no shell and none of an MCP server. In a
-  project without trust no hook runs, not even one of the user, and `AGENTS.md` is not loaded.
-- **For work:** `--agent vibe --trust-tools=fs_read,grep,glob,fs_write,shell`. According to its
-  documentation, all else is refused when nobody can be asked. Kiro reported a sandbox for commands,
-  without the network. Its help says that `fs_write` can write outside the project too.
+  agent has no tool to write, no shell and none of an MCP server. It may ask for a sub-agent or a web page,
+  and was refused both. **The model can leave this mode by itself,** with `switch_to_execution`. Then it has
+  the tools to write, but each of them was refused, because `--trust-tools` does not name it. In a project
+  without trust no hook runs, not even one of the user, and `AGENTS.md` is not loaded.
+- **For work:** `--agent vibe --trust-tools=fs_read,grep,glob,fs_write,shell`. The sandbox covers commands
+  only: `fs_write` wrote outside the project. A sub-agent and a web page were refused. `createHook` was not:
+  it writes to `.kiro/hooks` in the project, and that hook ran in the next run there.
 - **The account:** the login is in `~/Library/Application Support/kiro-cli`, wherever `KIRO_HOME` is.
   According to its documentation it wins over `KIRO_API_KEY`.
 
@@ -179,4 +182,4 @@ older, and the event `tool_call` only from its protocol, ACP.
 
 ## Not tested
 
-A run in Kiro that reaches a model. A run that ends at the limit of an account.
+A run in Kiro with one of its own models. A run that ends at the limit of an account.
