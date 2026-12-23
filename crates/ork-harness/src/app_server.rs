@@ -1,6 +1,7 @@
 //! The app server of Codex, which takes and gives one JSON object per line.
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::process::{CallError, wait};
+use crate::process::{CallError, Group, wait};
 
 /// How long all the answers may take. They took 0.03 seconds in a test, but Codex may have to ask its
 /// vendor for the models.
@@ -22,17 +23,38 @@ pub(crate) struct AppServer {
     answers: mpsc::Receiver<Value>,
     deadline: Instant,
     asked: u64,
+    rpc: bool,
+    group: Option<Group>,
 }
 
 impl AppServer {
     /// Starts it. The command is Codex, without arguments.
     pub(crate) fn start(codex: &mut Command) -> Result<Self, CallError> {
-        let codex = codex
-            .args(["app-server", "--stdio"])
+        Self::start_with(codex, PATIENCE)
+    }
+
+    pub(crate) fn start_with(codex: &mut Command, patience: Duration) -> Result<Self, CallError> {
+        codex.args(["app-server", "--stdio"]);
+        let mut server = Self::connect(codex, patience, false)?;
+        let client = json!({ "name": "ork", "title": "ork", "version": env!("CARGO_PKG_VERSION") });
+        server.ask("initialize", &json!({ "clientInfo": client }))?;
+        server.send(&json!({ "method": "initialized" }))?;
+        Ok(server)
+    }
+
+    /// The shared line protocol; Kiro supplies its own initialization and arguments.
+    pub(crate) fn connect(
+        command: &mut Command,
+        patience: Duration,
+        rpc: bool,
+    ) -> Result<Self, CallError> {
+        command
+            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut process = codex.spawn().map_err(CallError::Broken)?;
+        let mut process = command.spawn().map_err(CallError::Broken)?;
+        let group = Some(Group::of(&process));
         let (sender, answers) = mpsc::channel();
         let output = process.stdout.take();
         thread::spawn(move || {
@@ -44,16 +66,14 @@ impl AppServer {
                 .filter_map(|line| serde_json::from_str(&line).ok());
             messages.try_for_each(|message| sender.send(message))
         });
-        let mut server = Self {
+        Ok(Self {
             process,
             answers,
-            deadline: Instant::now() + PATIENCE,
+            deadline: Instant::now() + patience,
             asked: 0,
-        };
-        let client = json!({ "name": "ork", "title": "ork", "version": env!("CARGO_PKG_VERSION") });
-        server.ask("initialize", &json!({ "clientInfo": client }))?;
-        server.send(&json!({ "method": "initialized" }))?;
-        Ok(server)
+            rpc,
+            group,
+        })
     }
 
     fn send(&mut self, message: &Value) -> Result<(), CallError> {
@@ -65,12 +85,23 @@ impl AppServer {
     pub(crate) fn ask(&mut self, method: &str, parameters: &Value) -> Result<Value, CallError> {
         self.asked += 1;
         let id = self.asked;
-        self.send(&json!({ "id": id, "method": method, "params": parameters }))?;
+        let mut message = json!({ "id": id, "method": method, "params": parameters });
+        if self.rpc
+            && let Some(object) = message.as_object_mut()
+        {
+            object.insert("jsonrpc".to_owned(), json!("2.0"));
+        }
+        self.send(&message)?;
         loop {
+            if Instant::now() >= self.deadline {
+                return Err(CallError::Slow);
+            }
             let left = self.deadline.saturating_duration_since(Instant::now());
             let message = self.answers.recv_timeout(left);
             let mut message = message.map_err(|_| CallError::Slow)?;
-            if message.get("id").and_then(Value::as_u64) != Some(id) {
+            if message.get("method").is_some()
+                || message.get("id").and_then(Value::as_u64) != Some(id)
+            {
                 continue;
             }
             if let Some(error) = message.pointer("/error/message").and_then(Value::as_str) {
@@ -86,6 +117,10 @@ impl Drop for AppServer {
     /// Lets it end by itself, which it does when its input ends, so that it can close its files.
     fn drop(&mut self) {
         drop(self.process.stdin.take());
+        if Instant::now() >= self.deadline {
+            drop(self.group.take());
+        }
         let _ = wait(&mut self.process, GOODBYE);
+        drop(self.group.take());
     }
 }

@@ -15,6 +15,7 @@ ork-delegation = { path = "crates/ork-delegation" }
 ork-gate = { path = "crates/ork-gate" }
 ork-harness = { path = "crates/ork-harness" }
 ork-home = { path = "crates/ork-home" }
+ork-quota = { path = "crates/ork-quota" }
 ork-mail = { path = "crates/ork-mail" }
 ork-sessions = { path = "crates/ork-sessions" }
 rustix = { version = "1.1.7", features = ["process"] }

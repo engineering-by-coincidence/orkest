@@ -1,0 +1,16 @@
+[package]
+name = "ork-quota"
+description = "Cached account allowances and their freshness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ork-harness = { workspace = true }
+ork-home = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

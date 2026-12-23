@@ -1,11 +1,13 @@
 //! Programs of a harness, which may refuse or hang.
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 use std::{error, fmt, io, thread};
 
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::Value;
 
 /// How long a program may take that asks nobody else. The slowest one took 0.1 seconds in a test.
@@ -37,10 +39,12 @@ pub(crate) fn run_with(
 ) -> Result<Vec<u8>, CallError> {
     let command = command
         .current_dir("/")
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut process = command.spawn().map_err(CallError::Broken)?;
+    let group = Group::of(&process);
     // Read while it runs, because it stops when a pipe is full.
     let output = collect(process.stdout.take());
     let complaints = collect(process.stderr.take());
@@ -49,6 +53,7 @@ pub(crate) fn run_with(
         let _ = stdin.write_all(input.as_bytes());
     }
     let status = wait(&mut process, patience).map_err(CallError::Broken)?;
+    drop(group);
     let status = status.ok_or(CallError::Slow)?;
     let output = all(&output);
     if status.success() {
@@ -120,3 +125,18 @@ impl fmt::Display for CallError {
 }
 
 impl error::Error for CallError {}
+
+/// Every request owns a process group, including any helpers the CLI starts.
+pub(crate) struct Group(Pid);
+
+impl Group {
+    pub(crate) fn of(child: &Child) -> Self {
+        Self(Pid::from_child(child))
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        let _ = kill_process_group(self.0, Signal::KILL);
+    }
+}

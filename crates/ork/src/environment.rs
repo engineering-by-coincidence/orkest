@@ -22,6 +22,7 @@ pub(crate) struct Environment {
     claude_home: Option<PathBuf>,
     codex_home: Option<PathBuf>,
     path: OsString,
+    pub(crate) temporary: PathBuf,
     /// This binary.
     executable: Option<PathBuf>,
     pub(crate) directory: Option<PathBuf>,
@@ -101,6 +102,7 @@ impl Environment {
             claude_home: directory("CLAUDE_CONFIG_DIR"),
             codex_home: directory("CODEX_HOME"),
             path: std::env::var_os("PATH").unwrap_or_default(),
+            temporary: std::env::temp_dir(),
             executable: std::env::current_exe().ok(),
             directory: std::env::current_dir().ok(),
             gate_held: text(GATE_HELD).and_then(|process| process.parse().ok()),

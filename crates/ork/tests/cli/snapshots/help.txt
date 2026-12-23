@@ -12,6 +12,7 @@ Commands:
   mcp      Serve presence and mail as MCP tools. Harnesses start this; people do not
   models   List the models that each CLI on this machine offers, by their exact names
   paths    Show where this program keeps its state
+  quota    Show the quota left on each account on this machine
   run      Hand a task to another model, which works here by itself
   setup    Install the hooks and the MCP server in every harness on this machine
   status   Show which sessions are open, what others do for them, and who is inside the gate
@@ -179,6 +180,18 @@ Usage: ork paths [OPTIONS]
 
 Options:
       --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork quota --help
+Show the quota left on each account on this machine
+
+Usage: ork quota [OPTIONS]
+
+Options:
+      --json     Print the report as JSON, if the command has one
+      --refresh  Ask every account, even when its last answer is fresh
+      --cached   Show saved answers without asking any account
   -h, --help     Print help
   -V, --version  Print version
 

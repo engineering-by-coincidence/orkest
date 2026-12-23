@@ -8,6 +8,7 @@ mod mail;
 mod mcp;
 mod models;
 mod paths;
+mod quota;
 mod setup;
 mod status;
 
@@ -54,6 +55,10 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             let report = models::run(*harness, environment)?;
             output::emit(&report, format)?;
             Ok(success(report.is_complete))
+        }
+        Command::Quota { refresh, cached } => {
+            output::emit(&quota::run(*refresh, *cached, environment)?, format)?;
+            Ok(ExitCode::SUCCESS)
         }
         Command::Paths => {
             output::emit(&paths::run(environment)?, format)?;

@@ -10,6 +10,15 @@ pub(crate) fn age(seconds: u64) -> String {
     }
 }
 
+/// Time until a reset, retaining minutes beside hours.
+pub(crate) fn until(seconds: u64) -> String {
+    match seconds {
+        0..3600 => age(seconds),
+        3600..86400 => format!("{}h {}m", seconds / 3600, seconds % 3600 / 60),
+        _ => format!("{}d {}h", seconds / 86400, seconds % 86400 / 3600),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::age;
