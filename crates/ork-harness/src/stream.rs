@@ -61,7 +61,7 @@ impl Stream {
             Worker::Codex => self.codex(&message),
             Worker::Antigravity => self.antigravity(&message),
             Worker::OpenCode => self.opencode(&message),
-            Worker::Kiro => Vec::new(),
+            Worker::Kiro => self.kiro(&message),
         };
         news.retain(|it| !matches!(it, News::Said(text) if text.trim().is_empty()));
         self.has_begun |= !news.is_empty();
@@ -206,6 +206,42 @@ impl Stream {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn kiro(&mut self, message: &Value) -> Vec<News> {
+        let data = message.get("data").unwrap_or(&Value::Null);
+        self.meet(text(data, "sessionId"));
+        let update = data.get("update").unwrap_or(&Value::Null);
+        let news = match (text(message, "type"), text(update, "sessionUpdate")) {
+            ("runError", _) => {
+                self.end = Some(Err(text(data, "message").to_owned()));
+                None
+            }
+            ("runFinished", _) => {
+                self.end = Some(match text(data, "status") {
+                    "success" => Ok(self.part.clone()),
+                    status => Err(format!("{status} {}", text(data, "stopReason"))),
+                });
+                None
+            }
+            (_, "tool_call") => {
+                let call = call(text(update, "title"), update.get("rawInput"));
+                Some(News::Did(call))
+            }
+            (_, "tool_call_update") if text(update, "status") == "failed" => {
+                Some(News::Failed(line(update.get("content"))))
+            }
+            (_, "agent_message_chunk") => {
+                let part = update.pointer("/content/text").and_then(Value::as_str);
+                self.part.push_str(part.unwrap_or_default());
+                self.has_begun = true;
+                return Vec::new();
+            }
+            _ => return Vec::new(),
+        };
+        // Nothing marks the end of a text. It is over when something else happens.
+        let said = News::Said(mem::take(&mut self.part));
+        [said].into_iter().chain(news).collect()
     }
 }
 
@@ -420,6 +456,33 @@ not json
         let mut stream = Stream::new(Worker::OpenCode);
         let news = stream.read(r#"{"type":"step_start","sessionID":"s-1","part":{}}"#);
         assert_eq!((news, stream.session()), (Vec::new(), Some("s-1")));
+    }
+
+    #[test]
+    fn a_text_of_kiro_ends_where_something_else_begins() {
+        let (news, end) = read(
+            Worker::Kiro,
+            r#"{"type":"runStarted","data":{"engine":"v3"}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I "}}}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"look."}}}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","title":"Read File","rawInput":{"path":"/a.txt","limit":null}}}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call_update","status":"failed","content":[{"type":"content","content":{"type":"text","text":"denied"}}]}}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I may not."}}}}
+{"type":"runFinished","data":{"sessionId":"s-1","status":"success","stopReason":"end_turn"}}"#,
+        );
+        let expected = ["I look.", "- Read File /a.txt", "! denied", "I may not."];
+        assert_eq!(news, expected);
+        assert_eq!(end, Ok("I may not.".to_owned()));
+        let (news, end) = read(
+            Worker::Kiro,
+            r#"{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I look, and"}}}}
+{"type":"runError","data":{"sessionId":"s-1","stage":"interrupted","message":"a signal"}}"#,
+        );
+        assert_eq!(news, ["I look, and"]);
+        assert_eq!(end, Err(Some("a signal".to_owned())));
+        let line = r#"{"type":"runFinished","data":{"status":"error","stopReason":"refusal"}}"#;
+        let (_, end) = read(Worker::Kiro, line);
+        assert_eq!(end, Err(Some("error refusal".to_owned())));
     }
 
     #[test]

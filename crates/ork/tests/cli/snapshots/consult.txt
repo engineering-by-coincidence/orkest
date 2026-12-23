@@ -47,3 +47,15 @@ with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.en
      ORK_RUN=2
      PWD=SANDBOX
 And now?
+
+$ kiro-cli chat --no-interactive --agent-engine v3 --output-format stream-json --model m-1 --agent plan --trust-tools=fs_read,grep,glob --workspace-trust untrusted --effort high
+with ORK_RUN=1
+     PWD=SANDBOX
+Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+
+Why?
+
+$ kiro-cli chat --no-interactive --agent-engine v3 --output-format stream-json --model m-1 --agent plan --trust-tools=fs_read,grep,glob --workspace-trust untrusted --effort high --resume-id s-1
+with ORK_RUN=2
+     PWD=SANDBOX
+And now?

@@ -54,7 +54,8 @@ impl Worker {
         }
     }
 
-    /// The home that holds its login, inside that of the user.
+    /// The home that holds its login, inside that of the user. Kiro has only one login, elsewhere, so there
+    /// this stands for it.
     pub fn usual_home(self) -> &'static str {
         match self {
             Self::ClaudeCode => ".claude",

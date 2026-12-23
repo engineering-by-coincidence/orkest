@@ -234,8 +234,8 @@ fn a_request_that_cannot_work_is_refused() {
     let model = ["--model", "m-1"];
     let usage = [
         (
-            &["--harness", "kiro", model[0], model[1], "Why?"][..],
-            "the harnesses are claude-code, codex, antigravity, opencode",
+            &["--harness", "other", model[0], model[1], "Why?"][..],
+            "the harnesses are claude-code, codex, antigravity, opencode, kiro",
         ),
         (&["--harness", "codex", "Why?"], "--model <MODEL>"),
         (&["--harness", "codex", model[0], model[1]], "<TEXT>"),

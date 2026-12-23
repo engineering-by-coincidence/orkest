@@ -5,7 +5,7 @@ use std::fs;
 use crate::support::{Sandbox, wait_until};
 
 /// Each harness with the name of its program, and what that prints when its answer is ANSWER.
-pub(crate) const WORKERS: [(&str, &str, &str); 4] = [
+pub(crate) const WORKERS: [(&str, &str, &str); 5] = [
     (
         "claude-code",
         "claude",
@@ -31,6 +31,13 @@ pub(crate) const WORKERS: [(&str, &str, &str); 4] = [
         "opencode",
         r#"{"type":"text","sessionID":"s-1","part":{"text":"ANSWER"}}
 {"type":"step_finish","sessionID":"s-1","part":{"reason":"stop"}}"#,
+    ),
+    (
+        "kiro",
+        "kiro-cli",
+        r#"{"type":"runStarted","data":{"payloadSchema":"acp","acpProtocolVersion":1,"engine":"v3"}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ANSWER"}}}}
+{"type":"runFinished","data":{"sessionId":"s-1","status":"success","stopReason":"end_turn","finalText":"ANSWER"}}"#,
     ),
 ];
 

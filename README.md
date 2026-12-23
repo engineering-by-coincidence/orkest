@@ -13,10 +13,10 @@ ground-up rewrite as a single Rust binary. It does four jobs, for Claude Code, C
   while the other agent works. An idle session is woken, and the sender is told what came of it.
 - **Delegation.** `ork2 run --harness codex --model <model> '...'` hands a task to another model, which
   works in this directory by itself. `ork2 consult` does the same with a question: there the model can
-  read, but change nothing. Both go through Claude Code, Codex, Antigravity or OpenCode, say on whose
-  account, and print the answer. With `--after <number>` they go on with a conversation.
+  read, but change nothing. Both go through Claude Code, Codex, Antigravity, OpenCode or Kiro, say on
+  whose account, and print the answer. With `--after <number>` they go on with a conversation.
   `ork2 run follow <number>` shows what a model does, and `ork2 run steer <number> '...'` tells it
-  something meanwhile. `ork2 models` lists the exact names of the models that they and Kiro offer.
+  something meanwhile. `ork2 models` lists the exact names of the models that they offer.
 
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
 commands.
@@ -48,8 +48,9 @@ Four things are yours to do, because they are decisions about trust:
   and pass on mail, nothing else.
 - Let them hand work to other models. What such a model reads goes to its vendor, and counts on the
   account that `ork2` names. It asks nobody: its CLI refuses what looks harmful, but OpenCode has no
-  sandbox to stop the rest. The commands have to run outside of the sandbox of the one who calls them,
-  because the other CLI needs its own files and the network. In Claude Code, add `ork2 consult *` and
+  sandbox to stop the rest, and that of Kiro covers only its commands. The commands of `ork2` have to run
+  outside of the sandbox of the one who calls them, because the other CLI needs its own files and the
+  network. In Claude Code, add `ork2 consult *` and
   `ork2 run *` to `sandbox.excludedCommands` and allow `Bash(ork2 consult *)` and `Bash(ork2 run *)`. In
   Codex, put `prefix_rule(pattern = ["ork2", ["consult", "run"]], decision = "allow")` into a file under
   `~/.codex/rules`. In Antigravity, allow `command(ork2 consult)` and `command(ork2 run)`.
