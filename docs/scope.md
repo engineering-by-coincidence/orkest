@@ -44,8 +44,9 @@ they offer nothing a command lacks.
 
 ## Rules that keep it small
 
-- **State is derived, not reported.** Working and idle come from hook events. Gone comes from
-  checking that the session's process is alive, because a killed session sends no last event. Who
+- **State is derived, not reported.** Working and idle come from hook events. Gone comes from the
+  last of them, and from the operating system when a session was killed or its harness has no such
+  event: the process has ended, or the lock that a harness holds on an open session is free. Who
   shares a worktree comes from presence. Agents report none of it. "Waiting for the user" is shown
   only for a harness that says so itself; a question asked in plain text looks the same as idle.
 - **A failing hook never stops an agent.** If `ork hook` breaks or runs out of time, the harness
@@ -62,18 +63,17 @@ they offer nothing a command lacks.
 
 ## Harnesses
 
-The gate covers Claude Code, Codex and Antigravity. Presence and mail come first for Claude Code,
-Codex and OpenCode. `ork run` and `ork consult`
-target Codex, Antigravity, Claude Code, OpenCode and Kiro. Another harness is added when someone
-uses it.
+The gate, presence and mail cover Claude Code, Codex and Antigravity, the ones that people work in.
+`ork run` and `ork consult` target these three, OpenCode and Kiro. Another harness is added to a job
+when someone uses it there.
 
 A harness's contract is a page under `docs/`, written before its code. It states, from a test
 against the real CLI:
 
 - which hook events it sends, and which it skips when a session is interrupted or killed;
 - how an idle session is woken. The three above each take a message from another process into the
-  session's own queue: Claude Code through a local socket, Codex through its app server, OpenCode
-  through its API. None of them needs a terminal multiplexer;
+  session's own queue: Claude Code through a local socket, Codex through its app server, Antigravity
+  through a local server that it runs. None of them needs a terminal multiplexer;
 - what a command in its sandbox can read, write and lock, because agents call `ork` from there;
 - how its no-write mode is switched on, with an attempted write that was refused. `ork consult`
   does not offer a CLI until this is shown;
@@ -90,7 +90,8 @@ The previous tool is also called `ork` and stays in daily use until this one cov
   with the gate and grows with each job.
 - **Each job switches over in one step.** The previous tool's hooks for a job are removed when this
   one's go in. Two gates cannot see each other's queue, and two mailboxes split the mail. For the
-  same reason this hook refuses a heavy command behind the previous `ork gate`.
+  same reason this hook refuses a heavy command behind the previous `ork gate`. Presence and mail
+  switch together, because one hook of the previous tool serves both.
 - **Nothing is imported.** The two keep their state in different directories.
 
 The binary takes the name `ork` when all four jobs have switched. This section is deleted then.
