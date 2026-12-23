@@ -29,6 +29,10 @@ const CODEX_WORKS: [&str; 3] = [
     r#"approvals_reviewer="auto_review""#,
 ];
 
+/// What `kiro-cli` goes ahead with. The rest needs an approval, and it is refused without a person.
+const KIRO_READS: &str = "--trust-tools=fs_read,grep,glob";
+const KIRO_WORKS: &str = "--trust-tools=fs_read,grep,glob,fs_write,shell";
+
 /// One turn of a worker.
 #[derive(Clone, Copy, Debug)]
 pub struct Turn<'a> {
@@ -43,9 +47,8 @@ pub struct Turn<'a> {
 }
 
 impl Launcher {
-    /// The command for a turn and what it reads on its standard input. Nobody has tested how Kiro does
-    /// this, so there is none for it.
-    pub fn turn(&self, turn: &Turn<'_>) -> Option<(Command, String)> {
+    /// The command for a turn and what it reads on its standard input.
+    pub fn turn(&self, turn: &Turn<'_>) -> (Command, String) {
         let mut command = self.command();
         let mut input = turn.text.to_owned();
         match self.worker {
@@ -57,9 +60,9 @@ impl Launcher {
                 input = format!("{message}\n");
             }
             Worker::OpenCode => opencode(&mut command, turn),
-            Worker::Kiro => return None,
+            Worker::Kiro => kiro(&mut command, turn),
         }
-        Some((command, input))
+        (command, input)
     }
 }
 
@@ -135,6 +138,24 @@ fn opencode(command: &mut Command, turn: &Turn<'_>) {
             .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
     }
     add(command, "--session", turn.session);
+}
+
+fn kiro(command: &mut Command, turn: &Turn<'_>) {
+    command.args([
+        "chat", "--no-interactive", "--agent-engine", "v3", "--output-format", "stream-json",
+        "--model", turn.model,
+    ]);
+    // A session keeps its mode, so the usual one needs its name too.
+    if turn.may_write {
+        command.args(["--agent", "vibe", KIRO_WORKS]);
+    } else {
+        // In a project that it does not trust, no hook runs, not even one of the user.
+        command.args([
+            "--agent", "plan", KIRO_READS, "--workspace-trust", "untrusted",
+        ]);
+    }
+    add(command, "--effort", turn.effort);
+    add(command, "--resume-id", turn.session);
 }
 
 /// Adds an option that has a value.

@@ -69,7 +69,7 @@ impl Run {
             session: order.session.as_deref(),
             text,
         };
-        let (mut command, input) = launcher.turn(&turn).ok_or(io::ErrorKind::Unsupported)?;
+        let (mut command, input) = launcher.turn(&turn);
         let mut child = command
             .current_dir(&order.directory)
             .env("PWD", &order.directory)

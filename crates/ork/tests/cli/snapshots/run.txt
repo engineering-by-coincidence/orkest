@@ -24,3 +24,10 @@ with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.en
 Another agent gives you the task below. Nobody can answer a question while you work, so decide what is open yourself. Change files in this directory only. Do not commit, push or switch branches unless the task says so. If something is refused, do what the refusal says or leave it, and do not look for a way around it. Other agents share this machine, so put `ork gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: what you changed, what you checked and how that went, what you decided, and what is still open.
 
 Fix it.
+
+$ kiro-cli chat --no-interactive --agent-engine v3 --output-format stream-json --model m-1 --agent vibe --trust-tools=fs_read,grep,glob,fs_write,shell
+with ORK_RUN=1
+     PWD=SANDBOX
+Another agent gives you the task below. Nobody can answer a question while you work, so decide what is open yourself. Change files in this directory only. Do not commit, push or switch branches unless the task says so. If something is refused, do what the refusal says or leave it, and do not look for a way around it. Other agents share this machine, so put `ork gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: what you changed, what you checked and how that went, what you decided, and what is still open.
+
+Fix it.

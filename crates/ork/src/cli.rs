@@ -91,8 +91,8 @@ pub(crate) enum Command {
 /// What a session wants from another harness.
 #[derive(Args, Debug)]
 pub(crate) struct Request {
-    /// The one to ask: claude-code, codex, antigravity or opencode.
-    #[arg(long, value_parser = delegate, required_unless_present = "after")]
+    /// The one to ask: claude-code, codex, antigravity, opencode or kiro.
+    #[arg(long, value_parser = worker, required_unless_present = "after")]
     pub(crate) harness: Option<Worker>,
     /// The model, by a name that `ork models` lists.
     #[arg(long, required_unless_present = "after")]
@@ -170,15 +170,6 @@ fn harness(name: &str) -> Result<Harness, String> {
 fn worker(name: &str) -> Result<Worker, String> {
     let names = Worker::ALL.map(Worker::name);
     Worker::from_name(name).ok_or_else(|| format!("the harnesses are {}", names.join(", ")))
-}
-
-/// One that ork can start. Nobody has tested that with Kiro.
-fn delegate(name: &str) -> Result<Worker, String> {
-    let workers = Worker::ALL.into_iter().filter(|it| *it != Worker::Kiro);
-    let names: Vec<_> = workers.clone().map(Worker::name).collect();
-    let mut workers = workers.filter(|it| it.name() == name);
-    let worker = workers.next();
-    worker.ok_or_else(|| format!("the harnesses are {}", names.join(", ")))
 }
 
 fn time(text: &str) -> Result<Duration, String> {

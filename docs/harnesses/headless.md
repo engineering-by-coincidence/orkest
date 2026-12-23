@@ -2,8 +2,8 @@
 
 What `ork` relies on when it hands a task or a question to a harness and nobody is there to answer it.
 Each statement was seen in a run of the real CLI on macOS, unless it says otherwise: Claude Code
-2.1.357, Codex 0.179.0, Antigravity 1.6.3, OpenCode 2.6.7 and, for its models only, Kiro 3.11.0. Test
-again before relying on something not listed.
+2.1.357, Codex 0.179.0, Antigravity 1.6.3, OpenCode 2.6.7 and Kiro 3.11.0. Test again before relying on
+something not listed. Kiro has a section of its own, because no test of it reached a model.
 
 ## Models
 
@@ -143,6 +143,29 @@ in this order, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE
 `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; only `ANTHROPIC_API_KEY` was
 tried, the rest is from its documentation. In Codex it is `CODEX_API_KEY`.
 
+## Kiro
+
+A run would spend credits. So these tests had no login, or a wrong key and no network: then a turn begins
+and waits. What Kiro prints once a model answers is known from captures of real runs that are three weeks
+older, and the event `tool_call` only from its protocol, ACP.
+
+- **Starting:** `kiro-cli chat --no-interactive --agent-engine v3 --output-format stream-json --model M`,
+  with `--effort E`. The prompt goes to standard input. A model or an effort that does not exist is not
+  refused at the start. An agent is.
+- **What comes back:** `sessionUpdate` with the `sessionId` and an `update` in `data`:
+  `agent_message_chunk` for a part of a text, `tool_call`, and `tool_call_update` with the status
+  `failed`. The end is `runFinished` with a `status`, or `runError` with a `message`.
+- **Stopping and going on:** `SIGINT` ended it after three seconds. `--resume-id ID` goes on with the
+  session, in the mode it had unless `--agent` names another.
+- **The no-write mode:** `--agent plan --trust-tools=fs_read,grep,glob --workspace-trust untrusted`. That
+  agent has tools to read and for the web, but none that write, no shell and none of an MCP server. In a
+  project without trust no hook runs, not even one of the user, and `AGENTS.md` is not loaded.
+- **For work:** `--agent vibe --trust-tools=fs_read,grep,glob,fs_write,shell`. According to its
+  documentation, all else is refused when nobody can be asked. Kiro reported a sandbox for commands,
+  without the network. Its help says that `fs_write` can write outside the project too.
+- **The account:** the login is in `~/Library/Application Support/kiro-cli`, wherever `KIRO_HOME` is.
+  According to its documentation it wins over `KIRO_API_KEY`.
+
 ## What follows for ork
 
 - **It drops the variables of the calling session.** `ork` in the child would take that session for its
@@ -156,4 +179,4 @@ tried, the rest is from its documentation. In Codex it is `CODEX_API_KEY`.
 
 ## Not tested
 
-A run in Kiro, which would spend credits. A run that ends at the limit of an account.
+A run in Kiro that reaches a model. A run that ends at the limit of an account.
