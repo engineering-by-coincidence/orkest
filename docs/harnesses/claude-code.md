@@ -1,7 +1,7 @@
 # Claude Code
 
 What `ork` relies on in Claude Code. Each statement was seen in a run of the real CLI, version
-2.1.355 on macOS, unless it says otherwise. Test again before relying on something not listed.
+2.1.355 or 2.1.357 on macOS, unless it says otherwise. Test again before relying on something not listed.
 
 ## Where hooks are
 
@@ -88,6 +88,54 @@ Seen in interactive sessions.
 - A `SessionEnd` hook has 1.5 seconds, according to the documentation, unless its entry has a
   `timeout`.
 
+## Telling the agent something
+
+A hook can add a text to what the agent reads:
+
+```json
+{ "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "text" } }
+```
+
+| Event              | The agent                                                              |
+| ------------------ | ---------------------------------------------------------------------- |
+| `UserPromptSubmit` | Reads it with the prompt.                                              |
+| `PreToolUse`       | Reads it in the middle of its turn, around that tool call.             |
+| `Stop`             | Goes on with it. The next `Stop` has `stop_hook_active` set to `true`. |
+
+According to the documentation, a text of more than 10,000 characters goes to a file, and the agent
+gets the start of it. When `Stop` hooks have kept the agent going 8 times without a tool call in
+between, the turn ends anyway.
+
+## Waking a session
+
+A session takes messages from others on a Unix socket. Its hooks, commands and MCP servers have the
+path in `CLAUDE_CODE_MESSAGING_SOCKET`. A message is one line of JSON:
+
+```json
+{ "type": "user", "from": "sender", "message": { "role": "user", "content": "text" } }
+```
+
+| The session            | What happens                                                       |
+| ---------------------- | ------------------------------------------------------------------ |
+| Is idle                | It starts a turn with the text.                                    |
+| Works                  | The agent reads the text when the tool call that runs is done.     |
+| Waits for a permission | The text waits for the answer. `Esc` starts a turn with it at once. |
+
+- `UserPromptSubmit` runs each time, with the text as the `prompt`, so a hook can add more.
+- Claude Code tells the agent that the text is from another session, that the user did not type it and
+  that it approves nothing.
+- The socket answers nothing. The token in `CLAUDE_CODE_MESSAGING_TOKEN` was not needed.
+- According to the documentation, commands in the sandbox cannot reach the socket. A session that
+  skips permission questions holds a message until its user allows it. The setting
+  `crossSessionInbound` can refuse all of them, and a message that repeats another is dropped.
+
+## Which session calls
+
+- **A shell command** has the id in `CLAUDE_CODE_SESSION_ID`, like a hook.
+- **An MCP server** has the same variable, but it is started once and keeps the value. After `/clear`
+  that is the id of a session that has ended. A call does not say which session it is from. The parent
+  process of the server is the `claude` process, as for a hook.
+
 ## In the sandbox
 
 Claude Code can run shell commands in a sandbox. A command there can read the user's home, apart from
@@ -108,6 +156,9 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 - **A session whose `Stop` names a running sub-agent is still working.** One that only left a shell
   command running is not, since that can be a server.
 - **After a blocked prompt a session looks as if it were working,** until its next event.
+- **Only an idle session is woken.** A message that waits behind a question would start the agent again
+  when the user presses `Esc` to stop it. One that works gets its mail from a hook.
+- **An MCP server knows its session by the process** that both belong to.
 
 ## Not tested
 
