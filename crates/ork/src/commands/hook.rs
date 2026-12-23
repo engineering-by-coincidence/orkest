@@ -1,91 +1,139 @@
-//! ork hook: answer a harness, and note what its session does.
+//! ork hook: answer a harness, note what its session does, and hand over mail.
 
 use std::io;
 use std::path::Path;
 
 use ork_gate::Gate;
-use ork_harness::{Event, Harness, Phase, SessionEvent};
+use ork_harness::{Event, Harness, Moment, Phase, SessionEvent};
+use ork_home::Home;
+use ork_mail::{Mail, Message};
 use ork_sessions::{Session, Sessions, Sighting, State};
 use serde_json::Value;
 
-use crate::commands::home;
-use crate::environment::Environment;
+use crate::commands::{home, mail};
+use crate::environment::{self, Environment};
 use crate::error::Error;
 
 /// Reads one event from standard input. No answer means that the harness carries on.
 pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<Value>, Error> {
-    match harness.event(io::stdin().lock()).map_err(Error::Event)? {
-        Event::Command(line) => {
+    let program = &environment.program;
+    let (moment, text) = match harness.event(io::stdin().lock()).map_err(Error::Event)? {
+        Event::Command(command) => {
             prepare_gate(environment);
-            let program = &environment.program;
-            let heavy = ork_gate::heavy(&line, program);
-            Ok(heavy.map(|command| harness.refusal(&reason(&command, program))))
+            if let Some(heavy) = ork_gate::heavy(&command.line, program) {
+                return Ok(Some(harness.refusal(&reason(&heavy, program))));
+            }
+            let letters = command.reader.map(|id| {
+                let home = home(environment)?;
+                letters(
+                    &home,
+                    &ork_sessions::key(harness.name(), &id),
+                    program,
+                    |_| true,
+                )
+            });
+            (Moment::Command, letters.transpose()?.flatten())
         }
-        Event::Session(event) => {
-            let text = record(harness, event, environment)?;
-            Ok(text.map(|text| harness.addition(&text)))
+        Event::Session(event) => handle(harness, &event, environment)?,
+        Event::Other => return Ok(None),
+    };
+    Ok(text.map(|text| harness.tell(moment, &text)))
+}
+
+/// Notes what a session does. Returns what its agent has to know, if it can be told now.
+///
+/// Mail comes last, because a message that was taken from the mailbox has to be shown.
+fn handle(
+    harness: Harness,
+    event: &SessionEvent,
+    environment: &Environment,
+) -> Result<(Moment, Option<String>), Error> {
+    let home = home(environment)?;
+    let program = &environment.program;
+    let sessions = Sessions::new(home.root());
+    let mailbox = ork_sessions::key(harness.name(), &event.id);
+    let user_home = environment.user_home.as_deref();
+    let record = |state| {
+        let seen = Sighting {
+            harness: harness.name(),
+            id: &event.id,
+            home: environment.places().other(harness).map(Path::to_path_buf),
+            model: event.model.clone(),
+            directory: event.directory.clone(),
+            state,
+            process: environment.parent,
+            lock: user_home.and_then(|user_home| harness.lock(user_home, &event.id)),
+        };
+        let recorded = sessions.record(seen, environment::now().as_secs());
+        recorded.map_err(Error::Record)
+    };
+    match event.phase {
+        Phase::Prompt => {
+            let recorded = record(State::Working)?;
+            let others = recorded.has_started.then_some(recorded.session);
+            let others = others.map(|own| neighbours(&own, &sessions, program));
+            let letters = letters(&home, &mailbox, program, |_| true)?;
+            let texts = [others.transpose()?.flatten(), letters];
+            let texts: Vec<_> = texts.into_iter().flatten().collect();
+            let text = (!texts.is_empty()).then(|| texts.join("\n\n"));
+            Ok((Moment::Prompt, text))
         }
-        Event::Other => Ok(None),
+        Phase::Stop { has_sub_agent } => {
+            // It is idle before it looks for mail. A sender does the reverse, so one of the two
+            // always notices the other.
+            record(if has_sub_agent {
+                State::Working
+            } else {
+                State::Idle
+            })?;
+            let letters = letters(&home, &mailbox, program, |message| !message.is_quiet)?;
+            if letters.is_some() {
+                let _ = record(State::Working);
+            }
+            Ok((Moment::Stop, letters))
+        }
+        Phase::Idle => record(State::Idle).map(|_| (Moment::Stop, None)),
+        Phase::Ended => {
+            let ended = sessions.end(harness.name(), &event.id);
+            ended.map(|()| (Moment::Stop, None)).map_err(Error::Record)
+        }
     }
 }
 
-/// Notes what the session does. Returns what its agent has to know, if it is about to read.
-fn record(
-    harness: Harness,
-    event: SessionEvent,
-    environment: &Environment,
+/// The mail that a session reads now.
+fn letters(
+    home: &Home,
+    mailbox: &str,
+    program: &str,
+    is_wanted: impl Fn(&Message) -> bool,
 ) -> Result<Option<String>, Error> {
-    let sessions = Sessions::new(home(environment)?.root());
-    let state = match event.phase {
-        Phase::Prompt
-        | Phase::Stop {
-            has_sub_agent: true,
-        } => State::Working,
-        Phase::Idle
-        | Phase::Stop {
-            has_sub_agent: false,
-        } => State::Idle,
-        Phase::Ended => {
-            let ended = sessions.end(harness.name(), &event.id);
-            return ended.map(|()| None).map_err(Error::Record);
-        }
-    };
-    let user_home = environment.user_home.as_deref();
-    let seen = Sighting {
-        harness: harness.name(),
-        id: &event.id,
-        home: environment.places().other(harness).map(Path::to_path_buf),
-        model: event.model,
-        directory: event.directory,
-        state,
-        process: environment.parent,
-        lock: user_home.and_then(|user_home| harness.lock(user_home, &event.id)),
-    };
-    let recorded = sessions.record(seen, environment.now);
-    let recorded = recorded.map_err(Error::Record)?;
-    if event.phase != Phase::Prompt || !recorded.has_started {
-        return Ok(None);
-    }
-    let own = recorded.session;
-    let mut others = sessions.open(environment.now).map_err(Error::Look)?;
-    others.retain(|other| other.worktree == own.worktree && other.name != own.name);
-    Ok((!others.is_empty()).then(|| neighbours(&own, &others, &environment.program)))
+    let messages = Mail::new(home.root()).take(mailbox, is_wanted);
+    let messages = messages.map_err(Error::Mailbox)?;
+    Ok((!messages.is_empty()).then(|| mail::delivery(&messages, program)))
 }
 
 /// What a session has to know that starts where others are open.
-fn neighbours(own: &Session, others: &[Session], program: &str) -> String {
+fn neighbours(own: &Session, sessions: &Sessions, program: &str) -> Result<Option<String>, Error> {
+    let now = environment::now().as_secs();
+    let mut others = sessions.open(now).map_err(Error::Look)?;
+    others.retain(|other| other.worktree == own.worktree && other.name != own.name);
+    if others.is_empty() {
+        return Ok(None);
+    }
     let others = others.iter().map(|other| {
         let focus = other.focus.as_ref();
         let focus = focus.map_or_else(String::new, |focus| format!(": {focus}"));
         let state = other.state.name();
         format!("- {} ({}, {state}){focus}\n", other.name, other.harness)
     });
-    format!(
+    Ok(Some(format!(
         "Other agent sessions are open in this worktree:\n{}This session is called {}. Say in a few \
-         words what you do, so that they can see it too: `{program} focus \"...\"`",
+         words what you do, so that they can see it too: `{program} focus '...'`. Before you change \
+         what one of them works on, ask: `{program} mail send <name> '...'`. An answer reaches you \
+         by itself.",
         others.collect::<String>(),
         own.name
-    )
+    )))
 }
 
 /// The command may need the gate in a sandbox where it cannot create the lock. `ork setup` did, in

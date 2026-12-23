@@ -6,6 +6,7 @@ Commands:
   focus   Say what this session is doing, for the other agents
   gate    Run a heavy command when no other one is running
   hook    Answer a harness hook. Harnesses call this; people do not
+  mail    Send mail to other sessions, and read theirs
   paths   Show where ork keeps its state
   setup   Install the hooks in every harness on this machine
   status  Show which sessions are open and who is inside the gate

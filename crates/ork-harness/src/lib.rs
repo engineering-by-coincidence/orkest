@@ -12,7 +12,7 @@ mod trust;
 
 use std::path::{Path, PathBuf};
 
-pub use crate::event::{Event, Phase, SessionEvent};
+pub use crate::event::{Command, Event, Moment, Phase, SessionEvent};
 pub use crate::file::FileError;
 pub use crate::installation::{Installation, Obstacle, Places, State};
 

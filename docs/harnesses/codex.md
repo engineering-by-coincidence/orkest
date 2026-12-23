@@ -64,6 +64,8 @@ Seen in interactive sessions, with a stand-in for the model.
 - The `source` of `SessionStart` is `startup`, `clear` or `resume`. After a resume the
   `session_id` is the old one, otherwise it is new.
 - Every event has `session_id`, `cwd` and `transcript_path`, and all but `SessionEnd` have `model`.
+- **A sub-agent sends its own events,** with the `session_id` of its parent, and with `agent_id` and
+  `agent_type` besides. Its parent can send `Stop` while it still runs, and does not say so there.
 - **The parent process of a hook outlives the session.** All windows with the same `CODEX_HOME` share
   one app server, which calls the hooks and keeps running when they close. `codex exec` calls its
   hooks itself and sends `SessionEnd` when it is done. A shell runs the command, and with `exec` in
@@ -106,7 +108,8 @@ text into the queue of an open session. That took 0.04 seconds.
 
 ## Which session calls
 
-- **A shell command** has the id in `CODEX_THREAD_ID`, and the same one in `CODEX_SESSION_ID`.
+- **A shell command** has the id in `CODEX_THREAD_ID`. For a sub-agent that is its own id, and the one
+  of its session is in `CODEX_SESSION_ID`. Otherwise the two are the same.
 - **An MCP server** gets no variable of Codex. The app server starts it, for all its windows. Each
   `tools/call` names the session, as `threadId` and `sessionId` in `_meta`.
 - A tool whose annotations say that it is neither destructive nor open to the world ran without a
@@ -137,5 +140,5 @@ sandbox: with that mode set, one could write to a directory that a command could
 
 ## Not tested
 
-Sub-agents, commands in the background, two hooks that disagree, and the desktop app. The answers
-above were seen in headless runs (`codex exec`).
+Commands in the background, two hooks that disagree, and the desktop app. The answers above were seen
+in headless runs (`codex exec`).

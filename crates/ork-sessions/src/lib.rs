@@ -211,15 +211,24 @@ impl Sessions {
         Ok(paths.filter(is_whole).collect())
     }
 
-    /// An id can hold anything, and its hash is always good for a file name.
     fn path(&self, harness: &str, id: &str) -> PathBuf {
-        let hash = name::hash(id);
-        let path = self.directory.join(format!("{harness}-{hash:016x}"));
+        let path = self.directory.join(key(harness, id));
         path.with_extension(SESSION)
     }
 }
 
+/// What the files about a session are called. An id can hold anything, and its hash is always good
+/// for that.
+pub fn key(harness: &str, id: &str) -> String {
+    format!("{harness}-{:016x}", name::hash(id))
+}
+
 impl Session {
+    /// What the files about it are called, and its mailbox.
+    pub fn key(&self) -> String {
+        key(&self.harness, &self.id)
+    }
+
     fn is_open(&self, now: u64) -> bool {
         let is_locked = self.lock.as_deref().and_then(life::is_locked);
         now.saturating_sub(self.since) < KEPT

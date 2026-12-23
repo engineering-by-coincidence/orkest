@@ -9,15 +9,24 @@ use crate::Harness;
 
 /// The event before a tool call. Every harness so far has the same name for it.
 pub(crate) const BEFORE_TOOL: &str = "PreToolUse";
+const PROMPT: &str = "UserPromptSubmit";
+const STOP: &str = "Stop";
 
 /// What an event means to ork.
 pub enum Event {
     /// A shell command is about to run.
-    Command(String),
+    Command(Command),
     /// A session starts, works, waits or ends.
     Session(SessionEvent),
     /// Nothing.
     Other,
+}
+
+pub struct Command {
+    pub line: String,
+    /// The session whose agent can be told something now. None when a sub-agent runs the command, and
+    /// in Antigravity, where nobody would read it.
+    pub reader: Option<String>,
 }
 
 pub struct SessionEvent {
@@ -39,6 +48,17 @@ pub enum Phase {
     /// The session was opened, or its turn was broken off.
     Idle,
     Ended,
+}
+
+/// When a hook can tell an agent something.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Moment {
+    /// With a prompt, or with what came of its last step.
+    Prompt,
+    /// In the middle of its work, before a shell command.
+    Command,
+    /// When it has nothing more to say. This makes it go on.
+    Stop,
 }
 
 impl Harness {
@@ -73,7 +93,7 @@ impl Harness {
     }
 
     /// The shell command that is about to run.
-    fn command(self, event: &Value) -> Option<String> {
+    fn command(self, event: &Value) -> Option<Command> {
         let (name, tool, command) = match self {
             Self::ClaudeCode | Self::Codex => {
                 ("/hook_event_name", "/tool_name", "/tool_input/command")
@@ -83,7 +103,16 @@ impl Harness {
             ),
         };
         let is_shell = text(event, name)? == BEFORE_TOOL && text(event, tool)? == self.shell_tool();
-        text(event, command).filter(|_| is_shell).map(str::to_owned)
+        let line = text(event, command).filter(|_| is_shell)?.to_owned();
+        let reader = match self {
+            Self::ClaudeCode | Self::Codex => text(event, "/session_id"),
+            Self::Antigravity => None,
+        };
+        let reader = reader.filter(|_| !self.is_from_sub_agent(event));
+        Some(Command {
+            line,
+            reader: reader.map(str::to_owned),
+        })
     }
 
     /// What the event says about its session.
@@ -118,9 +147,11 @@ impl Harness {
             (Self::ClaudeCode, "SessionStart") => {
                 (text(event, "/source") != Some("compact")).then_some(Phase::Idle)
             }
-            (Self::ClaudeCode | Self::Codex, "UserPromptSubmit")
-            | (Self::Antigravity, "PreInvocation") => Some(Phase::Prompt),
-            (_, "Stop") => Some(Phase::Stop {
+            (Self::ClaudeCode | Self::Codex, PROMPT) | (Self::Antigravity, "PreInvocation") => {
+                Some(Phase::Prompt)
+            }
+            (Self::Antigravity, STOP) if was_broken_off(event) => Some(Phase::Idle),
+            (_, STOP) => Some(Phase::Stop {
                 has_sub_agent: self == Self::ClaudeCode && waits_for_sub_agent(event),
             }),
             (Self::ClaudeCode, "StopFailure") | (Self::ClaudeCode | Self::Codex, "Interrupt") => {
@@ -145,16 +176,20 @@ impl Harness {
         }
     }
 
-    /// The answer to a prompt that lets the agent read a text besides.
-    pub fn addition(self, text: &str) -> Value {
-        match self {
-            Self::ClaudeCode | Self::Codex => json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "UserPromptSubmit",
-                    "additionalContext": text,
-                },
+    /// The answer that tells the agent something.
+    pub fn tell(self, moment: Moment, text: &str) -> Value {
+        let event = match moment {
+            Moment::Prompt => PROMPT,
+            Moment::Command => BEFORE_TOOL,
+            Moment::Stop => STOP,
+        };
+        match (self, moment) {
+            (Self::Codex, Moment::Stop) => json!({ "decision": "block", "reason": text }),
+            (Self::ClaudeCode | Self::Codex, _) => json!({
+                "hookSpecificOutput": { "hookEventName": event, "additionalContext": text },
             }),
-            Self::Antigravity => json!({
+            (Self::Antigravity, Moment::Stop) => json!({ "decision": "continue", "reason": text }),
+            (Self::Antigravity, _) => json!({
                 "injectSteps": [{ "systemMessage": { "systemMessage": text } }],
             }),
         }
@@ -167,6 +202,12 @@ fn waits_for_sub_agent(event: &Value) -> bool {
     tasks.into_iter().flatten().any(|task| {
         text(task, "/type") == Some("subagent") && text(task, "/status") == Some("running")
     })
+}
+
+/// Antigravity sends the same event when the agent is done, when its turn failed or reached a limit,
+/// and when the user has cancelled it.
+fn was_broken_off(event: &Value) -> bool {
+    text(event, "/terminationReason").is_some_and(|reason| reason != "NO_TOOL_CALL")
 }
 
 fn text<'a>(event: &'a Value, pointer: &str) -> Option<&'a str> {

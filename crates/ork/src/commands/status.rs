@@ -6,8 +6,9 @@ use ork_gate::{Gate, Inside};
 use ork_sessions::{Session, Sessions};
 use serde::Serialize;
 
+use crate::age::age;
 use crate::commands::{home, running};
-use crate::environment::Environment;
+use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::table::Table;
 
@@ -23,7 +24,7 @@ pub(crate) struct Status {
 
 pub(crate) fn run(environment: &Environment) -> Result<Status, Error> {
     let home = home(environment)?;
-    let now = environment.now;
+    let now = environment::now().as_secs();
     let sessions = Sessions::new(home.root());
     Ok(Status {
         sessions: sessions.open(now).map_err(Error::Look)?,
@@ -64,36 +65,5 @@ impl Status {
             session.worktree.display().to_string(),
             session.focus.clone().unwrap_or_default(),
         ]
-    }
-}
-
-/// A duration in its largest unit.
-fn age(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86_400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86_400),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::age;
-
-    #[test]
-    fn an_age_has_one_unit() {
-        for (seconds, expected) in [
-            (0, "0s"),
-            (59, "59s"),
-            (60, "1m"),
-            (3599, "59m"),
-            (3600, "1h"),
-            (86_399, "23h"),
-            (86_400, "1d"),
-            (604_799, "6d"),
-        ] {
-            assert_eq!(age(seconds), expected);
-        }
     }
 }
