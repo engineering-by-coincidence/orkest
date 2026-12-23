@@ -166,7 +166,8 @@ fn every_harness_gets_hooks_that_work() {
         json!({ "type": "command", "command": command, "timeout": timeout })
     };
     let group = |harness: &str, timeout: u32| json!([{ "hooks": [hook(harness, timeout)] }]);
-    let shell = |matcher: &str, harness: &str| json!([{ "matcher": matcher, "hooks": [hook(harness, 10)] }]);
+    // Claude Code has refused a command when its hook ran out of time.
+    let shell = |matcher: &str, harness: &str| json!([{ "matcher": matcher, "hooks": [hook(harness, 60)] }]);
     let claude = json!({ "hooks": {
         "PreToolUse": shell("Bash", "claude-code"),
         "PermissionRequest": group("claude-code", 10),
@@ -280,8 +281,9 @@ fn the_rest_of_a_file_stays_as_it_was() {
                     }
                 ]
             }"#;
-    let shell = group.replace("COMMAND", &machine.command("claude-code"));
-    let group = shell.replace("\n                \"matcher\": \"Bash\",", "");
+    let group = group.replace("COMMAND", &machine.command("claude-code"));
+    let shell = group.replace("\"timeout\": 10", "\"timeout\": 60");
+    let group = group.replace("\n                \"matcher\": \"Bash\",", "");
     let new = [
         "PermissionRequest", "PostToolUse", "PostToolUseFailure", "SubagentStop", "SessionStart",
         "UserPromptSubmit", "StopFailure", "Interrupt", "SessionEnd",

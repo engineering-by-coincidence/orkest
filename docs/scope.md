@@ -50,8 +50,10 @@ they offer nothing a command lacks.
   event: the process has ended, or the lock that a harness holds on an open session is free. Who
   shares a worktree comes from presence. Agents report none of it. "Asking its user" is shown where a
   harness has an event for it; a question asked in plain text looks the same as idle.
-- **A failing hook never stops an agent.** If `ork hook` breaks or runs out of time, the harness
-  carries on as if it had not been called. Refusing a heavy command is an answer, not a failure.
+- **A failing hook never stops an agent.** If `ork hook` breaks, the harness carries on as if it had
+  not been called. Refusing a heavy command is an answer, not a failure. Running out of time is the
+  exception: Claude Code has refused a command then, so the hook has a minute where it needs
+  milliseconds.
 - **A coordinator is a session, not a subsystem.** It reads `ork status` and sends mail like any
   other session.
 - **Stores prune themselves.** Each store drops what has expired when it writes. There is no
