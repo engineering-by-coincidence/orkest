@@ -349,13 +349,6 @@ export default class AmpPane extends View {
       { working: "WORKING", blocked: "NEEDS YOU", done: "DONE", idle: "IDLE" }[st] || "UNKNOWN";
     const stateColor = st === "blocked" ? t.blocked : t.muted;
     const botTint = st === "blocked" ? t.blocked : paneInfo.focused ? sigColor : t.muted;
-    const details = [
-      fullAgentName,
-      state,
-      [model, effort].filter(Boolean).join(" · "),
-      repo,
-      task,
-    ].filter(Boolean).join("\n");
     const links = taskLinks(rawFocus).slice(0, width >= 700 ? 2 : Number(width >= 360));
     const harness = field("harness") || paneInfo.program?.key || sharedAgent?.harness || "";
     const reading = terminalUsage(telemetry, paneInfo.terminal, liveTerm, harness, rawModel || model);
@@ -414,7 +407,6 @@ export default class AmpPane extends View {
       botTint,
       captionText,
       clockDisplay,
-      details,
       displayName,
       displayTaskText,
       effort,

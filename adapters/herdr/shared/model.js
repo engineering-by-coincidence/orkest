@@ -396,7 +396,12 @@ export function agentDirectory({
       subAgentCount,
       ...agentReport(term, status, since),
       branch: row.branch || peer?.branch || "",
-      task: term?.labels?.["ork.focus"] || peer?.rawFocus || row.task || peer?.focus || "",
+      task:
+        cleanText(term?.labels?.["ork.focus"] || "", 300) ||
+        peer?.rawFocus ||
+        row.task ||
+        peer?.focus ||
+        "",
       model,
     });
   }

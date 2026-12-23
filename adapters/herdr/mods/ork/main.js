@@ -1,5 +1,5 @@
 // Native GPUI Orkest panel mod (`ork`) for Herdr Desktop (`herdr-app`).
-// Agents, mailbox, worker runs, and account quotas share a dock or floating view.
+// Agents, mail, worker runs, and account quotas share a dock or floating view.
 
 import { InputState, ScrollHandle } from "gpui-base";
 import { View } from "gpui-kit";

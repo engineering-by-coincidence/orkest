@@ -1,0 +1,411 @@
+// Regression tests for GPUI tree and action parity fixes across Plain and Winamp Herdr mods.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { AMP_AGENTS_SORT_KEY } from "../shared/amp-palette.js";
+import { deliverAgentMessage } from "../shared/controller.js";
+import { agentDirectory } from "../shared/model.js";
+import {
+  collectElementTexts,
+  createMockCx,
+  getSharedValue,
+  resetHerdrStubs,
+  setChecking,
+} from "./helpers/herdr-stubs.js";
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
+const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
+
+function findElementById(node, targetId) {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findElementById(item, targetId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (node.elementId === targetId) return node;
+  for (const child of node.childrenList || []) {
+    const hit = findElementById(child, targetId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function collectAttrValues(node, attrName, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const item of node) collectAttrValues(item, attrName, out);
+    return out;
+  }
+  if (node.attrs && attrName in node.attrs) out.push(node.attrs[attrName]);
+  for (const child of node.childrenList || []) collectAttrValues(child, attrName, out);
+  return out;
+}
+
+describe("GPUI parity regression fixes", () => {
+  let tempRoot;
+  let herdrHome;
+  let OrkMod;
+  let OrkTabs;
+  let OrkAmpMod;
+  let OrkAmpPane;
+  let OrkAmpTabs;
+  let OrkAmpSide;
+
+  before(async () => {
+    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-parity-fixes-"));
+    herdrHome = path.join(tempRoot, "herdr-home");
+    const fakeOrk = path.join(tempRoot, "bin", "ork");
+    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
+    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
+    chmodSync(fakeOrk, 0o755);
+
+    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
+      env: { ...process.env, HERDR_APP_HOME: herdrHome },
+    });
+
+    const loadMod = async (modName) =>
+      (await import(pathToFileURL(path.join(herdrHome, `mods/${modName}/main.js`)).href)).default;
+    OrkMod = await loadMod("ork");
+    OrkTabs = await loadMod("ork-tabs");
+    OrkAmpMod = await loadMod("ork-amp");
+    OrkAmpPane = await loadMod("ork-amp-pane");
+    OrkAmpTabs = await loadMod("ork-amp-tabs");
+    OrkAmpSide = await loadMod("ork-amp-side");
+  });
+
+  after(() => {
+    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it("cleans whitespace and newlines on ork.focus terminal labels in agentDirectory", () => {
+    const { rows } = agentDirectory({
+      allSpaces: true,
+      terminals: [
+        {
+          address: "t7",
+          state: "live",
+          cwd: "/work/web-portal",
+          program: { key: "claude", name: "Claude Code", agent: true },
+          labels: {
+            "ork.session": "s-7",
+            "ork.name": "phobos-a7",
+            "ork.harness": "claude-code",
+            "ork.state": "working",
+            "ork.focus": "  accessibility   &\n contrast audit  ",
+          },
+        },
+      ],
+      panes: [],
+      agents: [{ address: "t7", space: "sp-1", space_name: "web-portal", status: "working" }],
+      peers: [],
+    });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].task, "accessibility & contrast audit");
+  });
+
+  it("uses mail wording instead of mailbox in manifests, fallback errors, and both inspectors", async () => {
+    for (const modName of ["ork", "ork-amp"]) {
+      const raw = readFileSync(path.join(herdrHome, `mods/${modName}/mod.json`), "utf8");
+      const manifest = JSON.parse(raw);
+      assert.match(manifest.about, /\bmail\b/iu);
+      assert.doesNotMatch(manifest.about, /mailbox/iu);
+      for (const entry of manifest.palette) {
+        assert.doesNotMatch(entry.words || "", /mailbox/iu);
+      }
+    }
+
+    const failed = await deliverAgentMessage(
+      { orkBin: "/bin/ork" },
+      {
+        hcFn: async () => ({ code: 1, stdout: "", stderr: "" }),
+        execFn: async () => ({ code: 1, stdout: "", stderr: "" }),
+        homeDir: "/home/u",
+      },
+      { shortName: "phobos-a1", session: "s-1", terminal: "t1" },
+      "hello",
+      { mailOnly: true },
+    );
+    assert.equal(failed.ok, false);
+    assert.equal(failed.message, "Mail delivery failed. Draft kept.");
+
+    const seedWorld = () =>
+      resetHerdrStubs({
+        isChecking: true,
+        props: { bare: true },
+        spaces: [{ id: "sp-1", name: "app", folder: "/work/app", active: true, tabs: [] }],
+        terminals: [
+          {
+            address: "t1",
+            state: "live",
+            cwd: "/work/app",
+            program: { key: "claude", name: "Claude Code", agent: true },
+            labels: {
+              "ork.session": "s-1",
+              "ork.name": "phobos-a1",
+              "ork.harness": "claude-code",
+              "ork.state": "working",
+            },
+          },
+        ],
+        panes: [{ pane: "p1", tab: "tab-1", terminal: "t1", status: "working", focused: true }],
+        agents: [{ address: "t1", pane: "p1", space: "sp-1", space_name: "app", status: "working" }],
+      });
+
+    for (const [ModClass, expectedToggle] of [
+      [OrkMod, "Mail only"],
+      [OrkAmpMod, "MAIL ONLY"],
+    ]) {
+      seedWorld();
+      const cx = createMockCx();
+      const view = new ModClass();
+      view.init({ bare: true }, cx);
+      setChecking(false);
+      const row = view.inbox().visible[0];
+      view.selectAgent(row);
+      view.composing = true;
+      view.mailOnly = true;
+      const tree = view.render(cx);
+      const texts = collectElementTexts(tree).join(" | ");
+      const tips = collectAttrValues(tree, "tooltip").join(" | ");
+      const a11y = collectAttrValues(tree, "accessibility_label").join(" | ");
+      assert.ok(texts.includes(expectedToggle), texts);
+      assert.ok(a11y.includes("Mail only"), a11y);
+      assert.doesNotMatch(`${texts} ${tips} ${a11y}`, /mailbox/iu);
+      view.close();
+    }
+  });
+
+  it("shares Herdr agents.sort and sidebar localStorage keys in ork-amp-side", () => {
+    assert.equal(AMP_AGENTS_SORT_KEY, "agents.sort");
+
+    const baseState = {
+      isChecking: true,
+      shared: { "agents.sort": "grouped" },
+      machines: [
+        { name: null, layout: "ready" },
+        { name: "devbox", layout: "unavailable" },
+      ],
+      spaces: [
+        {
+          id: "sp-1",
+          name: "core",
+          folder: "/work/core",
+          active: true,
+          tabs: [{ id: "tab-1", index: 1, name: "1", active: true }],
+        },
+        {
+          id: "devbox/sp-2",
+          name: "remote",
+          folder: "/srv/remote",
+          machine: "devbox",
+          active: false,
+          tabs: [],
+        },
+      ],
+      terminals: [
+        { address: "t1", state: "live", cwd: "/work/core", program: { key: "claude", agent: true } },
+        {
+          address: "t2",
+          parent: "t1",
+          state: "live",
+          cwd: "/work/core",
+          program: { key: "claude", agent: true },
+        },
+      ],
+      panes: [{ pane: "p1", tab: "tab-1", terminal: "t1", status: "working", focused: true }],
+      agents: [
+        {
+          address: "t1",
+          pane: "p1",
+          space: "sp-1",
+          space_name: "core",
+          tab: "tab-1",
+          status: "working",
+          focused: true,
+        },
+      ],
+    };
+
+    resetHerdrStubs({ ...baseState, isChecking: false, props: { part: "agents" } });
+    globalThis.localStorage.setItem("idle.open", "true");
+    const cx = createMockCx();
+    const agentsSide = new OrkAmpSide();
+    agentsSide.init({ part: "agents" }, cx);
+    assert.equal(agentsSide.agents.idleOpen, true);
+    const tree = agentsSide.render(cx);
+
+    assert.ok(findElementById(tree, "agent-section-space-sp-1"));
+    assert.equal(findElementById(tree, "agent-section-status-working"), null);
+    assert.ok(globalThis.localStorage.getItem("agents.changed"));
+
+    const priorityBtn = findElementById(tree, "sheet-agent-sort-priority");
+    assert.ok(priorityBtn?.handlers?.on_click);
+    priorityBtn.handlers.on_click({}, cx);
+    assert.equal(getSharedValue("agents.sort"), "priority");
+
+    const foldBtn = findElementById(tree, "helper-fold-t1");
+    assert.ok(foldBtn?.handlers?.on_click);
+    foldBtn.handlers.on_click({}, cx);
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("helpers.folded")), { t1: true });
+    agentsSide.close?.();
+
+    resetHerdrStubs({ ...baseState, props: { part: "spaces" } });
+    globalThis.localStorage.setItem("machines.folded", JSON.stringify(["devbox"]));
+    globalThis.localStorage.setItem(
+      "machines.reconnecting",
+      JSON.stringify({ devbox: { busy: true, since: 123 } }),
+    );
+    const spacesSide = new OrkAmpSide();
+    spacesSide.init({ part: "spaces" }, cx);
+    assert.equal(spacesSide.spaces.folded.has("devbox"), true);
+    assert.deepEqual(spacesSide.spaces.reconnecting.devbox, { busy: false, since: 123 });
+    spacesSide.close?.();
+  });
+
+  it("shares panel, group, helper-fold, and snooze localStorage keys across Plain and Winamp looks", () => {
+    const layoutTree = {
+      id: "root",
+      children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "ork" }] }],
+    };
+    resetHerdrStubs({
+      isChecking: true,
+      layout: layoutTree,
+      spaces: [
+        {
+          id: "sp-1",
+          name: "app",
+          folder: "/work/app",
+          active: true,
+          tabs: [{ id: "tab-1", index: 1, name: "1", active: true }],
+        },
+      ],
+      terminals: [
+        {
+          address: "t1",
+          state: "live",
+          cwd: "/work/app",
+          program: { key: "claude", name: "Claude Code", agent: true },
+          labels: {
+            "ork.session": "s-1",
+            "ork.name": "phobos-a1",
+            "ork.harness": "claude-code",
+            "ork.state": "asking",
+            "ork.focus": "Approve schema change",
+          },
+        },
+        {
+          address: "t2",
+          parent: "t1",
+          state: "live",
+          cwd: "/work/app",
+          program: { key: "codex", name: "Codex", agent: true },
+          labels: {
+            "ork.session": "s-2",
+            "ork.name": "deimos-b2",
+            "ork.harness": "codex",
+            "ork.state": "working",
+          },
+        },
+      ],
+      panes: [{ pane: "p1", tab: "tab-1", terminal: "t1", status: "blocked", focused: true }],
+      agents: [
+        { address: "t1", pane: "p1", space: "sp-1", space_name: "app", status: "blocked", since: 1000 },
+        { address: "t2", pane: "", space: "sp-1", space_name: "app", status: "working", since: 1000 },
+      ],
+    });
+
+    const cx = createMockCx();
+    const plainTabs = new OrkTabs();
+    plainTabs.init({}, cx);
+    setChecking(false);
+    plainTabs.savePanel("sp-1", "ork");
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("ork.panels")), { "sp-1": "ork" });
+    plainTabs.close();
+
+    const ampTabs = new OrkAmpTabs();
+    ampTabs.init({}, cx);
+    ampTabs.savePanel("sp-1", "files");
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("ork.panels")), { "sp-1": "files" });
+    ampTabs.close();
+
+    const ork = new OrkMod();
+    ork.init({ bare: true }, cx);
+    const orkTree = ork.render(cx);
+    const waitingSection = ork.inbox().sections.find((s) => s.id === "waiting");
+    const snoozeBtn = findElementById(orkTree, `snooze-${waitingSection.items[0].id}`);
+    assert.ok(snoozeBtn?.handlers?.on_click);
+    snoozeBtn.handlers.on_click({}, cx);
+    ork.toggleGroup(waitingSection, cx);
+    assert.ok(globalThis.localStorage.getItem("ork.snoozes"));
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("ork.groups")), { waiting: false });
+    ork.close();
+
+    const amp = new OrkAmpMod();
+    amp.init({ bare: true }, cx);
+    assert.equal(amp.openGroups.waiting, false);
+    const ampSections = amp.inbox().sections;
+    assert.ok(ampSections.some((s) => s.id === "snoozed"));
+    amp.toggleHelpers(waitingSection.items[0].id, cx);
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("ork.foldedHelpers")), [
+      waitingSection.items[0].id,
+    ]);
+    amp.close();
+  });
+
+  it("keeps ork-amp-pane VFD ticker tooltip concise and places cursor_pointer before tooltip", () => {
+    resetHerdrStubs({
+      isChecking: true,
+      props: { pane: "p1" },
+      spaces: [{ id: "sp-1", name: "app", folder: "/work/app", active: true, tabs: [] }],
+      terminals: [
+        {
+          address: "t1",
+          state: "live",
+          cwd: "/work/app",
+          program: { key: "claude", name: "Claude Code", agent: true },
+          labels: {
+            "ork.session": "s-1",
+            "ork.name": "phobos-claude-opus-4-6-max-a1",
+            "ork.harness": "claude-code",
+            "ork.model": "claude-opus-4-6",
+            "ork.effort": "max",
+            "ork.state": "working",
+            "ork.focus": "Checking ticker tooltip parity",
+          },
+        },
+      ],
+      panes: [{ pane: "p1", tab: "tab-1", terminal: "t1", status: "working", focused: true }],
+      agents: [{ address: "t1", pane: "p1", space: "sp-1", space_name: "app", status: "working" }],
+    });
+
+    const cx = createMockCx();
+    const pane = new OrkAmpPane();
+    pane.init({ pane: "p1" }, cx);
+    setChecking(false);
+    pane.barWidth = 720;
+    pane.barHeight = 54;
+
+    const collapsedTicker = findElementById(pane.render(cx), "amp-ticker-p1");
+    assert.ok(collapsedTicker);
+    const attrKeys = Object.keys(collapsedTicker.attrs);
+    const collapsedCursorIdx = attrKeys.indexOf("cursor_pointer");
+    const collapsedTipIdx = attrKeys.indexOf("tooltip");
+    assert.ok(collapsedCursorIdx !== -1 && collapsedTipIdx > collapsedCursorIdx);
+    assert.equal(collapsedTicker.attrs.tooltip, "Click to expand status");
+
+    pane.barHeight = 104;
+    const expandedTicker = findElementById(pane.render(cx), "amp-ticker-p1");
+    assert.equal(expandedTicker.attrs.tooltip, "Click to collapse status");
+    pane.close();
+  });
+});

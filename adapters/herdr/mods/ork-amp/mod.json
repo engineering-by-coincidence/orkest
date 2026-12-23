@@ -1,6 +1,6 @@
 {
   "name": "Herdr Amp Orkest",
-  "about": "Winamp-styled agent attention, mailbox and usage",
+  "about": "Winamp-styled agent attention, mail and usage",
   "place": "none",
   "focusable": true,
   "overlay": {
@@ -26,7 +26,7 @@
       "args": {
         "name": "ork-amp"
       },
-      "words": "amp winamp orkest peers mailbox overlay desk window"
+      "words": "amp winamp orkest peers mail overlay desk window"
     },
     {
       "title": "Orkest Amp: Usage",

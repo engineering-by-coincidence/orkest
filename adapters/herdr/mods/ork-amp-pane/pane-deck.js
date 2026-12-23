@@ -264,15 +264,9 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
             (bay) =>
               bay.id(`amp-ticker-${paneId}`).px(8)
                 .when(expanded, (el) => el.py(5).items_start())
-                .when(!expanded, (el) => el.items_center()).gap(6).tooltip(
-                  expanded
-                    ? details
-                      ? `${details}\nClick to collapse status`
-                      : "Click to collapse status"
-                    : details
-                      ? `${details}\nClick to expand status`
-                      : "Click to expand status",
-                ).cursor_pointer().hover((s) => s.bg(p.lcdSlotHover))
+                .when(!expanded, (el) => el.items_center()).gap(6).cursor_pointer()
+                .tooltip(expanded ? "Click to collapse status" : "Click to expand status")
+                .hover((s) => s.bg(p.lcdSlotHover))
                 .on_mouse_down("left", (_e, clickCx) => clickCx.stop_propagation())
                 .on_click(toggleStatusBay).on_hover((isHov, hovCx) => {
                   view.isTickerHovered = isHov;

@@ -1,6 +1,6 @@
 {
   "name": "Orkest",
-  "about": "Agent attention, mailbox and usage",
+  "about": "Agent attention, mail and usage",
   "place": "none",
   "focusable": true,
   "overlay": {
@@ -26,7 +26,7 @@
       "args": {
         "name": "ork"
       },
-      "words": "orkest peers mailbox overlay desk window"
+      "words": "orkest peers mail overlay desk window"
     },
     {
       "title": "Orkest: Usage",
