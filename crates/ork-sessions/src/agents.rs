@@ -45,7 +45,7 @@ impl Sessions {
         id: &str,
         agent: SubAgent<'_>,
         now: u64,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         self.change(harness, id, now, |session| {
             match session.agents.iter_mut().find(|it| it.id == agent.id) {
                 Some(existing) if existing.kind.is_none() => {
@@ -73,7 +73,7 @@ impl Sessions {
         id: &str,
         agent: &str,
         now: u64,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         self.change(harness, id, now, |session| {
             session.agents.retain(|it| it.id != agent);
             session.asking.remove(agent);

@@ -149,7 +149,9 @@ fn antigravity(command: &mut Command, turn: &Turn<'_>) {
 fn opencode(command: &mut Command, turn: &Turn<'_>) {
     let effort = turn.effort.map(|effort| format!("#{effort}"));
     let model = turn.model.to_owned() + &effort.unwrap_or_default();
-    command.args(["run", "--standalone", "--format", "json", "--model", &model]);
+    command.args([
+        "run", "--standalone", "--format", "json", "--thinking", "--model", &model,
+    ]);
     if turn.may_write {
         command
             .args(["--agent", "build", "--auto"])

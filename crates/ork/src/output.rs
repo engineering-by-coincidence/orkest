@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 
@@ -83,18 +83,89 @@ fn place(stream: &impl AsFd) -> Option<(u64, u64)> {
     Some((file.dev(), file.ino()))
 }
 
-/// Passes on a part of a text to standard output, for someone who follows it.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "this module is where texts reach the terminal"
-)]
-pub(crate) fn passage(text: &[u8]) -> io::Result<()> {
-    let mut text = text.to_vec();
-    // These are bytes, because a letter can end in the next part.
-    text.retain(|byte| !byte.is_ascii_control() || matches!(byte, b'\n' | b'\t'));
-    let mut stdout = io::stdout().lock();
-    stdout.write_all(&text)?;
-    stdout.flush()
+/// Formats and streams the log of a worker to standard output.
+pub(crate) struct Follower {
+    is_terminal: bool,
+    in_thought: bool,
+}
+
+impl Follower {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this module is where terminal capabilities are inspected"
+    )]
+    pub(crate) fn new() -> Self {
+        Self {
+            is_terminal: io::stdout().is_terminal(),
+            in_thought: false,
+        }
+    }
+
+    /// Passes on newly read log lines, dimming thoughts when writing to a terminal.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this module is where texts reach the terminal"
+    )]
+    pub(crate) fn passage(&mut self, text: &str) -> io::Result<()> {
+        let rendered = self.render(text);
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(rendered.as_bytes())?;
+        stdout.flush()
+    }
+
+    fn render(&mut self, text: &str) -> String {
+        let cleaned = plain(text);
+        if !self.is_terminal {
+            return cleaned;
+        }
+        let mut out = String::with_capacity(cleaned.len());
+        for piece in cleaned.split_inclusive('\n') {
+            let (line, ending) = match piece.strip_suffix('\n') {
+                Some(line) => (line, "\n"),
+                None => (piece, ""),
+            };
+            self.render_line(line, ending, &mut out);
+        }
+        out
+    }
+
+    fn render_line(&mut self, line: &str, ending: &str, out: &mut String) {
+        if line.is_empty() {
+            out.push_str(ending);
+            return;
+        }
+        if let Some(rest) = line.strip_prefix("      ") {
+            if self.in_thought {
+                out.push_str("      \x1b[2m");
+                out.push_str(rest);
+                out.push_str("\x1b[0m");
+            } else {
+                out.push_str(line);
+            }
+            out.push_str(ending);
+            return;
+        }
+        if let Some((prefix, body)) = split_timestamp(line)
+            && let Some(thought) = body.strip_prefix("thinking: ")
+        {
+            self.in_thought = true;
+            out.push_str(prefix);
+            out.push_str("\x1b[2m");
+            out.push_str(thought);
+            out.push_str("\x1b[0m");
+            out.push_str(ending);
+            return;
+        }
+        self.in_thought = false;
+        out.push_str(line);
+        out.push_str(ending);
+    }
+}
+
+fn split_timestamp(line: &str) -> Option<(&str, &str)> {
+    let colon = line.find(':')?;
+    let space = colon.checked_add(3)?;
+    (line.get(space..space + 1) == Some(" ")).then(|| line.split_at(space + 1))
 }
 
 /// Writes one line about progress to standard error, apart from the output it is about.
@@ -120,4 +191,31 @@ fn plain(text: impl Display) -> String {
     let mut text = text.to_string();
     text.retain(|letter| !letter.is_control() || matches!(letter, '\n' | '\t'));
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Follower;
+
+    #[test]
+    fn thoughts_are_prefixed_for_pipes_and_dimmed_for_terminals() {
+        let log = " 0:05 thinking: First\x1b[31m line.\n\n      Second line.\n 0:06 Answer.\n";
+        let mut piped = Follower {
+            is_terminal: false,
+            in_thought: false,
+        };
+        assert_eq!(
+            piped.render(log),
+            " 0:05 thinking: First[31m line.\n\n      Second line.\n 0:06 Answer.\n"
+        );
+
+        let mut tty = Follower {
+            is_terminal: true,
+            in_thought: false,
+        };
+        assert_eq!(
+            tty.render(log),
+            " 0:05 \x1b[2mFirst[31m line.\x1b[0m\n\n      \x1b[2mSecond line.\x1b[0m\n 0:06 Answer.\n"
+        );
+    }
 }

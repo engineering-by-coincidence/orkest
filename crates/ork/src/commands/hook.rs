@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::commands::{home, mail, note_route};
 use crate::environment::{self, Environment};
 use crate::error::Error;
+use crate::herdr;
 use crate::texts::{self, Access};
 
 /// Reads one event from standard input. No answer means that the harness carries on.
@@ -51,12 +52,16 @@ fn note_command(
     let Some(event) = &command.session else {
         return Ok(());
     };
-    let sessions = Sessions::new(home(environment)?.root());
+    let home = home(environment)?;
+    let sessions = Sessions::new(home.root());
     let now = environment::now().as_secs();
     if event.agent != event.id {
-        return handle_sub_agent(harness, event, &sessions, now);
+        if handle_sub_agent(harness, event, &sessions, now)? {
+            herdr::sync_from_hook(&home, &sessions, harness.name(), &event.id, environment);
+        }
+        return Ok(());
     }
-    sessions
+    let changed = sessions
         .goes_on(
             harness.name(),
             &event.id,
@@ -64,7 +69,16 @@ fn note_command(
             effort(&event.effort),
             now,
         )
-        .map_err(Error::Record)
+        .map_err(Error::Record)?;
+    after_step(
+        &home,
+        &sessions,
+        harness.name(),
+        &event.id,
+        changed,
+        environment,
+    );
+    Ok(())
 }
 
 /// Notes that an agent goes on with a command, and returns the mail that it reads on the way.
@@ -74,9 +88,12 @@ fn on_command(
     environment: &Environment,
 ) -> Result<Option<String>, Error> {
     if let Some(event) = command.session.as_ref().filter(|it| it.agent != it.id) {
-        let sessions = Sessions::new(home(environment)?.root());
+        let home = home(environment)?;
+        let sessions = Sessions::new(home.root());
         let now = environment::now().as_secs();
-        handle_sub_agent(harness, event, &sessions, now)?;
+        if handle_sub_agent(harness, event, &sessions, now)? {
+            herdr::sync_from_hook(&home, &sessions, harness.name(), &event.id, environment);
+        }
         return Ok(None);
     }
     let Some(id) = &command.reader else {
@@ -85,6 +102,7 @@ fn on_command(
     let program = &environment.program;
     let mailbox = ork_sessions::key(harness.name(), id);
     let home = home(environment)?;
+    let sessions = Sessions::new(home.root());
     let now = environment::now().as_secs();
     let model = command
         .session
@@ -94,8 +112,10 @@ fn on_command(
         .session
         .as_ref()
         .map_or(Effort::Unchanged, |event| effort(&event.effort));
-    let noted = Sessions::new(home.root()).goes_on(harness.name(), id, model, effort, now);
-    noted.map_err(Error::Record)?;
+    let changed = sessions
+        .goes_on(harness.name(), id, model, effort, now)
+        .map_err(Error::Record)?;
+    after_step(&home, &sessions, harness.name(), id, changed, environment);
     mail::catch_up(&home, &mailbox, environment);
     // It has seen what it is about to mark as read. The next hook has the rest.
     if command.line.contains(&format!("{program} mail ack")) {
@@ -116,14 +136,20 @@ fn handle(
     let access = Access::of(harness, &environment.program);
     let sessions = Sessions::new(home.root());
     let (name, id) = (harness.name(), &event.id[..]);
-    let mailbox = ork_sessions::key(name, id);
     let now = environment::now().as_secs();
     let nothing = (Moment::Stop, None, None);
     if event.agent != event.id {
-        handle_sub_agent(harness, event, &sessions, now)?;
+        if handle_sub_agent(harness, event, &sessions, now)? {
+            herdr::sync_from_hook(&home, &sessions, name, id, environment);
+        }
         return Ok(nothing);
     }
     let record = |state| record_session(harness, event, state, &home, &sessions, environment);
+    let sync_if = |changed: bool| {
+        if changed {
+            herdr::sync_from_hook(&home, &sessions, name, id, environment);
+        }
+    };
     let effort = effort(&event.effort);
     match &event.phase {
         // The user has the same session open in another window, and goes on there.
@@ -133,37 +159,34 @@ fn handle(
             Ok(nothing)
         }
         Phase::SubagentStart | Phase::SubagentStop => Ok(nothing),
-        Phase::Question => sessions
-            .asks(name, id, event.model.as_deref(), effort, now)
-            .map(|()| nothing)
-            .map_err(Error::Record),
-        Phase::Step => sessions
-            .goes_on(name, id, event.model.as_deref(), effort, now)
-            .map(|()| nothing)
-            .map_err(Error::Record),
+        Phase::Question => {
+            sync_if(
+                sessions
+                    .asks(name, id, event.model.as_deref(), effort, now)
+                    .map_err(Error::Record)?,
+            );
+            Ok(nothing)
+        }
+        Phase::Step => {
+            let changed = sessions
+                .goes_on(name, id, event.model.as_deref(), effort, now)
+                .map_err(Error::Record)?;
+            after_step(&home, &sessions, name, id, changed, environment);
+            Ok(nothing)
+        }
         Phase::Prompt => {
             let recorded = record(State::Working)?;
+            herdr::sync_from_hook(&home, &sessions, name, id, environment);
             on_prompt(&recorded, &home, &sessions, access, environment)
         }
         Phase::Stop { sub_agents } => {
             let has_sub_agent = sub_agents.as_ref().is_some_and(|it| !it.is_empty());
-            // It is idle before it looks for mail. A sender does the reverse, so one of the two
-            // always notices the other.
             let recorded = record(if has_sub_agent {
                 State::Working
             } else {
                 State::Idle
             })?;
-            mail::catch_up(&home, &mailbox, environment);
-            if !harness.can_keep_going(recorded.session.stops) {
-                mail::start_again(&home, &recorded.session, environment)?;
-                return Ok(nothing);
-            }
-            let letters = letters(&home, &mailbox, access, 0, |message| !message.is_quiet)?;
-            if letters.is_some() {
-                let _ = sessions.keep_going(name, id, now);
-            }
-            Ok((Moment::Stop, letters, None))
+            on_stop(harness, &recorded, &home, &sessions, access, environment)
         }
         Phase::Opened { needs_title, .. } => {
             let recorded = record(State::Idle)?;
@@ -171,19 +194,24 @@ fn handle(
                 let files = populate(&recorded.session.directory, environment);
                 let _ = sessions.set_note(&recorded.session, files.as_deref());
             }
-            let title = needs_title.then_some(recorded.session.name);
-            Ok((Moment::Start, None, title))
+            sync_if(recorded.changed || recorded.replaced.is_some());
+            Ok((
+                Moment::Start,
+                None,
+                needs_title.then_some(recorded.session.name),
+            ))
         }
-        Phase::Failed => record(State::Idle).map(|_| nothing),
-        Phase::Interrupted => record(State::Interrupted).map(|_| nothing),
-        Phase::Ended { is_clear: true } => sessions
-            .clear(name, id, now)
-            .map(|()| nothing)
-            .map_err(Error::Record),
-        Phase::Ended { is_clear: false } => sessions
-            .end(name, id)
-            .map(|()| nothing)
-            .map_err(Error::Record),
+        Phase::Failed => record(State::Idle).map(|it| (sync_if(it.changed), nothing).1),
+        Phase::Interrupted => record(State::Interrupted).map(|it| (sync_if(it.changed), nothing).1),
+        Phase::Ended { is_clear: true } => {
+            sync_if(sessions.clear(name, id, now).map_err(Error::Record)?);
+            Ok(nothing)
+        }
+        Phase::Ended { is_clear: false } => {
+            sessions.end(name, id).map_err(Error::Record)?;
+            herdr::clear(environment, id);
+            Ok(nothing)
+        }
     }
 }
 
@@ -208,6 +236,7 @@ fn record_session(
         harness: harness.name(),
         id: &event.id,
         home: environment.places().other(harness).map(Path::to_path_buf),
+        account: environment.harness_account(harness),
         model: event.model.clone(),
         effort: effort(&event.effort),
         directory: event.directory.clone(),
@@ -234,7 +263,7 @@ fn handle_sub_agent(
     event: &SessionEvent,
     sessions: &Sessions,
     now: u64,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let recorded = match &event.phase {
         Phase::SubagentStop
         | Phase::Stop { .. }
@@ -284,6 +313,36 @@ fn welcome(
     // The MCP server asks those that have its tools. The others cannot be woken before they run a
     // command of ork, and this is one.
     Ok(matches!(access, Access::Command(_)).then(|| texts::request(own, access)))
+}
+
+/// Checks for mail when a turn ends, keeping the agent going or starting a fresh turn when needed.
+fn on_stop(
+    harness: Harness,
+    recorded: &Recorded,
+    home: &Home,
+    sessions: &Sessions,
+    access: Access<'_>,
+    environment: &Environment,
+) -> Result<(Moment, Option<String>, Option<String>), Error> {
+    let mailbox = recorded.session.key();
+    let (name, id) = (harness.name(), recorded.session.id.as_str());
+    // It is idle before it looks for mail. A sender does the reverse, so one of the two always
+    // notices the other.
+    mail::catch_up(home, &mailbox, environment);
+    if !harness.can_keep_going(recorded.session.stops) {
+        if recorded.changed {
+            herdr::sync_from_hook(home, sessions, name, id, environment);
+        }
+        mail::start_again(home, &recorded.session, environment)?;
+        return Ok((Moment::Stop, None, None));
+    }
+    let letters = letters(home, &mailbox, access, 0, |message| !message.is_quiet)?;
+    let now = environment::now().as_secs();
+    let kept = letters.is_some() && sessions.keep_going(name, id, now).unwrap_or(false);
+    if recorded.changed || kept {
+        herdr::sync_from_hook(home, sessions, name, id, environment);
+    }
+    Ok((Moment::Stop, letters, None))
 }
 
 /// Copies missing worktree files on first sighting, or takes the note saved when the session opened.
@@ -339,6 +398,21 @@ fn effort(effort: &EventEffort) -> Effort<'_> {
         EventEffort::Named(level) => Effort::Named(level),
     }
 }
+fn after_step(
+    home: &Home,
+    sessions: &Sessions,
+    harness: &str,
+    id: &str,
+    changed: bool,
+    environment: &Environment,
+) {
+    if changed {
+        herdr::sync_from_hook(home, sessions, harness, id, environment);
+    } else {
+        herdr::refresh_if_due(home, sessions, harness, id, environment);
+    }
+}
+
 /// The command may need the gate in a sandbox where it cannot create the lock. `ork setup` did, in
 /// a directory that people clear now and then. If this fails, the gate itself says so.
 fn prepare_gate(environment: &Environment) {

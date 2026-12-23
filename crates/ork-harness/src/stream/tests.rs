@@ -8,6 +8,7 @@ fn read(worker: Worker, lines: &str) -> (Vec<String>, Result<String, Option<Stri
     let mut stream = Stream::new(worker);
     let news = lines.lines().flat_map(|line| stream.read(line));
     let news = news.map(|it| match it {
+        News::Thought(text) => format!("thinking: {text}"),
         News::Said(text) => text,
         News::Did(call) => format!("- {call}"),
         News::Failed(reason) => format!("! {reason}"),
@@ -242,4 +243,73 @@ fn a_long_call_is_cut() {
     let (news, _) = read(Worker::ClaudeCode, &line);
     let expected = format!("- Bash {}...", "long ".repeat(40));
     assert_eq!(news, [expected]);
+}
+
+#[test]
+fn every_harness_reports_thinking_without_making_it_part_of_the_answer() {
+    let (claude_news, claude_end) = read(
+        Worker::ClaudeCode,
+        r#"{"type":"assistant","session_id":"s-1","message":{"content":[{"type":"thinking","thinking":"Check the parser."},{"type":"text","text":"Done."}]}}
+{"type":"assistant","parent_tool_use_id":"sub","message":{"content":[{"type":"thinking","thinking":"sub-agent thought"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Done."}"#,
+    );
+    assert_eq!(claude_news, ["thinking: Check the parser.", "Done."]);
+    assert_eq!(claude_end, Ok("Done.".to_owned()));
+
+    let (codex_news, codex_end) = read(
+        Worker::Codex,
+        r#"{"type":"thread.started","thread_id":"s-1"}
+{"type":"item.started","item":{"type":"reasoning","text":""}}
+{"type":"item.completed","item":{"type":"reasoning","text":"First check types."}}
+{"type":"item.completed","item":{"type":"agent_message","text":"All good."}}
+{"type":"item.completed","item":{"type":"reasoning","summary":[{"text":"Trailing note."}]}}
+{"type":"turn.completed"}"#,
+    );
+    assert_eq!(
+        codex_news,
+        [
+            "thinking: First check types.", "All good.", "thinking: Trailing note.",
+        ]
+    );
+    assert_eq!(codex_end, Ok("All good.".to_owned()));
+
+    let (agy_news, agy_end) = read(
+        Worker::Antigravity,
+        r#"{"event":"init","conversation_id":"s-1"}
+{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"thinking","thinking_delta":"Plan "}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"thinking","thinking_delta":"it."}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","text_delta":"Fixed."}}
+{"event":"result","result":{"status":"SUCCESS","response":"Fixed."}}"#,
+    );
+    assert_eq!(agy_news, ["thinking: Plan it.", "Fixed."]);
+    assert_eq!(agy_end, Ok("Fixed.".to_owned()));
+
+    let (oc_news, oc_end) = read(
+        Worker::OpenCode,
+        r#"{"type":"reasoning","sessionID":"s-1","part":{"type":"reasoning","text":"Inspecting."}}
+{"type":"text","sessionID":"s-1","part":{"type":"text","text":"Ready."}}
+{"type":"reasoning","sessionID":"s-1","part":{"type":"reasoning","text":"Double check."}}
+{"type":"step_finish","sessionID":"s-1","part":{"reason":"stop"}}"#,
+    );
+    assert_eq!(
+        oc_news,
+        ["thinking: Inspecting.", "Ready.", "thinking: Double check."]
+    );
+    assert_eq!(oc_end, Ok("Ready.".to_owned()));
+
+    let (kiro_news, kiro_end) = read(
+        Worker::Kiro,
+        r#"{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Look "}}}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"closely."}}}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Solved."}}}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Postscript."}}}}
+{"type":"runFinished","data":{"sessionId":"s-1","status":"success","stopReason":"end_turn"}}"#,
+    );
+    assert_eq!(
+        kiro_news,
+        [
+            "thinking: Look closely.", "Solved.", "thinking: Postscript."
+        ]
+    );
+    assert_eq!(kiro_end, Ok("Solved.".to_owned()));
 }

@@ -26,10 +26,10 @@ pub(crate) fn is_fresh(path: &Path, now: u64) -> bool {
 
 impl Sessions {
     /// Marks a session as cleared, so that it stays reachable until the new one takes it over.
-    pub fn clear(&self, harness: &str, id: &str, now: u64) -> io::Result<()> {
+    pub fn clear(&self, harness: &str, id: &str, now: u64) -> io::Result<bool> {
         let path = self.path(harness, id);
         let Some(mut session) = read(&path).filter(|it| is_open(&path, it, now)) else {
-            return Ok(());
+            return Ok(false);
         };
         remove(&path.with_extension(FOCUS))?;
         session.state = State::Idle;
@@ -38,7 +38,8 @@ impl Sessions {
         session.asking.clear();
         session.stops = 0;
         replace(&path.with_extension(CLEAR), now.to_string().as_bytes())?;
-        replace(&path, &serde_json::to_vec(&session)?)
+        replace(&path, &serde_json::to_vec(&session)?)?;
+        Ok(true)
     }
 
     /// The session that a newly cleared one takes over, if there is a single clear choice.

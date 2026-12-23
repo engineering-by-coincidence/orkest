@@ -148,7 +148,9 @@ impl Server<'_> {
                 let program = self.environment.program.clone();
                 return Err(Error::UnknownSession(program));
             }
-            (Tool::Focus { text }, Some(own)) => focus::set(&sessions, own, &text)?.to_string(),
+            (Tool::Focus { text }, Some(own)) => {
+                focus::set(&home, &sessions, own, &text, self.environment)?.to_string()
+            }
             (Tool::MailSend { to, text, quiet }, Some(own)) => {
                 desk(own).send(&to, &text, quiet)?.to_string()
             }

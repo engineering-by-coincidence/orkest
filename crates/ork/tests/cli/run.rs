@@ -389,3 +389,65 @@ fn a_run_that_nobody_knows_is_refused() {
     }
     assert_eq!(sandbox.ork(&["run"]).code, Some(2));
 }
+
+#[test]
+fn follow_shows_thinking_for_every_harness_and_keeps_it_out_of_the_answer() {
+    let streams = [
+        (
+            "claude-code",
+            "claude",
+            r#"{"type":"assistant","session_id":"s-1","message":{"content":[{"type":"thinking","thinking":"Inspecting.\nCarefully."},{"type":"text","text":"ANSWER"}]}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"s-1","result":"ANSWER"}"#,
+        ),
+        (
+            "codex",
+            "codex",
+            r#"{"type":"thread.started","thread_id":"s-1"}
+{"type":"item.completed","item":{"type":"reasoning","text":"Checking edge cases."}}
+{"type":"item.completed","item":{"type":"agent_message","text":"ANSWER"}}
+{"type":"item.completed","item":{"type":"reasoning","text":"Trailing thought."}}
+{"type":"turn.completed"}"#,
+        ),
+        (
+            "antigravity",
+            "agy",
+            r#"{"event":"init","conversation_id":"s-1"}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"thinking","thinking_delta":"Planning."}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","text_delta":"ANSWER"}}
+{"event":"result","result":{"status":"SUCCESS","response":"ANSWER"}}"#,
+        ),
+        (
+            "opencode",
+            "opencode",
+            r#"{"type":"reasoning","sessionID":"s-1","part":{"type":"reasoning","text":"Weighing options."}}
+{"type":"text","sessionID":"s-1","part":{"type":"text","text":"ANSWER"}}
+{"type":"reasoning","sessionID":"s-1","part":{"type":"reasoning","text":"Final check."}}
+{"type":"step_finish","sessionID":"s-1","part":{"reason":"stop"}}"#,
+        ),
+        (
+            "kiro",
+            "kiro-cli",
+            r#"{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Reading."}}}}
+{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ANSWER"}}}}
+{"type":"runFinished","data":{"sessionId":"s-1","status":"success","stopReason":"end_turn"}}"#,
+        ),
+    ];
+    for (harness, program, output) in streams {
+        let sandbox = Sandbox::new();
+        install(&sandbox, program, &print(output));
+        let run = sandbox.ork(&["run", "--harness", harness, "--model", "m-1", "Fix", "it."]);
+        assert_eq!(
+            (run.code, run.stdout.as_str()),
+            (Some(0), "ANSWER\n"),
+            "{harness}: {}",
+            run.stderr
+        );
+        let followed = sandbox.ork(&["run", "follow", "1"]).stdout;
+        let lines = words(&followed);
+        assert!(
+            lines.iter().any(|line| line.starts_with("thinking: ")),
+            "{harness}: {followed}"
+        );
+        assert!(lines.contains(&"ANSWER"), "{harness}: {followed}");
+    }
+}

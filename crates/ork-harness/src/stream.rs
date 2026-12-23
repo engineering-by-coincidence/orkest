@@ -14,6 +14,8 @@ use words::{call, is_true, line, reason, text};
 /// Something that a worker reports.
 #[derive(Debug, Eq, PartialEq)]
 pub enum News {
+    /// What the model thinks before or between its answers.
+    Thought(String),
     Said(String),
     /// It uses a tool.
     Did(String),
@@ -32,6 +34,8 @@ pub struct Stream {
     said: String,
     /// The start of a text that comes in parts.
     part: String,
+    /// The start of a thought that comes in parts.
+    thought: String,
     /// The answer, or why there is none. What the CLI says last counts, because it may try again.
     end: Option<Result<String, String>>,
     gave_up: bool,
@@ -45,6 +49,7 @@ impl Stream {
             has_begun: false,
             said: String::new(),
             part: String::new(),
+            thought: String::new(),
             end: None,
             gave_up: false,
         }
@@ -72,14 +77,16 @@ impl Stream {
             Worker::OpenCode => self.opencode(&message),
             Worker::Kiro => self.kiro(&message),
         };
-        news.retain(|it| !matches!(it, News::Said(text) if text.trim().is_empty()));
+        news.retain(
+            |it| !matches!(it, News::Said(text) | News::Thought(text) if text.trim().is_empty()),
+        );
         self.has_begun |= !news.is_empty();
         for it in &news {
             match it {
                 News::Said(text) if self.said.is_empty() => self.said.clone_from(text),
                 News::Said(text) => self.said = format!("{}\n\n{text}", self.said),
                 News::Did(_) => self.said.clear(),
-                News::Failed(_) => {}
+                News::Thought(_) | News::Failed(_) => {}
             }
         }
         news
@@ -127,6 +134,9 @@ impl Stream {
         let is_own = message.get("parent_tool_use_id").is_none_or(Value::is_null)
             && message.pointer("/message/model") != Some(&"<synthetic>".into());
         let news = |item: &Value| match (from, text(item, "type")) {
+            ("assistant", "thinking") if is_own => {
+                Some(News::Thought(text(item, "thinking").to_owned()))
+            }
             ("assistant", "text") if is_own => Some(News::Said(text(item, "text").to_owned())),
             ("assistant", "tool_use") => {
                 let call = call(text(item, "name"), item.get("input"));
@@ -159,6 +169,9 @@ impl Stream {
                 let subject = subject.into_iter().filter_map(|field| item.get(field));
                 return vec![News::Did(call(kind, Some(&subject.cloned().collect())))];
             }
+            "item.completed" if kind == "reasoning" => {
+                return vec![News::Thought(codex_thought(item))];
+            }
             "item.completed" if kind == "agent_message" => {
                 return vec![News::Said(text(item, "text").to_owned())];
             }
@@ -173,7 +186,9 @@ impl Stream {
 
     fn antigravity(&mut self, message: &Value) -> Vec<News> {
         self.meet(text(message, "conversation_id"));
+        let mut out = Vec::new();
         if let Some(result) = message.get("result") {
+            out.push(News::Thought(mem::take(&mut self.thought)));
             let is_success = text(result, "status") == "SUCCESS";
             // It gives up when something is refused that no rule is about, and calls that a success. Its
             // response is then what the agent said before it tried.
@@ -187,17 +202,43 @@ impl Stream {
             });
         }
         let step = message.get("step_update").unwrap_or(&Value::Null);
-        self.part.push_str(text(step, "text_delta"));
+        let thought_delta =
+            non_empty(step, "thinking_delta").or_else(|| non_empty(step, "thought_delta"));
+        let whole_thought = non_empty(step, "thought").or_else(|| non_empty(step, "thinking"));
+        if let Some(delta) = thought_delta {
+            self.thought.push_str(delta);
+        } else if let Some(whole) = whole_thought.filter(|_| self.thought.is_empty()) {
+            self.thought.push_str(whole);
+        }
+        let reply_delta = text(step, "text_delta");
+        if !reply_delta.is_empty() {
+            out.push(News::Thought(mem::take(&mut self.thought)));
+            self.part.push_str(reply_delta);
+        }
         let about = |path| step.pointer(path);
         match (text(step, "step_type"), text(step, "state")) {
-            ("tool", "ACTIVE") => {
-                let call = call(text(step, "tool_name"), about("/tool_info/parameters"));
-                vec![News::Did(call)]
+            ("thinking" | "thought" | "agent_thought", "DONE") => {
+                out.push(News::Thought(mem::take(&mut self.thought)));
             }
-            ("tool", "ERROR") => vec![News::Failed(line(about("/tool_info/error/message")))],
-            ("agent_response", "DONE") => vec![News::Said(mem::take(&mut self.part))],
-            _ => Vec::new(),
+            (_, "" | "DONE") if thought_delta.is_none() && whole_thought.is_some() => {
+                out.push(News::Thought(mem::take(&mut self.thought)));
+            }
+            ("tool", "ACTIVE") => {
+                out.push(News::Thought(mem::take(&mut self.thought)));
+                let call = call(text(step, "tool_name"), about("/tool_info/parameters"));
+                out.push(News::Did(call));
+            }
+            ("tool", "ERROR") => {
+                out.push(News::Thought(mem::take(&mut self.thought)));
+                out.push(News::Failed(line(about("/tool_info/error/message"))));
+            }
+            ("agent_response", "DONE") => {
+                out.push(News::Thought(mem::take(&mut self.thought)));
+                out.push(News::Said(mem::take(&mut self.part)));
+            }
+            _ => {}
         }
+        out
     }
 
     fn opencode(&mut self, message: &Value) -> Vec<News> {
@@ -209,6 +250,7 @@ impl Stream {
                 self.has_begun = true;
                 Vec::new()
             }
+            "reasoning" => vec![News::Thought(text(part, "text").to_owned())],
             "text" => vec![News::Said(text(part, "text").to_owned())],
             "tool_use" => {
                 let call = call(text(part, "tool"), part.pointer("/state/input"));
@@ -226,6 +268,9 @@ impl Stream {
                 self.end = Some(Err(line(message.pointer("/error/message"))));
                 Vec::new()
             }
+            _ if text(part, "type") == "reasoning" => {
+                vec![News::Thought(text(part, "text").to_owned())]
+            }
             _ => Vec::new(),
         }
     }
@@ -234,6 +279,12 @@ impl Stream {
         let data = message.get("data").unwrap_or(&Value::Null);
         self.meet(text(data, "sessionId"));
         let update = data.get("update").unwrap_or(&Value::Null);
+        let chunk = || {
+            update
+                .pointer("/content/text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
         let news = match (text(message, "type"), text(update, "sessionUpdate")) {
             ("runError", _) => {
                 self.end = Some(Err(text(data, "message").to_owned()));
@@ -241,8 +292,9 @@ impl Stream {
             }
             ("runFinished", _) => {
                 let stop = text(data, "stopReason");
+                let answer = kiro_answer(&self.said, &self.part);
                 self.end = Some(match text(data, "status") {
-                    "success" if stop == "end_turn" => Ok(self.part.clone()),
+                    "success" if stop == "end_turn" => Ok(answer),
                     "success" => Err(format!("its answer was cut off: {stop}")),
                     status => Err(format!("{status} {stop}")),
                 });
@@ -255,16 +307,51 @@ impl Stream {
             (_, "tool_call_update") if text(update, "status") == "failed" => {
                 Some(News::Failed(line(update.get("content"))))
             }
-            (_, "agent_message_chunk") => {
-                let part = update.pointer("/content/text").and_then(Value::as_str);
-                self.part.push_str(part.unwrap_or_default());
+            (_, "agent_thought_chunk") => {
+                let said = News::Said(mem::take(&mut self.part));
+                self.thought.push_str(chunk());
                 self.has_begun = true;
-                return Vec::new();
+                return vec![said];
+            }
+            (_, "agent_message_chunk") => {
+                let thought = News::Thought(mem::take(&mut self.thought));
+                self.part.push_str(chunk());
+                self.has_begun = true;
+                return vec![thought];
             }
             _ => return Vec::new(),
         };
-        // Nothing marks the end of a text. It is over when something else happens.
+        // Nothing marks the end of a thought or a text. Each is over when something else happens.
+        let thought = News::Thought(mem::take(&mut self.thought));
         let said = News::Said(mem::take(&mut self.part));
-        [said].into_iter().chain(news).collect()
+        [thought, said].into_iter().chain(news).collect()
+    }
+}
+
+fn non_empty<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
+    let text = text(value, field);
+    (!text.is_empty()).then_some(text)
+}
+
+fn codex_thought(item: &Value) -> String {
+    let direct = text(item, "text");
+    if !direct.trim().is_empty() {
+        return direct.to_owned();
+    }
+    let summary = item.get("summary").and_then(Value::as_array);
+    let parts: Vec<&str> = summary
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.as_str().or_else(|| non_empty(entry, "text")))
+        .filter(|part| !part.trim().is_empty())
+        .collect();
+    parts.join("\n\n")
+}
+
+fn kiro_answer(said: &str, part: &str) -> String {
+    match (said.is_empty(), part.trim().is_empty()) {
+        (true, _) => part.to_owned(),
+        (_, true) => said.to_owned(),
+        (false, false) => format!("{said}\n\n{part}"),
     }
 }

@@ -164,11 +164,13 @@ dependencies = [
  "ork-delegation",
  "ork-gate",
  "ork-harness",
+ "ork-herdr",
  "ork-home",
  "ork-mail",
  "ork-quota",
  "ork-sessions",
  "ork-worktree",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -203,6 +205,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ork-herdr"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ork-home"
 version = "0.1.0"
 
@@ -221,6 +231,7 @@ version = "0.1.0"
 dependencies = [
  "ork-harness",
  "ork-home",
+ "rustix",
  "serde",
  "serde_json",
 ]

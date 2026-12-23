@@ -1,0 +1,121 @@
+# Herdr
+
+What `ork` relies on in `herdr-core` (`hc`), the terminal runtime of Herdr, from its schema and
+behaviour in version 0.1.23 on 2026-12-23. Test again before relying on something not listed.
+
+## What the core offers
+
+Every process started inside a terminal of Herdr inherits two environment variables:
+
+| Variable             | Holds                                               |
+| -------------------- | --------------------------------------------------- |
+| `HC_TERMINAL_ID`     | The terminal's address on this core, such as `t7`.  |
+| `HC_TERMINAL_SOCKET` | Path to the Unix domain socket of `herdr-core`.     |
+
+Without both variables, `ork` does nothing for Herdr and pays nothing for it.
+
+The socket speaks JSON-RPC 2.0 with parameters by name, one JSON object per line, without a `hello`
+handshake. `ork` gives each interaction at most 300 ms in total and ignores every connection,
+timeout or protocol error, so a missing or wedged core never slows down or fails a hook or a run.
+
+`ork` uses four methods:
+
+| Method           | Parameters                                                        | Returns / effect                                                                 |
+| ---------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `terminal.get`   | `terminal`                                                        | One `Terminal`: `address`, `pid`, `cwd`, `state`, `labels` and `status.app`.     |
+| `terminal.list`  | `{}`                                                              | Live terminals on this core (`t7`), then connected cores (`machine/t7`).         |
+| `terminal.label` | `terminal`, `labels`                                              | Sets `key: value` pairs; an empty value (`""`) removes a label.                  |
+| `terminal.run`   | `parent`, `rm: true`, `no_notify: true`, `cwd`, `env`, `argv`, `labels` | Starts a child terminal below `parent` that removes itself as soon as it exits.  |
+
+`pid` on a `Terminal` is the process id of its root program, which is also the POSIX session leader
+(`getsid`) of processes running inside that terminal. Herdr carries terminal labels from connected
+machines to the desktop application, so labels must stand on their own without local file lookups.
+
+## Session labels
+
+`ork` manages nine labels on the terminal of an interactive session:
+
+| Label         | Holds                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------ |
+| `ork.session` | The session identifier as the harness reports it.                                          |
+| `ork.name`    | The name `ork` gave the session, such as `strorbel-website-04`.                            |
+| `ork.harness` | `claude-code`, `codex` or `antigravity`.                                                   |
+| `ork.model`   | The model identifier, when known.                                                          |
+| `ork.effort`  | The reasoning effort, when known and not the unnamed default.                              |
+| `ork.state`   | `working`, `idle`, `interrupted` or `asking`.                                              |
+| `ork.agents`  | Count of running sub-agents (`1`, `2`, …); omitted when none run.                          |
+| `ork.focus`   | The session's one-line caption from `ork focus`, when set.                                 |
+| `ork.quota`   | One line of JSON with what is left on the session's account for its model (see below).     |
+
+A value that is unknown is removed by sending `""`. `ork` compares the desired map against the
+labels the terminal already carries and sends only the keys that differ, omitting `terminal.label`
+altogether when nothing changed. Non-`ork` labels on the terminal are untouched. A file path or an
+account identifier never appears on a label.
+
+### `ork.quota`
+
+`ork.quota` comes from the cached reading in `quota/readings.json`; no hook ever waits for a vendor
+CLI. It cuts the account's reading down to the pools that count for the session's model — every
+unnamed pool, plus every pool of whose name at least one word appears in the model identifier
+regardless of case (`Fable` for `claude-fable-5`, `Gemini Models` for `gemini-4-…`) — ordered from
+the shortest window to the longest, with the field names and units of `ork quota --json`:
+
+```json
+{"read":1798051628,"windows":[{"name":"5h","minutes":300,"left":15.0,"resets":1798060000},{"pool":"Fable","name":"weekly","minutes":10080,"left":37.0,"resets":1798200000}],"credits":null}
+```
+
+Windows of an unnamed pool omit `"pool"`; `"credits"` holds the same object or `null` as
+`ork quota --json`. When no reading is on file (or no pool or credit balance applies), `ork.quota`
+is absent.
+
+While a session in Herdr is working and its account's reading is missing or at least ten minutes
+old, a hook starts at most one detached background process (`setsid`, no standard input or output,
+not waited on). It asks that single account, merges the answer into `quota/readings.json`, and
+renews the session's `ork.quota` label. Sessions outside Herdr and delegated workers never start it.
+
+## Worker labels
+
+When `ork run` or `ork consult` starts a worker from a terminal of Herdr, it opens a child terminal
+running `<ork> run follow <id>` with `rm: true` and `no_notify: true` (`notify: false` on the
+created terminal) and these labels:
+
+| Label         | Holds                                                          |
+| ------------- | -------------------------------------------------------------- |
+| `ork.run`     | The run number (`1`, `2`, …).                                  |
+| `ork.harness` | `claude-code`, `codex`, `antigravity`, `opencode` or `kiro`.   |
+| `ork.model`   | The model identifier.                                          |
+| `ork.effort`  | The effort, when one was requested.                            |
+| `ork.state`   | `working`.                                                     |
+| `ork.focus`   | The first non-empty line of the task, cut to 100 characters.   |
+
+The child terminal closes and disappears when `ork run follow` exits at the end of the run. Workers
+themselves (`ORK_RUN` set) take no part in session labeling.
+
+## Which terminal gets them
+
+Session labels are synced whenever a hook changes the session on file, at every prompt, in
+`ork focus` and the MCP `focus` tool, and after a background quota refresh. When a session ends, its
+nine labels are removed from any terminal carrying its `ork.session`.
+
+The target terminal for a session is chosen in order:
+
+1. **The terminal in `HC_TERMINAL_ID`,** when it is live and its `pid` equals `getsid` of the
+   process that called `ork`.
+2. **The live terminal that already carries `ork.session` with this session's id.** This covers
+   Codex's shared `app-server` — which detaches into its own POSIX session while keeping the
+   environment of the first window that started it — as well as the detached quota refresh process.
+3. **For Codex only, the single free Codex terminal in the session's directory:** a live local
+   terminal (no `/` in `address`) whose `status.app` is `codex`, whose `cwd` resolves to the
+   session's directory, and whose `ork.session` is unset or names a session that is no longer open.
+   If zero or several terminals match, none is labeled.
+
+Two further rules protect shared and moved terminals:
+
+- **A session inside another session's turn** (such as `claude -p` run by an outer agent without
+  `ork run`) shares the outer terminal. While the chosen terminal carries `ork.session` of another
+  open session that is working, `ork` leaves the terminal alone.
+- **A session resumed in another terminal** has its `ork.*` labels removed from any former live
+  terminal that still carried its `ork.session`.
+
+For a worker terminal started by `ork run` or `ork consult`, `parent` is the live terminal carrying
+`ork.session` of the calling session when there is one, and otherwise `HC_TERMINAL_ID`.

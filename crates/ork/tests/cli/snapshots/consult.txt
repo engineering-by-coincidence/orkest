@@ -32,7 +32,7 @@ with ORK_RUN=2
      PWD=SANDBOX
 {"event":"user","message":{"content":"And now?"}}
 
-$ opencode run --standalone --format json --model m-1#high --agent plan
+$ opencode run --standalone --format json --thinking --model m-1#high --agent plan
 with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow"},"share":"disabled","autoupdate":false}
      OPENCODE_DISABLE_PROJECT_CONFIG=1
      ORK_RUN=1
@@ -41,7 +41,7 @@ Another agent asks you the question below. Your last message goes back to it as 
 
 Why?
 
-$ opencode run --standalone --format json --model m-1#high --agent plan --session s-1
+$ opencode run --standalone --format json --thinking --model m-1#high --agent plan --session s-1
 with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow"},"share":"disabled","autoupdate":false}
      OPENCODE_DISABLE_PROJECT_CONFIG=1
      ORK_RUN=2

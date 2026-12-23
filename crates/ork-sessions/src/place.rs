@@ -83,13 +83,36 @@ fn is_bare_setting(line: &str) -> bool {
     })
 }
 
+/// The branch checked out in `worktree`, read from its `HEAD` file without starting git.
+pub(crate) fn branch(worktree: &Path) -> Option<String> {
+    let dot_git = worktree.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        let config = fs::read_to_string(dot_git.join("config")).unwrap_or_default();
+        if config.lines().any(is_bare_setting) {
+            return None;
+        }
+        dot_git
+    } else if dot_git.is_file() {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        dot_git.parent()?.join(text.strip_prefix("gitdir:")?.trim())
+    } else {
+        return None;
+    };
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let reference = head.trim().strip_prefix("ref:")?.trim();
+    reference
+        .strip_prefix("refs/heads/")
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use super::Place;
+    use super::{Place, branch};
 
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -147,6 +170,42 @@ mod tests {
 
         fs::write(main.join(".git/config"), "[core]\n\tbare = true\n").unwrap();
         assert_eq!(Place::of(&linked).linked_worktree(), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn checked_out_branches_are_read_from_head_without_git() {
+        let root = std::env::temp_dir().join(format!(
+            "ork-branch-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let main = root.join("main");
+        let linked = root.join("linked");
+        let own = main.join(".git/worktrees/linked");
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(linked.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+
+        assert_eq!(branch(&root), None);
+        assert_eq!(branch(&main), None);
+
+        fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(own.join("HEAD"), "ref: refs/heads/feat/herdr-labels\n").unwrap();
+        assert_eq!(branch(&main).as_deref(), Some("main"));
+        assert_eq!(branch(&linked).as_deref(), Some("feat/herdr-labels"));
+
+        // Detached HEAD has no branch name.
+        fs::write(
+            own.join("HEAD"),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4\n",
+        )
+        .unwrap();
+        assert_eq!(branch(&linked), None);
+
+        // A bare repository checks out nothing.
+        fs::write(main.join(".git/config"), "[core]\n\tbare = true\n").unwrap();
+        assert_eq!(branch(&main), None);
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -6,7 +6,7 @@ use std::{fmt, io};
 use ork_delegation::{Kind, Order, Policy, Record, Run, RunError, Runs, real_directory};
 use ork_harness::{Launcher, Worker};
 use ork_home::Home;
-use ork_sessions::{Sessions, in_main_worktree, worktree};
+use ork_sessions::{Session, Sessions, in_main_worktree, worktree};
 use serde::Serialize;
 
 use crate::age::{age, until};
@@ -14,6 +14,7 @@ use crate::cli::Request;
 use crate::commands::{home, quota, running, text};
 use crate::environment::{self, Environment};
 use crate::error::Error;
+use crate::herdr;
 use crate::output::{self, Format};
 use crate::texts;
 
@@ -27,7 +28,9 @@ struct Report {
 struct Prepared {
     launcher: Launcher,
     run: Run,
+    task: String,
     prompt: String,
+    caller: Option<Session>,
     credit_note: Option<String>,
 }
 
@@ -46,6 +49,13 @@ pub(crate) fn run(
     let runs = Runs::new(home.root());
     let program = &environment.program;
     let mut prepared = prepare(kind, request, web, &home, &runs, environment)?;
+    herdr::spawn_worker(
+        &home,
+        &prepared.run.record,
+        prepared.caller.as_ref(),
+        &prepared.task,
+        environment,
+    );
     output::note(&introduction(&prepared.run.record, program));
     if let Some(note) = &prepared.credit_note {
         output::note(note);
@@ -89,8 +99,8 @@ fn prepare(
     runs: &Runs,
     environment: &Environment,
 ) -> Result<Prepared, Error> {
-    let text = text(&request.text)?;
-    if text.is_empty() {
+    let task = text(&request.text)?;
+    if task.is_empty() {
         return Err(Error::NoText);
     }
     let (launcher, mut order) = match request.after {
@@ -100,7 +110,8 @@ fn prepare(
     let continues_same = order.after.is_some() && order.kind == kind;
     order.kind = kind;
     order.web = kind == Kind::Consult && (web || (continues_same && order.web));
-    order.caller = running(&Sessions::new(home.root()), environment).map(|own| own.name);
+    let caller = running(&Sessions::new(home.root()), environment);
+    order.caller = caller.as_ref().map(|own| own.name.clone());
     order.directory = real_directory(&order.directory)
         .map_err(|error| Error::NoDirectory(order.directory.clone(), error))?;
     let (allows_credits, policy_file) = check_policy(&order, environment)?;
@@ -128,9 +139,9 @@ fn prepare(
         .and_then(texts::copied_files);
     // One that goes on with the same kind of work knows the rules.
     let prompt = if continues_same {
-        text
+        task.clone()
     } else {
-        texts::order(kind, files.as_deref(), &text, program)
+        texts::order(kind, files.as_deref(), &task, program)
     };
     run.set_prompt(&prompt)
         .map_err(RunError::Start)
@@ -143,7 +154,9 @@ fn prepare(
     Ok(Prepared {
         launcher,
         run,
+        task,
         prompt,
+        caller,
         credit_note,
     })
 }
@@ -157,9 +170,10 @@ pub(crate) fn follow(id: u32, format: Format, environment: &Environment) -> Resu
     };
     find()?;
     let mut shown = Ok(());
+    let mut follower = output::Follower::new();
     let looked = runs.follow(id, |news| {
         if matches!(format, Format::Text) {
-            shown = output::passage(news);
+            shown = follower.passage(news);
         }
         shown.is_ok()
     });

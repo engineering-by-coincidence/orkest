@@ -200,6 +200,7 @@ impl Run {
     fn note(&mut self, line: &str, stream: &mut Stream) {
         for it in stream.read(line) {
             self.log(&match it {
+                News::Thought(text) => format!("thinking: {}", text.trim()),
                 News::Said(text) => text.trim().to_owned(),
                 News::Did(call) => format!("- {call}"),
                 News::Failed(reason) => format!("! {reason}"),
