@@ -1,27 +1,44 @@
 # Scope
 
 `ork` lets coding agents from different vendors work on one machine and one codebase without
-getting in each other's way. It does the five things below and nothing else. Read this before
+getting in each other's way. It does the seven things below and nothing else. Read this before
 adding a command, a store or a harness.
 
 ## What ork does
 
 1. **Presence.** Every agent session on the machine is known by name, with its harness, account,
-   project and worktree, whether it is working, idle, asking its user or gone, and a one-line
-   caption of what it is doing. A session registers through its harness's hooks, however it was
-   started. A session that starts in a worktree where another is already working is told so.
+   model and effort, project and worktree, the sub-agents that it runs, whether it is working, idle,
+   asking its user or gone, and a one-line caption of what it is doing. A session registers through
+   its harness's hooks, however it was started, and has the same name in the harness itself where a
+   hook can set that. After `/clear` it keeps its name and its unread mail, where the harness says
+   that it was cleared. A session that starts in a worktree where another is already working is told
+   so.
 2. **Mail.** A session sends a message to another session, or to every session in a project,
-   whatever harness or account either runs under. An idle recipient is woken through its harness's
-   own queue, without the user relaying anything. Where that is not possible the message waits for
-   the recipient's next turn, and the sender is told which of the two happened.
+   whatever harness or account either runs under. The user can send one too, from a host
+   application. An idle recipient is woken through its harness's own queue, without the user
+   relaying anything. Where that is not possible the message waits for the recipient's next turn,
+   and the sender is told which of the two happened. It also hears when a recipient ends without
+   having read its message.
 3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
    at a time across the machine. A hook refuses a heavy command started outside the gate. It knows
    whole runs of the tools that the [README](../README.md) names, and Cargo's check and clippy are
    light on purpose. The gate takes nothing but tests, builds and checks, which it knows by name. A
    user who lets agents use it without being asked allows what a project's own tests can do.
 4. **Delegation.** A session hands a bounded task, or a question, to another vendor's CLI and gets
-   the result back, with a record of what ran.
-5. **Wiring.** One command installs the hooks and the MCP server into each harness it finds, checks
+   the result back, with a record of what ran. A question can be looked up on the web if the caller
+   says so. Both are refused when the allowance of the account is used up, and stopped when they
+   begin to spend credits, unless the user allows that. A task is also refused while another one
+   runs in the same worktree.
+5. **Quota.** What is left of the allowance of each account, when that resets, whether it will last
+   until then or expire unused, and what is left of a balance or was spent. This covers all accounts
+   of Claude Code, Codex, Antigravity, Kiro and OpenRouter, and says which of them a session uses.
+   The numbers come from the vendors' own CLIs and services without a prompt to a model, and each
+   says how old it is. They are renewed when someone looks and while agents work, so no program has
+   to run for them.
+6. **Files for a worktree.** An agent that starts in a linked worktree finds there what Git ignores
+   but the project needs: the `.env` files of the main checkout, and what its `.worktreeinclude`
+   names. Nothing is overwritten, and the agent is told what was copied.
+7. **Wiring.** One command installs the hooks and the MCP server into each harness it finds, checks
    them, and removes them again.
 
 ## Commands
@@ -38,18 +55,19 @@ adding a command, a store or a harness.
 | `ork run`          | Run a bounded task on another harness and model; follow it or steer it.          |
 | `ork consult`      | Ask another model for a review or an investigation, in its CLI's no-write mode.  |
 | `ork models`       | List the exact model identifiers each installed CLI offers.                      |
+| `ork quota`        | What is left of each account's allowance, balance and spending, as text or JSON. |
 | `ork paths`        | Show where `ork` keeps its state.                                                |
 
-That is eleven of the twelve the gate allows. The MCP tools mirror `status`, `focus` and `mail`;
-they offer nothing a command lacks.
+That is all twelve the gate allows. The MCP tools mirror `status`, `focus` and `mail`; they offer
+nothing a command lacks.
 
 ## Rules that keep it small
 
 - **State is derived, not reported.** Working and idle come from hook events. Gone comes from the
   last of them, and from the operating system when a session was killed or its harness has no such
   event: the process has ended, or the lock that a harness holds on an open session is free. Who
-  shares a worktree comes from presence. Agents report none of it. "Asking its user" is shown where a
-  harness has an event for it; a question asked in plain text looks the same as idle.
+  shares a worktree comes from presence. Agents report none of it. "Asking its user" is shown where
+  a harness has an event for it; a question asked in plain text looks the same as idle.
 - **A failing hook never stops an agent.** If `ork hook` breaks, the harness carries on as if it had
   not been called. Refusing a heavy command is an answer, not a failure. Running out of time is the
   exception: Claude Code has refused a command then, so the hook has a minute where it needs
@@ -59,16 +77,41 @@ they offer nothing a command lacks.
 - **Stores prune themselves.** Each store drops what has expired when it writes. There is no
   cleanup command.
 - **One machine.** Nothing is synchronised between hosts.
-- **Policy is a file.** Which harnesses, models and accounts a repository allows is configuration
-  that `ork run` and `ork consult` read. It has no command of its own.
-- **No terminal interface.** A host application draws what `ork status --json` reports, through a
-  file under `adapters/`.
+- **Policy is a file.** Which harnesses, models and accounts a repository allows, and whether one
+  may spend credits, is configuration that `ork run` and `ork consult` read. It has no command of
+  its own.
+- **Quota is a reading.** `ork` picks no model, account or harness by it.
+- **Agents learn from `ork` what it is for.** Its hooks and tools tell them, delegation and quota
+  included, so nobody has to describe its commands in an instruction file.
+
+## Host applications
+
+`ork` draws nothing itself. A host application shows what `ork` reports as JSON, and passes on what
+its user clicks. The code for that is under `adapters/`. Each part has a script that installs it
+and leaves alone what its user has changed.
+
+- **Herdr** is where people use `ork` most. Its desktop plugin, plain or with the Winamp skin, has:
+  - all sessions with their sub-agents, what they do and who needs the user, on this machine and on
+    others that Herdr is connected to;
+  - a message to an agent, typed into its terminal when it is idle and sent as mail when it is not;
+  - a new agent, launchers for new tabs, and a button that resumes a conversation in its pane. For
+    these the plugin starts the harness through Herdr, without `ork`. Codex gets `--no-daemon`
+    there, because its hooks do not know their terminal otherwise;
+  - the quota of the agent in front and of all accounts, with balances and spending.
+- **Labels.** A hook that runs in a terminal of Herdr puts on it what the plugin shows there: name,
+  session, harness, model, effort, state, caption and quota. Herdr carries labels from one machine
+  to another. An account, a path or a balance is never on one.
+- **Workers.** What `ork run` and `ork consult` start from a terminal of Herdr gets a terminal of
+  its own below that of the caller, where one can watch the model think and work.
+- **The menu bar app for macOS and the widget for Plasma** draw `ork quota --json`. Both are
+  optional: `ork setup` does not install them, and nothing depends on them.
 
 ## Harnesses
 
 The gate, presence and mail cover Claude Code, Codex and Antigravity, the ones that people work in.
-`ork run` and `ork consult` target these three, OpenCode and Kiro. Another harness is added to a job
-when someone uses it there.
+`ork run` and `ork consult` target these three, OpenCode and Kiro. OpenCode takes only models with
+open weights there. Claude, GPT and Gemini are refused, because they have a CLI of their own.
+Another harness is added to a job when someone uses it there.
 
 A harness's contract is a page under `docs/`, written before its code. It states, from a test
 against the real CLI:
@@ -89,27 +132,54 @@ The previous tool is also called `ork` and stays in daily use until this one cov
 
 - **A temporary name.** This binary is installed as `ork2` until the switch. Hooks and messages use
   the name it was installed under, so an agent is never told to run the other one.
-- **One job at a time, in this order:** the gate, presence, mail, delegation. `ork setup` arrives
-  with the gate and grows with each job.
+- **One job at a time, in this order:** the gate, presence, mail, delegation, quota. `ork setup`
+  arrives with the gate and grows with each job. The files for a worktree come with presence,
+  because the same hook copies them.
+- **The Herdr plugin comes before the switch.** Its hook, its quota readings and all commands that
+  it runs belong to the previous tool. The plugin and its skin move here as they are. Only the
+  commands that they run change, and what showed rooms and swarms goes. Presence and mail switch,
+  and this binary takes the name `ork`, when they do with this one all that they did, tried in the
+  application itself, also with agents on a second machine.
 - **Each job switches over in one step.** The previous tool's hooks for a job are removed when this
   one's go in. Two gates cannot see each other's queue, and two mailboxes split the mail. For the
   same reason this hook refuses a heavy command behind the previous `ork gate`. Presence and mail
   switch together, because one hook of the previous tool serves both.
+- **The rest goes in the same step.** The previous tool also installed shell functions that start
+  each harness through it, status lines, login items, skills, slash commands and its server in other
+  harnesses, and instruction files name its commands. What its shell functions added for the user,
+  such as a permission mode, stays as plain aliases.
 - **Nothing is imported.** The two keep their state in different directories.
 
-The binary takes the name `ork` when all four jobs have switched. This section is deleted then.
+Some things have another name now:
+
+| Before                                            | Now                                    |
+| ------------------------------------------------- | -------------------------------------- |
+| `peers`, `ork chief status`                       | `ork status`                           |
+| `peer-mailbox`, `ork chief send`                  | `ork mail`                             |
+| `ork progress` with its goal, task and stage      | `ork focus`; the state is derived      |
+| `ork chief spawn`, `ork claude`, `ork codex`, ... | the harness itself, or the plugin      |
+| `run_agent.py`, its jobs and events               | `ork run`                              |
+| `run_agent.py consult`, `--diff`, `--attach`      | `ork consult`; it reads standard input |
+| `monitor`, `get_usage`                            | `ork quota`                            |
+| `ork policy`                                      | `~/.config/ork/policy.json`            |
+| `gpt:sol`, routes, families                       | an exact name from `ork models`        |
+| `ork gate --heavy`, `--label`                     | `ork gate`                             |
+| `ork update`                                      | a package manager, then `ork setup`    |
+
+The binary takes the name `ork` when all jobs have switched. This section is deleted then.
 
 ## What ork does not do
 
 - **Orchestrate swarms.** No rooms, halls, hordes, teams, presets, leads or sub-swarms.
 - **Run autonomous loops.** No foundry, smelter, step runner or side missions.
-- **Draw a terminal interface or drive a terminal multiplexer.**
-- **Launch, name or wrap interactive sessions, or choose accounts for them.** The user starts a
-  session; the hooks register it.
+- **Draw a terminal interface or drive a terminal multiplexer.** The labels and terminals in Herdr
+  are for its plugin.
+- **Launch or wrap interactive sessions, or choose accounts for them.** The user starts a session,
+  also from a host application; the hooks register it.
+- **Move a session to another account when its allowance is used up.** The user decides that.
 - **Keep a work board.** Work is tracked as issues on the forge.
-- **Track quota, spending or balances.**
 - **Synchronise between machines.**
-- **Benchmark, rank or recommend models.**
+- **Benchmark, rank or recommend models.** Quota says how much is left, not what to use.
 - **Update itself.** A package manager replaces the binary, and `ork setup` rewires the hooks.
 
 Moving something between this list and the first one is a change to this file, in a pull request
