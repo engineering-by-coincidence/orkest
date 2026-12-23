@@ -24,6 +24,9 @@ const PAUSE: Duration = Duration::from_millis(100);
 /// How long a sender waits to hear that the sessions it woke have read its message.
 const WAKING: Duration = Duration::from_secs(3);
 
+/// How long a hook wakes others before it lets its own agent go on.
+const FAVOUR: Duration = Duration::from_millis(500);
+
 /// What a session does with its mail.
 pub(crate) struct Desk<'a> {
     sessions: Sessions,
@@ -241,14 +244,17 @@ impl<'a> Desk<'a> {
 /// Wakes the sessions that other programs could not wake. This is for a hook, which runs outside of the
 /// sandbox of its agent, and reads the mail of its own session anyway.
 pub(crate) fn catch_up(home: &Home, own: &str, environment: &Environment) {
+    let start = Instant::now();
     let sessions = Sessions::new(home.root());
     for (mailbox, message) in Mail::new(home.root()).take_over() {
         let open = sessions.open(environment::now().as_secs());
         let mut open = open.unwrap_or_default().into_iter();
         let is_meant = |it: &Session| it.key() == mailbox && it.key() != own;
         let recipient = open.find(|it| is_meant(it) && it.state == State::Idle);
-        // The agent of this hook waits, so what is left after a failure is for the next one.
-        if recipient.is_some_and(|it| tell(&it, &message, &sessions, environment).is_err()) {
+        let has_failed =
+            recipient.is_some_and(|it| tell(&it, &message, &sessions, environment).is_err());
+        // The next hook goes on with what is left.
+        if has_failed || start.elapsed() > FAVOUR {
             break;
         }
     }

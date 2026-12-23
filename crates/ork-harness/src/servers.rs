@@ -3,14 +3,14 @@
 //! Claude Code and Antigravity keep them in a JSON file: its text goes in here, and new text comes out.
 //! Codex keeps them in a TOML file, which its own program edits.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use serde::Deserialize;
-use serde_json::Result;
+use serde_json::{Result, Value, json};
 
+use crate::app_server::AppServer;
 use crate::json::{Layout, Members};
-use crate::process::{self, CallError};
+use crate::process::CallError;
 use crate::{Harness, Obstacle, Outcome, State, Task};
 
 /// The name of the server. An agent sees it in front of the names of its tools.
@@ -66,79 +66,50 @@ fn arguments(harness: Harness) -> [&'static str; 2] {
     ["mcp", harness.name()]
 }
 
-/// The program of Codex, for one of its homes.
-pub(crate) struct Codex<'a> {
-    program: &'a Path,
-    home: &'a Path,
-}
-
-/// What Codex says about a server.
-#[derive(Deserialize)]
-struct Server {
-    enabled: bool,
-    transport: Transport,
-}
-
-/// How it reaches the server. One that it does not start has no command.
-#[derive(Deserialize)]
-struct Transport {
-    command: Option<PathBuf>,
-    #[serde(default)]
-    args: Vec<String>,
-}
-
-impl<'a> Codex<'a> {
-    pub(crate) fn new(program: &'a Path, home: &'a Path) -> Self {
-        Self { program, home }
-    }
-
-    pub(crate) fn handle(&self, task: Task, ork: &Path) -> std::result::Result<Outcome, CallError> {
-        let arguments = arguments(Harness::Codex);
-        let (own, previous) = (self.server(NAME)?, self.server(PREVIOUS)?);
-        let is_right = own.as_ref().is_some_and(|own| {
-            own.transport.command.as_deref() == Some(ork) && own.transport.args == arguments
-        });
-        let is_current = is_right && previous.is_none();
-        let (state, has_changed) = match task {
-            Task::Install => {
-                if previous.is_some() {
-                    self.call(&["remove", PREVIOUS])?;
-                }
-                if !is_right {
-                    let ork = ork.to_string_lossy();
-                    self.call(&[&["add", NAME, "--", &ork], &arguments[..]].concat())?;
-                }
-                (State::Installed, !is_current)
-            }
-            Task::Remove => {
-                if own.is_some() {
-                    self.call(&["remove", NAME])?;
-                }
-                (State::Missing, own.is_some())
-            }
-            Task::Check if is_current => (State::Installed, false),
-            Task::Check if own.is_some() => (State::Outdated, false),
-            Task::Check => (State::Missing, false),
-        };
-        let is_off = is_right && own.is_some_and(|own| !own.enabled);
-        Ok(Outcome {
-            state,
-            has_changed,
-            obstacle: (is_off && state == State::Installed).then_some(Obstacle::Off),
-        })
-    }
-
-    /// Asks for a server. Codex refuses when it has none with that name.
-    fn server(&self, name: &str) -> std::result::Result<Option<Server>, CallError> {
-        match self.call(&["get", name, "--json"]) {
-            Err(CallError::Refused(_)) => Ok(None),
-            answer => Ok(serde_json::from_slice(&answer?).ok()),
+/// Puts the server in, looks for it, or takes it out, in a home of Codex. Codex edits its file itself, in
+/// one step, and keeps what the user has set for the server.
+pub(crate) fn in_codex(
+    codex: &Path,
+    home: &Path,
+    task: Task,
+    ork: &Path,
+) -> std::result::Result<Outcome, CallError> {
+    let mut codex = AppServer::start(Command::new(codex).env("CODEX_HOME", home))?;
+    let settings = codex.ask("config/read", &json!({}))?;
+    let server = |name: &str| settings.pointer(&format!("/config/mcp_servers/{name}"));
+    let own = server(NAME);
+    let (command, arguments) = (ork.to_string_lossy(), json!(arguments(Harness::Codex)));
+    let is_right = own.is_some_and(|own| own["command"] == *command && own["args"] == arguments);
+    let is_current = is_right && server(PREVIOUS).is_none();
+    let (state, edits) = match task {
+        Task::Install if !is_current => {
+            let edits = vec![
+                edit(PREVIOUS, &Value::Null),
+                edit(&format!("{NAME}.command"), &json!(command)),
+                edit(&format!("{NAME}.args"), &arguments),
+            ];
+            (State::Installed, edits)
         }
+        Task::Install => (State::Installed, vec![]),
+        Task::Remove if own.is_some() => (State::Missing, vec![edit(NAME, &Value::Null)]),
+        Task::Check if is_current => (State::Installed, vec![]),
+        Task::Check if own.is_some() => (State::Outdated, vec![]),
+        Task::Check | Task::Remove => (State::Missing, vec![]),
+    };
+    let has_changed = !edits.is_empty();
+    if has_changed {
+        codex.ask("config/batchWrite", &json!({ "edits": edits }))?;
     }
+    let is_off = state == State::Installed && own.is_some_and(|own| own["enabled"] == false);
+    Ok(Outcome {
+        state,
+        has_changed,
+        obstacle: is_off.then_some(Obstacle::Off),
+    })
+}
 
-    fn call(&self, arguments: &[&str]) -> std::result::Result<Vec<u8>, CallError> {
-        let mut codex = Command::new(self.program);
-        codex.arg("mcp").args(arguments);
-        process::run(codex.env("CODEX_HOME", self.home))
-    }
+/// A change to the settings of a server, for Codex. Without a value it takes them out.
+fn edit(path: &str, value: &Value) -> Value {
+    let path = format!("mcp_servers.{path}");
+    json!({ "keyPath": path, "mergeStrategy": "replace", "value": value })
 }

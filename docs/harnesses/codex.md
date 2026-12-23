@@ -118,9 +118,13 @@ text into the queue of an open session. That took 0.04 seconds.
 
 ## Tools of an MCP server
 
-- The servers are in `config.toml`, and `codex mcp` edits it in 0.03 seconds. `add` replaces a server of
-  that name as a whole, `remove` takes its settings for single tools along, and the rest of the file
-  stays as it is, comments included. `get NAME --json` prints one, and fails if there is none.
+- The servers are in `config.toml`. `codex mcp add` replaces a server of that name as a whole, and what
+  the user has set for it is gone.
+- The app server edits single settings there: `config/batchWrite` takes a list of `edits`, each with a
+  `keyPath` such as `mcp_servers.ork.command`, a `mergeStrategy` and a `value`, which is `null` to take
+  the setting out. It writes all of them in one step, which took 0.04 seconds. Comments and other
+  settings stay as they are, and a link stays a link. It refuses a file that it cannot read, and a
+  result that makes no sense. `config/read` returns what the file holds.
 - An agent finds them under `mcp__NAME`, with the server's `instructions` as the description.
 - A tool whose annotations say that it is neither destructive nor open to the world ran without a
   question to the user, also when they said that it is not read-only.

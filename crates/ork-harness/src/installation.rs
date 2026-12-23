@@ -8,8 +8,7 @@ use serde::Serialize;
 
 use crate::file::{self, FileError};
 use crate::process::CallError;
-use crate::servers::{self, Codex};
-use crate::{Harness, hooks, trust};
+use crate::{Harness, hooks, servers, trust};
 
 /// What decides where to look for a harness.
 pub struct Places<'a> {
@@ -153,9 +152,9 @@ impl Installation {
         programs: Programs<'_>,
     ) -> Result<Outcome, SetupError> {
         if (self.harness, part) == (Harness::Codex, Part::Server) {
-            let program = programs.codex.ok_or(SetupError::NoCodex)?;
-            let codex = Codex::new(program, &self.home);
-            return codex.handle(task, programs.ork).map_err(SetupError::Codex);
+            let codex = programs.codex.ok_or(SetupError::NoCodex)?;
+            let outcome = servers::in_codex(codex, &self.home, task, programs.ork);
+            return outcome.map_err(SetupError::Codex);
         }
         let path = self.file(part);
         let install = |text: &str| self.install(part, text, programs.ork);

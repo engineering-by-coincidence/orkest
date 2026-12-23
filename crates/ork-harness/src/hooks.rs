@@ -177,23 +177,32 @@ fn replace(
 /// A shell reads this. `exec` makes it become ork, so that the parent process of ork is the harness.
 /// Some shells would stay in between and end right after, and the session would seem gone.
 pub(crate) fn command(harness: Harness, program: &Path) -> String {
-    let path = program.to_string_lossy();
-    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "/._-+".contains(letter);
-    let path = if path.chars().all(is_plain) {
-        path.into_owned()
-    } else {
-        format!("'{}'", path.replace('\'', r"'\''"))
-    };
+    let path = one_word(&program.to_string_lossy());
     format!("exec {path} hook {}", harness.name())
 }
 
-/// True for the hook of an ork, wherever that was and under either name.
+/// A path as a shell reads it, which would split some.
+fn one_word(path: &str) -> String {
+    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "/._-+".contains(letter);
+    if path.chars().all(is_plain) {
+        return path.to_owned();
+    }
+    format!("'{}'", path.replace('\'', r"'\''"))
+}
+
+/// True for the hook of an ork, wherever that was and under either name. The command of another program
+/// can have such a hook at its end.
 fn is_ours(harness: Harness, command: &str, own: &str) -> bool {
+    let is_ork = |program: &str| {
+        let path = program.trim_matches('\'').replace(r"'\''", "'");
+        let name = path.rsplit('/').next();
+        name.is_some_and(|name| NAMES.contains(&name)) && one_word(&path) == program
+    };
     let program = command
         .strip_suffix(harness.name())
         .and_then(|rest| rest.strip_suffix(" hook "))
-        .and_then(|program| program.trim_end_matches('\'').rsplit('/').next());
-    command == own || program.is_some_and(|name| NAMES.contains(&name))
+        .map(|start| start.strip_prefix("exec ").unwrap_or(start));
+    command == own || program.is_some_and(is_ork)
 }
 
 /// True for the hook of the previous tool that does something which ork does now.
@@ -321,8 +330,13 @@ mod tests {
             );
         }
         for command in [
-            "/bin/ork hook claude-code", "/bin/other hook codex", "/bin/ork-audit hook codex",
-            "ork gate", "",
+            "/bin/ork hook claude-code",
+            "/bin/other hook codex",
+            "/bin/ork-audit hook codex",
+            "audit /bin/ork hook codex",
+            "'audit' '/bin/ork' hook codex",
+            "ork gate",
+            "",
         ] {
             assert!(!is_ours(Codex, command, COMMAND), "{command}");
         }

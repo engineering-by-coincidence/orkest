@@ -78,7 +78,9 @@ fn next(source: &mut impl BufRead) -> Option<Vec<u8>> {
 }
 
 fn all(pieces: &Receiver<Vec<u8>>) -> Vec<u8> {
-    let pieces = std::iter::from_fn(|| pieces.recv_timeout(LAST).ok());
+    let end = Instant::now() + LAST;
+    let rest = || end.checked_duration_since(Instant::now());
+    let pieces = std::iter::from_fn(|| pieces.recv_timeout(rest()?).ok());
     pieces.flatten().collect()
 }
 
