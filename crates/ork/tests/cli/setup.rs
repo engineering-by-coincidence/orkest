@@ -28,8 +28,7 @@ const SETTINGS: &str = r#"{
 }"#;
 
 /// A Codex that lists hooks of ork, and keeps each server in a file as it would show it.
-const CODEX: &str = r#"#!/bin/sh
-[ "$CODEX_HOME" = 'HOME' ] || exit 1
+const CODEX: &str = r#"[ "$CODEX_HOME" = 'HOME' ] || exit 1
 server="$CODEX_HOME/servers/$3"
 case "$1 $2" in
 'app-server --stdio')
@@ -91,11 +90,8 @@ impl Machine {
         let answer = json!({ "id": 2, "result": { "data": [{ "hooks": hooks }] } });
         let home = self.path(".codex").display().to_string();
         let script = CODEX.replace("'HOME'", &format!("'{home}'"));
-        let codex = self.sandbox.path("bin/codex");
-        fs::write(&codex, script.replace("ANSWER", &answer.to_string()))
-            .expect("the script can be written");
-        fs::set_permissions(&codex, PermissionsExt::from_mode(0o755))
-            .expect("the script can be made executable");
+        let script = script.replace("ANSWER", &answer.to_string());
+        self.sandbox.script("bin/codex", &script);
     }
 
     fn path(&self, file: &str) -> PathBuf {

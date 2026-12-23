@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -54,6 +55,14 @@ impl Sandbox {
     /// A path inside the sandbox that nothing has created.
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.root.join(name)
+    }
+
+    /// Writes a shell script that can be started. One under bin is on the PATH, which has nothing else.
+    pub(crate) fn script(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path(name);
+        fs::write(&path, format!("#!/bin/sh\n{text}\n")).expect("the script can be written");
+        fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).expect("it can be started");
+        path
     }
 
     /// Runs the binary with only the sandbox's own environment.

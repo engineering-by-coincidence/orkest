@@ -1,6 +1,6 @@
 [package]
 name = "ork-harness"
-description = "What each harness sends and understands, and where it keeps its hooks"
+description = "What each harness sends and understands, and how it is set up and started"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

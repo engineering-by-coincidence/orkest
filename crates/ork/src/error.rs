@@ -18,6 +18,7 @@ pub(crate) enum Error {
     NotACheck(String),
     NotOnPath(String),
     NoHarness,
+    NoWorker(Vec<&'static str>),
     Gate(io::Error),
     Record(io::Error),
     Look(io::Error),
@@ -69,6 +70,9 @@ impl Error {
                  program; put this one there first"
             ),
             Self::NoHarness => write!(formatter, "found no harness on this machine"),
+            Self::NoWorker(programs) => {
+                write!(formatter, "not on your PATH: {}", programs.join(", "))
+            }
             Self::Gate(error) => write!(formatter, "could not create the gate: {error}"),
             Self::Record(error) => write!(formatter, "could not record the session: {error}"),
             Self::Look(error) => write!(formatter, "could not look up the state: {error}"),

@@ -8,6 +8,7 @@ Commands:
   hook    Answer a harness hook. Harnesses call this; people do not
   mail    Send mail to other sessions, and read theirs
   mcp     Serve presence and mail as MCP tools. Harnesses start this; people do not
+  models  List the models that each CLI on this machine offers, by their exact names
   paths   Show where ork keeps its state
   setup   Install the hooks and the MCP server in every harness on this machine
   status  Show which sessions are open and who is inside the gate

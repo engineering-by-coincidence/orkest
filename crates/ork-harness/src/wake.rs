@@ -119,7 +119,7 @@ impl fmt::Display for WakeError {
             Self::NoRoute(Harness::Antigravity) => formatter.write_str(
                 "only the commands of its agent know how to reach it, and none of them was ork",
             ),
-            Self::Call(error) => error.fmt(formatter),
+            Self::Call(error) => write!(formatter, "its harness {error}"),
         }
     }
 }

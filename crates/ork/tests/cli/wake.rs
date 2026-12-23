@@ -2,7 +2,6 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::thread::sleep;
@@ -49,15 +48,12 @@ fn outcome(sandbox: &Sandbox, sending: Invocation) -> String {
 /// A program that takes a text for a session, at this path in the sandbox. It notes how it was called,
 /// and then does what the test wants.
 fn program(sandbox: &Sandbox, name: &str, then: &str) -> PathBuf {
-    let path = sandbox.path(name);
     let call = sandbox.path("call").display().to_string();
     let script = format!(
-        "#!/bin/sh\nfor word in \"$CODEX_HOME\" \"$ANTIGRAVITY_LS_ADDRESS\" \"$ANTIGRAVITY_CSRF_TOKEN\" \
-         \"$@\"; do echo \"$word\"; done > '{call}'\n{then}\n"
+        "for word in \"$CODEX_HOME\" \"$ANTIGRAVITY_LS_ADDRESS\" \"$ANTIGRAVITY_CSRF_TOKEN\" \
+         \"$@\"; do echo \"$word\"; done > '{call}'\n{then}"
     );
-    fs::write(&path, script).expect("the program can be written");
-    fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).expect("it can be started");
-    path
+    sandbox.script(name, &script)
 }
 
 /// How the program was called, if it was.
@@ -233,7 +229,7 @@ fn a_message_that_wakes_nobody_says_why() {
 
 #[test]
 fn a_session_that_cannot_be_reached_reads_its_mail_later() {
-    let gone = "could not reach it: No such file or directory (os error 2)";
+    let gone = "its harness could not be reached: No such file or directory (os error 2)";
     let no_route = "only the commands of its agent know how to reach it, and none of them was ork";
     for (harness, place, then, reason) in [
         (
