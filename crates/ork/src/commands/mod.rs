@@ -4,6 +4,7 @@ mod focus;
 mod gate;
 mod hook;
 mod mail;
+mod mcp;
 mod paths;
 mod setup;
 mod status;
@@ -34,6 +35,10 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
         }
         Command::Mail { action } => {
             output::emit(&mail::run(action, environment)?, format)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Mcp { harness } => {
+            mcp::run(*harness, environment)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Paths => {

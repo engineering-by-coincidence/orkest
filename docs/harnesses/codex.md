@@ -113,9 +113,15 @@ text into the queue of an open session. That took 0.04 seconds.
 - **A shell command** has the id in `CODEX_THREAD_ID`. For a sub-agent that is its own id, and the one
   of its session is in `CODEX_SESSION_ID`. Otherwise the two are the same.
 - **An MCP server** gets no variable of Codex. The app server starts it, for all its windows. Each
-  `tools/call` names the session, as `threadId` and `sessionId` in `_meta`.
+  `tools/call` names the thread as `threadId` in `_meta`, and its session as `sessionId`.
+
+## Tools of an MCP server
+
+- An agent finds them under `mcp__NAME`, with the server's `instructions` as the description.
 - A tool whose annotations say that it is neither destructive nor open to the world ran without a
   question to the user, also when they said that it is not read-only.
+- A call of 50 seconds was answered. According to the documentation the limit is 60, unless
+  `tool_timeout_sec` sets another.
 
 ## In the sandbox
 
@@ -137,6 +143,8 @@ sandbox: with that mode set, one could write to a directory that a command could
 - **After a failed request a session looks as if it were working,** until its next event.
 - **Only an idle session is woken.** One that works gets its mail from a hook, and a text in its queue
   would start another turn for nothing.
+- **Texts for an agent name the tools, not the commands.** A command in the sandbox may not write the
+  files of `ork`.
 - `ork setup` reports a Codex hook that is installed but not trusted. It looks installed and does
   nothing. Trusting it is left to the user.
 

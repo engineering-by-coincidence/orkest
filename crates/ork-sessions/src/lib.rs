@@ -195,6 +195,13 @@ impl Sessions {
         sessions.max_by_key(|session| session.started)
     }
 
+    /// The open session of a harness that runs in this process, or the last one that began to work there.
+    pub fn in_process(&self, harness: &str, process: u32, now: u64) -> io::Result<Option<Session>> {
+        let sessions = self.open(now)?.into_iter();
+        let its = sessions.filter(|it| it.harness == harness && it.process == process);
+        Ok(its.max_by_key(|session| session.started))
+    }
+
     /// Removes what the sessions left behind that could not say goodbye.
     fn prune(&self, now: u64) {
         let files = KINDS.map(|kind| self.files(kind).unwrap_or_default());

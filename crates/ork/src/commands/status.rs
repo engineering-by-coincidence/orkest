@@ -3,6 +3,7 @@
 use std::fmt;
 
 use ork_gate::{Gate, Inside};
+use ork_home::Home;
 use ork_sessions::{Session, Sessions};
 use serde::Serialize;
 
@@ -24,11 +25,17 @@ pub(crate) struct Status {
 
 pub(crate) fn run(environment: &Environment) -> Result<Status, Error> {
     let home = home(environment)?;
+    let own = running(&Sessions::new(home.root()), environment);
+    look(&home, own)
+}
+
+/// What a session sees, if it is one that asks.
+pub(crate) fn look(home: &Home, own: Option<Session>) -> Result<Status, Error> {
     let now = environment::now().as_secs();
     let sessions = Sessions::new(home.root());
     Ok(Status {
         sessions: sessions.open(now).map_err(Error::Look)?,
-        you: running(&sessions, environment).map(|session| session.name),
+        you: own.map(|session| session.name),
         gate: Gate::new(home.root()).inside().map_err(Error::Look)?,
         now,
     })

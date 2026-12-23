@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ork_sessions::Sessions;
+use ork_sessions::{Session, Sessions};
 use serde::Serialize;
 
 use crate::commands::{home, own};
@@ -17,11 +17,14 @@ pub(crate) struct Report {
 
 pub(crate) fn run(words: &[String], environment: &Environment) -> Result<Report, Error> {
     let sessions = Sessions::new(home(environment)?.root());
-    let session = own(&sessions, environment)?;
-    let focus = sessions.set_focus(&session, &words.join(" "));
+    set(&sessions, own(&sessions, environment)?, &words.join(" "))
+}
+
+pub(crate) fn set(sessions: &Sessions, own: Session, text: &str) -> Result<Report, Error> {
+    let focus = sessions.set_focus(&own, text);
     Ok(Report {
-        name: session.name,
         focus: focus.map_err(Error::Focus)?,
+        name: own.name,
     })
 }
 

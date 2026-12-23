@@ -48,6 +48,17 @@ pub(crate) fn json(value: &impl Serialize) -> Result<(), Error> {
     Ok(())
 }
 
+/// Writes one value to standard output as JSON on a line of its own, for a program that waits for it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this module is where answers reach the program that asked"
+)]
+pub(crate) fn line(value: &impl Serialize) -> Result<(), Error> {
+    let line = serde_json::to_string(value)?;
+    writeln!(io::stdout().lock(), "{line}")?;
+    Ok(())
+}
+
 /// The terminal, for the output of a command that ork runs.
 #[expect(
     clippy::disallowed_methods,

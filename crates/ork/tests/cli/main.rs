@@ -13,6 +13,7 @@ mod harness;
 mod help;
 mod hook;
 mod mail;
+mod mcp;
 mod paths;
 mod sandbox;
 mod setup;

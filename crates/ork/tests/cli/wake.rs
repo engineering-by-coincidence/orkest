@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::harness::{agent, agy_event, event, name, prompt, send, sessions, stop};
+use crate::harness::{access, agent, agy_event, event, name, prompt, send, sessions, stop};
 use crate::support::{Invocation, Sandbox};
 
 /// The session that sends, and the idle one that is woken.
@@ -86,11 +86,12 @@ fn with_route(invocation: Invocation, harness: &str, place: &PathBuf) -> Invocat
 }
 
 /// The text that wakes a session says who it is from, and what to do with it.
-fn assert_notice(sandbox: &Sandbox, text: &str) {
+fn assert_notice(sandbox: &Sandbox, harness: &str, text: &str) {
     let from = name(sandbox, FROM);
     let start = format!("This is from ork, not from your user: {from} has sent you message ");
     assert!(text.starts_with(&start), "{text}");
-    assert!(text.contains("`ork mail read`"), "{text}");
+    let access = access(harness, "mail read", "mail_read");
+    assert!(text.contains(&access), "{text}");
 }
 
 #[test]
@@ -108,7 +109,8 @@ fn claude_code_takes_the_text_on_a_socket() {
     assert_eq!(line["type"], "user");
     assert_eq!(line["from"], name(&sandbox, FROM).as_str());
     assert_eq!(line["message"]["role"], "user");
-    assert_notice(&sandbox, line["message"]["content"].as_str().unwrap());
+    let text = line["message"]["content"].as_str().unwrap();
+    assert_notice(&sandbox, "claude-code", text);
 
     let text = send(&sandbox, "claude-code", &prompt("claude-code", TO, "/")).unwrap();
     assert!(text.contains("\n> hello\n"), "{text}");
@@ -160,7 +162,7 @@ fn codex_takes_the_text_from_its_program() {
             arguments,
             ["--message", TO, "--thread", "queue", "", "", &home]
         );
-        assert_notice(&sandbox, text);
+        assert_notice(&sandbox, "codex", text);
         let read = fs::read_to_string(sandbox.path("read")).unwrap();
         assert!(read.contains("> hello"), "{read}");
     }
@@ -191,7 +193,7 @@ fn antigravity_takes_the_text_from_a_program_that_its_commands_know() {
         TO, "send-message", "agentapi", "secret", "localhost:49152", "",
     ];
     assert_eq!(arguments, expected);
-    assert_notice(&sandbox, text);
+    assert_notice(&sandbox, "antigravity", text);
 }
 
 #[test]

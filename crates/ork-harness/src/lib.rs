@@ -14,6 +14,8 @@ mod wake;
 
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
+
 pub use crate::event::{Command, Event, Moment, Phase, SessionEvent};
 pub use crate::file::FileError;
 pub use crate::installation::{Installation, Obstacle, Places, State};
@@ -51,6 +53,18 @@ impl Harness {
             Self::Codex => "CODEX_SESSION_ID",
             Self::Antigravity => "ANTIGRAVITY_ROOT_CONVERSATION_ID",
         }
+    }
+
+    /// The session that calls a tool of an MCP server, in what its harness adds to the call. A sub-agent
+    /// calls for its session here, too. Claude Code says nothing about it, but it starts a server for
+    /// each of its processes.
+    pub fn caller(self, added: &Value) -> Option<&str> {
+        let id = match self {
+            Self::ClaudeCode => return None,
+            Self::Codex => "sessionId",
+            Self::Antigravity => "antigravity.google/root_conversation_id",
+        };
+        added.get(id)?.as_str()
     }
 
     /// The file that it keeps locked while a session is open. Only Antigravity has one.
