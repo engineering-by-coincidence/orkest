@@ -46,6 +46,12 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: MailAction,
     },
+    /// Serve presence and mail as MCP tools. Harnesses start this; people do not.
+    Mcp {
+        /// The harness that starts it: claude-code, codex or antigravity.
+        #[arg(value_parser = harness)]
+        harness: Harness,
+    },
     /// Show where ork keeps its state.
     Paths,
     /// Install the hooks in every harness on this machine.

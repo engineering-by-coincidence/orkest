@@ -71,6 +71,14 @@ pub(crate) fn agent(sandbox: &Sandbox, harness: &str, id: &str, arguments: &[&st
     sandbox.prepare(arguments).env(variable, id)
 }
 
+/// How a text for the agents of a harness names something that ork does.
+pub(crate) fn access(harness: &str, command: &str, tool: &str) -> String {
+    match harness {
+        "antigravity" => format!("`ork {command}`"),
+        _ => format!("the ork tool `{tool}`"),
+    }
+}
+
 /// Reports an event, and returns what the agent reads because of it. The test itself is the harness
 /// that calls the hook, so it is still there after.
 pub(crate) fn send(sandbox: &Sandbox, harness: &str, event: &Value) -> Option<String> {

@@ -10,6 +10,7 @@ mod environment;
 mod error;
 mod output;
 mod table;
+mod texts;
 
 use std::process::ExitCode;
 

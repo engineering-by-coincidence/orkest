@@ -136,6 +136,15 @@ path in `CLAUDE_CODE_MESSAGING_SOCKET`. A message is one line of JSON:
   that is the id of a session that has ended. A call does not say which session it is from. The parent
   process of the server is the `claude` process, as for a hook.
 
+## Tools of an MCP server
+
+- An agent gets the names of the tools and the server's `instructions`. It has to search for a tool
+  before it can call it. One that was asked to call a tool first did the search, and forgot the call.
+- With `"anthropic/alwaysLoad": true` in its `_meta` a tool is there from the start.
+- A call of 55 seconds was answered.
+- The client asks for `server/discover` first. If there is no such method, it goes on with
+  `initialize`. Those of Codex and Antigravity do the same.
+
 ## In the sandbox
 
 Claude Code can run shell commands in a sandbox. A command there can read the user's home, apart from
@@ -159,6 +168,8 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 - **Only an idle session is woken.** A message that waits behind a question would start the agent again
   when the user presses `Esc` to stop it. One that works gets its mail from a hook.
 - **An MCP server knows its session by the process** that both belong to.
+- **Texts for an agent name the tools, not the commands.** A command in the sandbox may not write the
+  files of `ork`. If one fails for that reason, it names the tools.
 
 ## Not tested
 

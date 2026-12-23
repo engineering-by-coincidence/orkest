@@ -1,10 +1,11 @@
 //! ork focus, and what a session is told that starts beside others.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 
-use crate::harness::{HARNESSES, event, name, prompt, send, session, sessions};
+use crate::harness::{HARNESSES, access, event, name, prompt, send, session, sessions};
 use crate::support::{Run, Sandbox};
 
 const ID: &str = "23718343-d197-4a8d-963a-859400756821";
@@ -125,6 +126,16 @@ fn a_text_that_cannot_be_set_is_refused_with_the_reason() {
     let run = focus(&sandbox, ID, &"x".repeat(101));
     let reason = "error: could not set the text: it has 101 characters, and 100 fit\n";
     assert_eq!((run.code, run.stderr.as_str()), (Some(1), reason));
+
+    // The sandbox of a harness lets a command read these files, and not write them.
+    let store = sandbox.ork_home().join("sessions");
+    let allow = |mode| fs::set_permissions(&store, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    let run = focus(&sandbox, ID, "fixing the parser");
+    allow(0o700);
+    assert_eq!(run.code, Some(1));
+    let way_out = "\nIn a sandbox, use the tools of the MCP server `ork` instead.\n";
+    assert!(run.stderr.ends_with(way_out), "{}", run.stderr);
 }
 
 #[test]
@@ -153,7 +164,13 @@ fn a_session_that_starts_beside_others_is_told_so_once() {
         assert!(!text.contains(&name(&sandbox, "elsewhere")), "{text}");
         let own = format!("This session is called {}.", name(&sandbox, "second"));
         assert!(text.contains(&own), "{text}");
-        assert!(text.contains("`ork focus '...'`"), "{text}");
+        for (command, tool) in [
+            ("focus '...'", "focus"),
+            ("mail send <name> '...'", "mail_send"),
+        ] {
+            let access = access(harness, command, tool);
+            assert!(text.contains(&access), "{access} in {text}");
+        }
         assert_eq!(start("second", "/"), None);
         assert_eq!(start("first", "/"), None);
     }

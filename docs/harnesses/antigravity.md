@@ -120,10 +120,15 @@ anywhere. That took 0.1 seconds.
 
 - **A shell command** has the id in `ANTIGRAVITY_CONVERSATION_ID`. For a sub-agent that is its own id,
   and the one of its session is in `ANTIGRAVITY_ROOT_CONVERSATION_ID`. Otherwise the two are the same.
-- **An MCP server** gets no variable of Antigravity. Each `tools/call` names the conversation, as
-  `antigravity.google/conversation_id` in `_meta`.
-- In the mode `auto` a harmless shell command ran without a question to the user. Of two commands that
-  sent a text to another session, one ran and the other asked first. So did a tool of an MCP server.
+- **An MCP server** gets no variable of Antigravity. Each `tools/call` names the conversation in
+  `_meta`, as `antigravity.google/conversation_id`, and the one of its session as
+  `antigravity.google/root_conversation_id`.
+
+## Questions to the user
+
+In the mode `auto` a harmless shell command ran without one. Of two commands that sent a text to
+another session, one ran and the other asked first. A tool of an MCP server ran if its annotations say
+that it only reads. Another one asked, and the user can allow it for good.
 
 ## In the sandbox
 
@@ -146,7 +151,7 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
 - **After `Esc` a session looks as if it were working,** until its next event.
 - **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the address
   and the token. So the first prompt comes with the request to run one, which a small model may
-  ignore.
+  ignore. Texts for an agent name the commands here, although it has the tools as well.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,
   `"decision": "allow"` also skips the question to the user.
 

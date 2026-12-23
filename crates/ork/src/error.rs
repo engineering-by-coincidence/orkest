@@ -28,6 +28,7 @@ pub(crate) enum Error {
     Mailbox(io::Error),
     NoRecipient { to: String, others: Vec<String> },
     NoMessage(String),
+    Tool(serde_json::Error),
 }
 
 impl Error {
@@ -40,12 +41,23 @@ impl Error {
         };
         kind == Some(io::ErrorKind::BrokenPipe)
     }
-}
 
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// True when an agent may not write the files of ork, as in the sandbox of its harness.
+    fn is_forbidden(&self) -> bool {
         match self {
-            Self::Home(error) => error.fmt(formatter),
+            Self::Focus(FocusError::Store(error))
+            | Self::Send(MailError::Store(error))
+            | Self::Mailbox(error) => matches!(
+                error.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+            ),
+            _ => false,
+        }
+    }
+
+    fn describe(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Home(error) => write!(formatter, "{error}"),
             Self::Encode(error) => write!(formatter, "could not encode the report: {error}"),
             Self::Write(error) => write!(formatter, "could not write the report: {error}"),
             Self::Input(error) => write!(formatter, "could not read standard input: {error}"),
@@ -87,6 +99,7 @@ impl fmt::Display for Error {
             Self::NoMessage(id) => {
                 write!(formatter, "this session has no message with the id `{id}`")
             }
+            Self::Tool(error) => write!(formatter, "could not read the call: {error}"),
             Self::NotACheck(command) => write!(
                 formatter,
                 "the gate only runs a test, a build or a check that ends by itself, and this does \
@@ -94,6 +107,17 @@ impl fmt::Display for Error {
                  check inside it, put the gate right in front of that."
             ),
         }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.describe(formatter)?;
+        if self.is_forbidden() {
+            formatter
+                .write_str("\nIn a sandbox, use the tools of the MCP server `ork` instead.")?;
+        }
+        Ok(())
     }
 }
 

@@ -10,9 +10,10 @@ use ork_mail::{Mail, Message};
 use ork_sessions::{Session, Sessions, Sighting, State};
 use serde_json::Value;
 
-use crate::commands::{home, mail, note_route};
+use crate::commands::{home, note_route};
 use crate::environment::{self, Environment};
 use crate::error::Error;
+use crate::texts::{self, Access};
 
 /// Reads one event from standard input. No answer means that the harness carries on.
 pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<Value>, Error> {
@@ -21,16 +22,12 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<
         Event::Command(command) => {
             prepare_gate(environment);
             if let Some(heavy) = ork_gate::heavy(&command.line, program) {
-                return Ok(Some(harness.refusal(&reason(&heavy, program))));
+                return Ok(Some(harness.refusal(&texts::refusal(&heavy, program))));
             }
             let letters = command.reader.map(|id| {
-                let home = home(environment)?;
-                letters(
-                    &home,
-                    &ork_sessions::key(harness.name(), &id),
-                    program,
-                    |_| true,
-                )
+                let mailbox = ork_sessions::key(harness.name(), &id);
+                let access = Access::of(harness, program);
+                letters(&home(environment)?, &mailbox, access, |_| true)
             });
             (Moment::Command, letters.transpose()?.flatten())
         }
@@ -49,7 +46,7 @@ fn handle(
     environment: &Environment,
 ) -> Result<(Moment, Option<String>), Error> {
     let home = home(environment)?;
-    let program = &environment.program;
+    let access = Access::of(harness, &environment.program);
     let sessions = Sessions::new(home.root());
     let mailbox = ork_sessions::key(harness.name(), &event.id);
     let user_home = environment.user_home.as_deref();
@@ -73,8 +70,8 @@ fn handle(
         Phase::Prompt => {
             let recorded = record(State::Working)?;
             let newcomer = recorded.has_started.then_some(recorded.session);
-            let welcome = newcomer.map(|own| welcome(harness, &own, &sessions, program));
-            let letters = letters(&home, &mailbox, program, |_| true)?;
+            let welcome = newcomer.map(|own| welcome(&own, &sessions, access));
+            let letters = letters(&home, &mailbox, access, |_| true)?;
             let texts = [welcome.transpose()?.flatten(), letters];
             let texts: Vec<_> = texts.into_iter().flatten().collect();
             let text = (!texts.is_empty()).then(|| texts.join("\n\n"));
@@ -88,7 +85,7 @@ fn handle(
             } else {
                 State::Idle
             })?;
-            let letters = letters(&home, &mailbox, program, |message| !message.is_quiet)?;
+            let letters = letters(&home, &mailbox, access, |message| !message.is_quiet)?;
             if letters.is_some() {
                 let _ = record(State::Working);
             }
@@ -107,44 +104,29 @@ fn handle(
 fn letters(
     home: &Home,
     mailbox: &str,
-    program: &str,
+    access: Access<'_>,
     is_wanted: impl Fn(&Message) -> bool,
 ) -> Result<Option<String>, Error> {
     let messages = Mail::new(home.root()).take(mailbox, is_wanted);
     let messages = messages.map_err(Error::Mailbox)?;
-    Ok((!messages.is_empty()).then(|| mail::delivery(&messages, program)))
+    Ok((!messages.is_empty()).then(|| texts::delivery(&messages, access)))
 }
 
-/// What an agent has to know that begins to work where others are.
+/// What an agent has to know that begins to work.
 fn welcome(
-    harness: Harness,
     own: &Session,
     sessions: &Sessions,
-    program: &str,
+    access: Access<'_>,
 ) -> Result<Option<String>, Error> {
     let now = environment::now().as_secs();
     let mut others = sessions.open(now).map_err(Error::Look)?;
     others.retain(|other| other.worktree == own.worktree && other.name != own.name);
-    let request = format!(
-        "This session is called {}. Before anything else, run `{program} focus '...'` with a few \
-         words on what you do. Other agents see that, and can reach you.",
-        own.name
-    );
-    if others.is_empty() {
-        // Only the commands of its agent know what leads to an Antigravity session. This is one.
-        return Ok((harness == Harness::Antigravity).then_some(request));
+    if !others.is_empty() {
+        return Ok(Some(texts::welcome(own, &others, access)));
     }
-    let others = others.iter().map(|other| {
-        let focus = other.focus.as_ref();
-        let focus = focus.map_or_else(String::new, |focus| format!(": {focus}"));
-        let state = other.state.name();
-        format!("- {} ({}, {state}){focus}\n", other.name, other.harness)
-    });
-    Ok(Some(format!(
-        "Other agent sessions are open in this worktree:\n{}{request} Before you change what one of \
-         them works on, ask: `{program} mail send <name> '...'`. An answer reaches you by itself.",
-        others.collect::<String>()
-    )))
+    // The MCP server asks those that have its tools. The others cannot be woken before they run a
+    // command of ork, and this is one.
+    Ok(matches!(access, Access::Command(_)).then(|| texts::request(own, access)))
 }
 
 /// The command may need the gate in a sandbox where it cannot create the lock. `ork setup` did, in
@@ -153,12 +135,4 @@ fn prepare_gate(environment: &Environment) {
     if let Ok(home) = home(environment) {
         let _ = Gate::new(home.root()).prepare();
     }
-}
-
-fn reason(command: &str, program: &str) -> String {
-    format!(
-        "This is a heavy command, and other agents share this machine. To check a change, test or \
-         lint only the files it touches. If you need the whole run, put `{program} gate --` right in \
-         front of the command, and it waits for its turn: `{program} gate -- {command}`"
-    )
 }

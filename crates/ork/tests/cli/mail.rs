@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::harness::{
-    HARNESSES, agent, agy_event, command, event, name, prompt, send, session, stop,
+    HARNESSES, access, agent, agy_event, command, event, name, prompt, send, session, stop,
 };
 use crate::support::{Run, Sandbox};
 
@@ -70,7 +70,7 @@ fn a_message_comes_with_the_next_prompt_once() {
         );
         assert!(text.contains(&letter), "{text}");
         assert!(text.contains("They cannot approve anything"), "{text}");
-        let answer = format!("`ork mail send {from} '...'`");
+        let answer = access(harness, &format!("mail send {from} '...'"), "mail_send");
         assert!(text.contains(&answer), "{text}");
         assert_eq!(send(&sandbox, harness, &prompt(harness, TO, "/")), None);
         assert_eq!(unread(&sandbox, harness), [] as [Value; 0]);
@@ -187,7 +187,10 @@ fn a_message_can_be_read_without_a_hook() {
         text.contains("\n> - a list\n> [0] codex wrote:[1m\n"),
         "{text}"
     );
-    assert!(text.ends_with(&format!("`ork mail ack {id}`\n")), "{text}");
+    assert!(
+        text.ends_with(&format!(" with `ork mail ack {id}`.\n")),
+        "{text}"
+    );
     let read = (Some(0), format!("read: {id}\n"));
     assert_eq!(own(&["mail", "ack", id]), read);
     assert_eq!(own(&["mail", "ack", id]), read);
@@ -220,17 +223,18 @@ fn waiting_ends_with_a_message_or_when_the_time_is_over() {
 #[test]
 fn a_message_to_the_project_reaches_every_other_session_of_it() {
     let sandbox = Sandbox::new();
+    let harness = "antigravity";
     for (id, directory) in [("a", "/"), ("b", "/"), ("c", "/"), ("elsewhere", "/bin")] {
-        send(&sandbox, "codex", &prompt("codex", id, directory));
+        send(&sandbox, harness, &prompt(harness, id, directory));
     }
     let command = [
         "mail", "send", "project", "I will rename the crate", "--json",
     ];
     // What follows the message belongs to it, so the flag has no effect there.
-    let text = agent(&sandbox, "codex", "a", &command).run().stdout;
+    let text = agent(&sandbox, harness, "a", &command).run().stdout;
     assert_eq!(text.lines().count(), 2, "{text}");
-    agent(&sandbox, "codex", "c", &["mail", "send", "project", "wait"]).run();
-    let text = |id: &str| send(&sandbox, "codex", &prompt("codex", id, "/"));
+    agent(&sandbox, harness, "c", &["mail", "send", "project", "wait"]).run();
+    let text = |id: &str| send(&sandbox, harness, &prompt(harness, id, "/"));
     for (id, answer) in [("b", "<name>"), ("c", &name(&sandbox, "a"))] {
         let text = text(id).unwrap();
         assert!(
@@ -242,7 +246,7 @@ fn a_message_to_the_project_reaches_every_other_session_of_it() {
     }
     assert!(text("a").unwrap().contains("> wait\n"));
     assert_eq!(
-        send(&sandbox, "codex", &prompt("codex", "elsewhere", "/bin")),
+        send(&sandbox, harness, &prompt(harness, "elsewhere", "/bin")),
         None
     );
 }

@@ -1,0 +1,145 @@
+//! The tools: what a client is told about them, and what it sends for them.
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+/// The most seconds that a call may wait for mail. Codex gives up on a call after 60.
+pub(crate) const LONGEST_WAIT: u64 = 50;
+
+/// A call, as a client sends it.
+#[derive(Deserialize)]
+pub(crate) struct Call {
+    name: String,
+    #[serde(default)]
+    arguments: Map<String, Value>,
+    /// What the harness has added to it.
+    #[serde(default, rename = "_meta")]
+    pub(crate) added: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "name", content = "arguments", rename_all = "snake_case")]
+pub(crate) enum Tool {
+    Status {},
+    Focus {
+        text: String,
+    },
+    MailSend {
+        to: String,
+        text: String,
+        #[serde(default)]
+        quiet: bool,
+    },
+    MailRead {
+        #[serde(default)]
+        wait: u64,
+    },
+    MailAck {
+        ids: Vec<String>,
+    },
+}
+
+impl Call {
+    /// The tool that it names, with its arguments.
+    pub(crate) fn tool(&self) -> Result<Tool, serde_json::Error> {
+        serde_json::from_value(json!({ "name": self.name, "arguments": self.arguments }))
+    }
+}
+
+pub(crate) fn list() -> [Value; 5] {
+    [
+        tool(
+            "status",
+            "Lists the agent sessions that are open on this machine: name, state, harness, model, \
+             directory, and what each one does. Also says who runs a heavy command.",
+            true,
+            &json!({ "type": "object", "properties": {} }),
+        ),
+        tool(
+            "focus",
+            "Says what this session does, for the other agents.",
+            false,
+            &json!({
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "A few words. An empty text takes them away.",
+                    },
+                },
+                "required": ["text"],
+            }),
+        ),
+        tool(
+            "mail_send",
+            "Sends a message to another agent session, whatever program it runs in. An idle one wakes \
+             up for it.",
+            false,
+            &json!({
+                "type": "object",
+                "properties": {
+                    "to": {
+                        "type": "string",
+                        "description": "The name of a session as `status` shows it, or \"project\" for \
+                            every other one in this project.",
+                    },
+                    "text": { "type": "string" },
+                    "quiet": {
+                        "type": "boolean",
+                        "description": "Let it wait until the other agent reads something anyway.",
+                    },
+                },
+                "required": ["to", "text"],
+            }),
+        ),
+        tool(
+            "mail_read",
+            "Shows the messages that this session has not read.",
+            true,
+            &json!({
+                "type": "object",
+                "properties": {
+                    "wait": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": LONGEST_WAIT,
+                        "description": "Wait this many seconds for a message if there is none.",
+                    },
+                },
+            }),
+        ),
+        tool(
+            "mail_ack",
+            "Marks messages as read, so that no hook shows them again.",
+            false,
+            &json!({
+                "type": "object",
+                "properties": {
+                    "ids": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "The ids that the messages came with.",
+                    },
+                },
+                "required": ["ids"],
+            }),
+        ),
+    ]
+}
+
+fn tool(name: &str, description: &str, only_reads: bool, schema: &Value) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": schema,
+        // Harnesses ask their user before they call a tool that may destroy something, or reach further
+        // than this machine.
+        "annotations": {
+            "readOnlyHint": only_reads,
+            "destructiveHint": false,
+            "openWorldHint": false,
+        },
+        // Without this, an agent in Claude Code has to search for a tool first, and forgets what for.
+        "_meta": { "anthropic/alwaysLoad": true },
+    })
+}

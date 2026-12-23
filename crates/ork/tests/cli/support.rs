@@ -2,10 +2,11 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -127,6 +128,25 @@ impl Invocation {
         self.start().finish()
     }
 
+    /// Starts the program with a standard input that stays open.
+    pub(crate) fn converse(mut self) -> Conversation {
+        let mut child = Reaped(self.command.spawn().expect("the program starts"));
+        let stdin = child.0.stdin.take().expect("its input is a pipe");
+        let stdout = child.0.stdout.take().expect("its output is a pipe");
+        let (sender, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                // The test may have ended.
+                let _ = sender.send(line);
+            }
+        });
+        Conversation {
+            _child: child,
+            stdin,
+            lines,
+        }
+    }
+
     /// Starts the program and returns at once, so that a test can have several running.
     pub(crate) fn start(mut self) -> Running {
         let mut child = Reaped(self.command.spawn().expect("the program starts"));
@@ -139,6 +159,25 @@ impl Invocation {
             stderr: reader(child.0.stderr.take()),
             child,
         }
+    }
+}
+
+/// A program that answers what it reads, line by line. Dropping it stops it.
+pub(crate) struct Conversation {
+    _child: Reaped,
+    stdin: ChildStdin,
+    lines: mpsc::Receiver<String>,
+}
+
+impl Conversation {
+    pub(crate) fn say(&mut self, line: &str) {
+        writeln!(self.stdin, "{line}").expect("the program reads its input");
+    }
+
+    /// The next line that the program writes.
+    pub(crate) fn hear(&self) -> String {
+        let line = self.lines.recv_timeout(TIME_LIMIT);
+        line.expect("the program answers in time")
     }
 }
 
