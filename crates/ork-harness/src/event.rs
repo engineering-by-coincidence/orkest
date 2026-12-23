@@ -14,6 +14,9 @@ const AFTER_TOOL: &str = "PostToolUse";
 const PROMPT: &str = "UserPromptSubmit";
 const STOP: &str = "Stop";
 
+/// Hooks can make an agent in Claude Code go on this often in a row. What one says after that is lost.
+const MOST_STOPS: u32 = 8;
+
 /// What an event means to ork.
 pub enum Event {
     /// A shell command is about to run.
@@ -226,6 +229,11 @@ impl Harness {
             }),
             Self::Antigravity => json!({ "decision": "deny", "reason": reason }),
         }
+    }
+
+    /// True if a hook can still make an agent go on that was done this often in a row.
+    pub fn can_keep_going(self, stops: u32) -> bool {
+        self != Self::ClaudeCode || stops <= MOST_STOPS
     }
 
     /// The answer that tells the agent something.

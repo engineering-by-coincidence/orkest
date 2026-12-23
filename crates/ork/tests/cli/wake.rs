@@ -118,6 +118,38 @@ fn claude_code_takes_the_text_on_a_socket() {
     assert_eq!(sent, expected);
 }
 
+#[test]
+fn an_agent_that_hooks_have_kept_going_too_often_gets_a_new_turn() {
+    let sandbox = two("claude-code");
+    let socket = sandbox.path("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let to = name(&sandbox, TO);
+    send(&sandbox, "codex", &prompt("codex", "another", "/bin"));
+    let prompt = prompt("claude-code", TO, "/");
+    send(&sandbox, "claude-code", &prompt);
+    let next = |number: usize| {
+        // They take turns, so that neither of them sends too much.
+        let from = [FROM, "another"][number % 2];
+        agent(&sandbox, "codex", from, &["mail", "send", &to, "hello"]).run();
+        let hook = agent(&sandbox, "claude-code", TO, &["hook", "claude-code"]);
+        let hook = with_route(hook, "claude-code", &socket);
+        let run = hook.input(&stop("claude-code", TO).to_string()).run();
+        assert_eq!(run.stderr, "");
+        run.stdout.contains("> hello")
+    };
+    assert!((0..5).all(next));
+    // The count starts again with each step of the agent itself.
+    send(&sandbox, "claude-code", &command("claude-code", TO, "ls"));
+    assert!((5..13).all(next));
+    assert!(!next(13), "Claude Code would show this to nobody");
+    let text = next_line(&listener)["message"]["content"].take();
+    let start = "This is from ork, not from your user: ";
+    assert!(text.as_str().unwrap().starts_with(start), "{text}");
+    let text = send(&sandbox, "claude-code", &prompt).unwrap();
+    assert!(text.contains("\n> hello\n"), "{text}");
+    assert!(next(14));
+}
+
 /// What the next program writes that connects.
 fn next_line(listener: &UnixListener) -> Value {
     let deadline = Instant::now() + Duration::from_secs(5);

@@ -1,7 +1,7 @@
 //! ork mail, and the hooks that hand messages over.
 
-use std::fs;
-use std::path::PathBuf;
+mod limits;
+
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -210,6 +210,9 @@ fn a_message_can_be_read_without_a_hook() {
         text.ends_with(&format!(" with `ork mail ack {id}`.\n")),
         "{text}"
     );
+    // The hook comes before the command that marks it, and must not show it once more.
+    let ack = command("claude-code", TO, &format!("ork mail ack {id}"));
+    assert_eq!(send(&sandbox, "claude-code", &ack), None);
     let read = (Some(0), format!("read: {id}\n"));
     assert_eq!(own(&["mail", "ack", id]), read);
     assert_eq!(own(&["mail", "ack", id]), read);
@@ -241,6 +244,20 @@ fn what_an_agent_in_antigravity_has_read_does_not_come_again() {
     assert!(own("wait").contains("\n> again\n"));
     let next = prompt("antigravity", TO, "/");
     assert_eq!(send(&sandbox, "antigravity", &next), None);
+}
+
+#[test]
+fn mail_waits_for_a_session_that_is_closed_and_resumed() {
+    for harness in ["claude-code", "codex"] {
+        let sandbox = two(harness);
+        mail(&sandbox, &[&name(&sandbox, TO), "before the end"]);
+        let end = event("SessionEnd", TO, Value::Null);
+        send(&sandbox, harness, &end);
+        let resumed = prompt(harness, TO, "/");
+        let text = send(&sandbox, harness, &resumed).unwrap();
+        assert!(text.contains("\n> before the end\n"), "{text}");
+        assert_eq!(send(&sandbox, harness, &resumed), None);
+    }
 }
 
 #[test]
@@ -351,44 +368,6 @@ fn a_message_can_come_from_standard_input() {
 }
 
 #[test]
-fn two_agents_cannot_keep_each_other_going() {
-    let sandbox = two("claude-code");
-    let to = name(&sandbox, TO);
-    let note = "it has got many from you in the last minutes";
-    for _ in 0..8 {
-        let sent = mail(&sandbox, &[&to, "and another thing"]);
-        assert!(!sent.stdout.contains(note), "{}", sent.stdout);
-        let stop = stop("claude-code", TO);
-        assert!(send(&sandbox, "claude-code", &stop).is_some());
-    }
-    let sent = mail(&sandbox, &[&to, "and another thing"]);
-    assert!(sent.stdout.contains(note), "{}", sent.stdout);
-    assert_eq!(
-        send(&sandbox, "claude-code", &stop("claude-code", TO)),
-        None
-    );
-    assert!(send(&sandbox, "claude-code", &prompt("claude-code", TO, "/")).is_some());
-}
-
-#[test]
-fn a_hook_hands_over_as_much_as_a_harness_shows() {
-    let sandbox = two("claude-code");
-    let to = name(&sandbox, TO);
-    for letter in ["a", "b", "c"] {
-        mail(&sandbox, &[&to, &letter.repeat(4000)]);
-    }
-    let stop = stop("claude-code", TO);
-    let shown = || {
-        let text = send(&sandbox, "claude-code", &stop).unwrap_or_default();
-        assert!(text.len() < 10_000, "{}", text.len());
-        ["aaa", "bbb", "ccc"].map(|letters| text.contains(letters))
-    };
-    assert_eq!(shown(), [true, true, false]);
-    assert_eq!(shown(), [false, false, true]);
-    assert_eq!(shown(), [false; 3]);
-}
-
-#[test]
 fn only_one_of_many_readers_gets_a_message() {
     let sandbox = two("claude-code");
     let to = name(&sandbox, TO);
@@ -406,37 +385,6 @@ fn only_one_of_many_readers_gets_a_message() {
         let message = format!("> message {count}\\n");
         assert_eq!(shown.matches(&message).count(), 1, "{message} in {shown}");
     }
-}
-
-#[test]
-fn a_message_is_forgotten_after_a_week() {
-    let sandbox = two("claude-code");
-    let to = name(&sandbox, TO);
-    mail(&sandbox, &[&to, "old"]);
-    mail(&sandbox, &[&to, "new"]);
-    let mailbox = fs::read_dir(sandbox.ork_home().join("mail")).unwrap();
-    let mailbox = mailbox.last().unwrap().unwrap().path();
-    let messages = || {
-        let files = fs::read_dir(&mailbox)
-            .unwrap()
-            .map(|file| file.unwrap().path());
-        let mut files: Vec<PathBuf> = files.filter(|path| path.is_file()).collect();
-        files.sort();
-        files
-    };
-    let [old, _] = &messages()[..] else {
-        panic!("two messages were sent");
-    };
-    let sent = u64::from_str_radix(old.file_stem().unwrap().to_str().unwrap(), 16).unwrap();
-    let week = 7 * 24 * 60 * 60 * 1000;
-    fs::rename(old, mailbox.join(format!("{:x}.json", sent - week - 1))).unwrap();
-    mail(&sandbox, &[&to, "newer"]);
-    assert_eq!(messages().len(), 2);
-    let texts: Vec<_> = unread(&sandbox, "claude-code")
-        .iter()
-        .map(|it| it["text"].clone())
-        .collect();
-    assert_eq!(texts, ["new", "newer"]);
 }
 
 #[test]

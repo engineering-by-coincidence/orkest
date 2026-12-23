@@ -181,23 +181,28 @@ impl<'a> Desk<'a> {
         let mailbox = self.own.key();
         // There a hook follows before the agent can mark a message, and would show it once more.
         let is_read = self.own.harness == Harness::Antigravity.name();
-        loop {
+        let look = || {
             let messages = if is_read {
-                self.mail.take(&mailbox, |_| true)
+                self.mail.take(&mailbox, 0, |_| true)
             } else {
                 self.mail.unread(&mailbox)
             };
-            let messages = messages.map_err(Error::Mailbox)?;
-            if !messages.is_empty() || !goes_on(start.elapsed()) {
-                let text = match messages[..] {
-                    [] => "no mail".to_owned(),
-                    _ if is_read => texts::delivery(&messages, self.access),
-                    _ => texts::unread(&messages, self.access),
-                };
-                return Ok(Report::Unread { messages, text });
-            }
+            messages.map_err(Error::Mailbox)
+        };
+        let mut messages = look()?;
+        while messages.is_empty() && goes_on(start.elapsed()) {
             thread::sleep(PAUSE);
+            // Meanwhile the one who waits may have gone, and would not see what is taken now.
+            if goes_on(start.elapsed()) {
+                messages = look()?;
+            }
         }
+        let text = match messages[..] {
+            [] => "no mail".to_owned(),
+            _ if is_read => texts::delivery(&messages, self.access),
+            _ => texts::unread(&messages, self.access),
+        };
+        Ok(Report::Unread { messages, text })
     }
 
     pub(crate) fn acknowledge(&self, ids: &[String]) -> Result<Report, Error> {
@@ -266,6 +271,24 @@ pub(crate) fn catch_up(home: &Home, own: &str, environment: &Environment) {
     }
 }
 
+/// Starts a new turn for a session's own mail, when a hook cannot keep its agent going any more.
+pub(crate) fn start_again(
+    home: &Home,
+    own: &Session,
+    environment: &Environment,
+) -> Result<(), Error> {
+    let (mail, mailbox) = (Mail::new(home.root()), own.key());
+    let unread = mail.unread(&mailbox).map_err(Error::Mailbox)?;
+    let Some(message) = unread.iter().find(|it| !it.is_quiet) else {
+        return Ok(());
+    };
+    if tell(own, message, &Sessions::new(home.root()), environment).is_err() {
+        // The hook of another session tries again.
+        mail.leave(&mailbox, &message.id).map_err(Error::Mailbox)?;
+    }
+    Ok(())
+}
+
 /// Tells an idle session about a message, which makes it read that.
 fn tell(
     session: &Session,
@@ -309,9 +332,10 @@ impl fmt::Display for Receipt {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{} ", self.to)?;
         match &self.outcome {
-            Outcome::Working => {
-                formatter.write_str("is working, and reads this on the way or when its turn ends")
-            }
+            Outcome::Working => formatter.write_str(
+                "is working, and reads this on the way or when its turn ends. If the turn is broken \
+                 off, it reads this with its next prompt",
+            ),
             Outcome::Asking => {
                 formatter.write_str("waits for its user, and reads this when it goes on")
             }

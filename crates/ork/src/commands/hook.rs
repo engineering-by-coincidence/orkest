@@ -25,15 +25,7 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<
                 return Ok(Some(harness.refusal(&texts::refusal(&heavy, program))));
             }
             let reader = command.reader.filter(|_| !environment.is_worker);
-            let letters = reader.map(|id| {
-                let mailbox = ork_sessions::key(harness.name(), &id);
-                let home = home(environment)?;
-                let now = environment::now().as_secs();
-                let noted = Sessions::new(home.root()).goes_on(harness.name(), &id, &id, now);
-                noted.map_err(Error::Record)?;
-                mail::catch_up(&home, &mailbox, environment);
-                letters(&home, &mailbox, Access::of(harness, program), |_| true)
-            });
+            let letters = reader.map(|id| before_command(harness, &id, &command.line, environment));
             (Moment::Command, letters.transpose()?.flatten())
         }
         // The agent that has it work is the one to deal with. Nobody else has to know it.
@@ -42,6 +34,27 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<
         Event::Other => return Ok(None),
     };
     Ok(text.map(|text| harness.tell(moment, &text)))
+}
+
+/// Notes that an agent goes on with a command. Returns the mail that it reads on the way.
+fn before_command(
+    harness: Harness,
+    id: &str,
+    line: &str,
+    environment: &Environment,
+) -> Result<Option<String>, Error> {
+    let program = &environment.program;
+    let mailbox = ork_sessions::key(harness.name(), id);
+    let home = home(environment)?;
+    let now = environment::now().as_secs();
+    let noted = Sessions::new(home.root()).goes_on(harness.name(), id, id, now);
+    noted.map_err(Error::Record)?;
+    mail::catch_up(&home, &mailbox, environment);
+    // It has seen what it is about to mark as read. The next hook has the rest.
+    if line.contains(&format!("{program} mail ack")) {
+        return Ok(None);
+    }
+    letters(&home, &mailbox, Access::of(harness, program), 0, |_| true)
 }
 
 /// Notes what a session does. Returns what its agent has to know, if it can be told now.
@@ -67,6 +80,7 @@ fn handle(
             model: event.model.clone(),
             directory: event.directory.clone(),
             state,
+            is_done: matches!(event.phase, Phase::Stop { .. }),
             process: environment.parent,
             lock: user_home.and_then(|user_home| harness.lock(user_home, id)),
         };
@@ -95,24 +109,29 @@ fn handle(
             mail::catch_up(&home, &mailbox, environment);
             let newcomer = recorded.has_started.then_some(recorded.session);
             let welcome = newcomer.map(|own| welcome(&own, &sessions, access));
-            let letters = letters(&home, &mailbox, access, |_| true)?;
-            let texts = [welcome.transpose()?.flatten(), letters];
-            let texts: Vec<_> = texts.into_iter().flatten().collect();
+            let welcome = welcome.transpose()?.flatten();
+            let besides = welcome.as_ref().map_or(0, String::len);
+            let letters = letters(&home, &mailbox, access, besides, |_| true)?;
+            let texts: Vec<_> = [welcome, letters].into_iter().flatten().collect();
             let text = (!texts.is_empty()).then(|| texts.join("\n\n"));
             Ok((Moment::Prompt, text))
         }
         Phase::Stop { has_sub_agent } => {
             // It is idle before it looks for mail. A sender does the reverse, so one of the two
             // always notices the other.
-            record(if has_sub_agent {
+            let recorded = record(if has_sub_agent {
                 State::Working
             } else {
                 State::Idle
             })?;
             mail::catch_up(&home, &mailbox, environment);
-            let letters = letters(&home, &mailbox, access, |message| !message.is_quiet)?;
+            if !harness.can_keep_going(recorded.session.stops) {
+                mail::start_again(&home, &recorded.session, environment)?;
+                return Ok(nothing);
+            }
+            let letters = letters(&home, &mailbox, access, 0, |message| !message.is_quiet)?;
             if letters.is_some() {
-                let _ = record(State::Working);
+                let _ = sessions.keep_going(name, id, now);
             }
             Ok((Moment::Stop, letters))
         }
@@ -125,14 +144,15 @@ fn handle(
     }
 }
 
-/// The mail that a session reads now.
+/// The mail that a session reads now, from a hook that says this many bytes besides.
 fn letters(
     home: &Home,
     mailbox: &str,
     access: Access<'_>,
+    besides: usize,
     is_wanted: impl Fn(&Message) -> bool,
 ) -> Result<Option<String>, Error> {
-    let messages = Mail::new(home.root()).take(mailbox, is_wanted);
+    let messages = Mail::new(home.root()).take(mailbox, besides, is_wanted);
     let messages = messages.map_err(Error::Mailbox)?;
     Ok((!messages.is_empty()).then(|| texts::delivery(&messages, access)))
 }
