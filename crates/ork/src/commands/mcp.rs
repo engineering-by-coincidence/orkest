@@ -7,6 +7,7 @@ mod tools;
 
 use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -43,6 +44,8 @@ struct Server<'a> {
     environment: &'a Environment,
     /// False when the harness has gone. Then nobody waits for an answer.
     is_open: AtomicBool,
+    /// The requests that nobody waits for any more, although the harness is there.
+    cancelled: Mutex<Vec<Value>>,
 }
 
 pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<(), Error> {
@@ -50,22 +53,24 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<(), Err
         harness,
         environment,
         is_open: AtomicBool::new(true),
+        cancelled: Mutex::default(),
     };
     let server = &server;
     thread::scope(|scope| {
-        let result = io::stdin().lock().lines().try_for_each(|line| {
+        let result = io::stdin().lock().split(b'\n').try_for_each(|line| {
             let line = line.map_err(Error::Input)?;
-            let Ok(message) = serde_json::from_str::<Message>(&line) else {
+            let Ok(message) = serde_json::from_slice::<Message>(&line) else {
                 return answer(&Value::Null, Err(NO_MESSAGE));
             };
             let Some(id) = message.id else {
+                server.note(&message.method, &message.params);
                 return Ok(());
             };
             if message.method != "tools/call" {
                 return answer(&id, server.introduce(&message.method, &message.params));
             }
             // It answers others while this one waits for mail.
-            scope.spawn(move || answer(&id, Ok(server.call(message.params))));
+            scope.spawn(move || server.call(&id, message.params));
             Ok(())
         });
         server.is_open.store(false, Ordering::Relaxed);
@@ -103,15 +108,32 @@ impl Server<'_> {
         }
     }
 
-    /// Calls a tool. If that fails, its agent reads why.
-    fn call(&self, params: Value) -> Value {
-        let result = self.execute(params);
-        let is_error = result.is_err();
-        let text = result.unwrap_or_else(|error| format!("error: {error}"));
-        json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+    /// Notes what a client says that needs no answer.
+    fn note(&self, method: &str, params: &Value) {
+        if method == "notifications/cancelled" {
+            let request = params.get("requestId").cloned();
+            self.cancelled().extend(request);
+        }
     }
 
-    fn execute(&self, params: Value) -> Result<String, Error> {
+    fn cancelled(&self) -> MutexGuard<'_, Vec<Value>> {
+        let cancelled = self.cancelled.lock();
+        cancelled.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Calls a tool, and answers if somebody still waits for that. If it fails, its agent reads why.
+    fn call(&self, id: &Value, params: Value) -> Result<(), Error> {
+        let result = self.execute(id, params);
+        if self.cancelled().contains(id) {
+            return Ok(());
+        }
+        let is_error = result.is_err();
+        let text = result.unwrap_or_else(|error| format!("error: {error}"));
+        let content = json!([{ "type": "text", "text": text }]);
+        answer(id, Ok(json!({ "content": content, "isError": is_error })))
+    }
+
+    fn execute(&self, id: &Value, params: Value) -> Result<String, Error> {
         let call: Call = serde_json::from_value(params).map_err(Error::Tool)?;
         let tool = call.tool().map_err(Error::Tool)?;
         let home = home(self.environment)?;
@@ -130,8 +152,11 @@ impl Server<'_> {
             }
             (Tool::MailRead { wait }, Some(own)) => {
                 let longest = Duration::from_secs(wait.min(LONGEST_WAIT));
-                let goes_on = |waited| waited < longest && self.is_open.load(Ordering::Relaxed);
-                desk(own).wait(goes_on)?.to_string()
+                let is_wanted =
+                    || self.is_open.load(Ordering::Relaxed) && !self.cancelled().contains(id);
+                desk(own)
+                    .wait(|waited| waited < longest && is_wanted())?
+                    .to_string()
             }
             (Tool::MailAck { ids }, Some(own)) => desk(own).acknowledge(&ids)?.to_string(),
         })

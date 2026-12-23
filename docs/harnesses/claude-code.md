@@ -111,7 +111,7 @@ A hook can add a text to what the agent reads:
 
 According to the documentation, a text of more than 10,000 characters goes to a file, and the agent
 gets the start of it. When `Stop` hooks have kept the agent going 8 times without a tool call in
-between, the turn ends anyway.
+between, the turn ends at the ninth, and what a hook says there is lost.
 
 ## Waking a session
 
@@ -129,6 +129,7 @@ path in `CLAUDE_CODE_MESSAGING_SOCKET`. A message is one line of JSON:
 | Waits for a permission | The text waits for the answer. `Esc` starts a turn with it at once. |
 
 - `UserPromptSubmit` runs each time, with the text as the `prompt`, so a hook can add more.
+- A `Stop` hook can write to the socket of its own session. That starts a new turn when this one ends.
 - Claude Code tells the agent that the text is from another session, that the user did not type it and
   that it approves nothing.
 - The socket answers nothing. The token in `CLAUDE_CODE_MESSAGING_TOKEN` was not needed.
@@ -178,8 +179,9 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 - **A question shows until the next event of the agent that asked.** So a command that the user has
   allowed still looks like a question until it has ended.
 - **Two windows with one session count as one.** It is gone when the one with the last prompt closes.
-- **One session makes another go on 8 times in ten minutes at most.** What a hook hands over at the
-  ninth `Stop` would be lost, so later messages wait for something else.
+- **One session makes another go on 8 times in ten minutes at most.** Later messages wait for something
+  else, so that two agents cannot answer each other for ever.
+- **At the ninth `Stop` in a row `ork hook` hands over nothing.** Mail starts a new turn then.
 - **Only an idle session is woken.** A message that waits behind a question would start the agent again
   when the user presses `Esc` to stop it. One that works gets its mail from a hook.
 - **An MCP server knows its session by the process** that both belong to.

@@ -1,5 +1,8 @@
 //! ork mcp: what a harness gets that asks for the tools, and what they do for its sessions.
 
+use std::thread::sleep;
+use std::time::Duration;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -43,7 +46,7 @@ impl Client {
             "method": method,
             "params": params,
         });
-        self.server.say(&request.to_string());
+        self.server.say(request.to_string());
         self.asked
     }
 
@@ -130,7 +133,7 @@ fn a_client_learns_what_there_is() {
 
         // This one needs no answer, so the next answer is for the next request.
         let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-        client.server.say(&note.to_string());
+        client.server.say(note.to_string());
         assert_eq!(client.request("ping", &Value::Null), json!({}));
         let tools = client.request("tools/list", &json!({}))["tools"].take();
         let names = tools.as_array().unwrap().iter().map(|tool| &tool["name"]);
@@ -195,7 +198,10 @@ fn two_sessions_write_to_each_other() {
         let sent = client.call(OWN, "mail_send", &letter).unwrap();
         assert_eq!(
             sent,
-            format!("{to} is working, and reads this on the way or when its turn ends")
+            format!(
+                "{to} is working, and reads this on the way or when its turn ends. If the turn is \
+                 broken off, it reads this with its next prompt"
+            )
         );
         let text = send(&sandbox, other, &stop(other, OTHER)).unwrap();
         assert!(
@@ -247,6 +253,29 @@ fn a_call_that_waits_for_mail_holds_up_no_other() {
     assert_eq!(answer.id, waiting);
     let text = read(&answer).unwrap();
     assert!(text.contains("\n> Here.\n"), "{text}");
+}
+
+#[test]
+fn a_call_that_was_cancelled_takes_no_message() {
+    let (sandbox, other) = two("antigravity");
+    let mut client = Client::new(&sandbox, "antigravity");
+    let waiting = client.start(OWN, "mail_read", &json!({ "wait": 9 }));
+    let cancel = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": { "requestId": waiting, "reason": "context canceled" },
+    });
+    client.server.say(cancel.to_string());
+    client.request("ping", &Value::Null);
+    let own = name(&sandbox, OWN);
+    agent(&sandbox, other, OTHER, &["mail", "send", &own, "Here."]).run();
+    // A call that goes on has looked for mail by then.
+    sleep(Duration::from_millis(300));
+    let next = prompt("antigravity", OWN, "/");
+    let text = send(&sandbox, "antigravity", &next).unwrap();
+    assert!(text.contains("\n> Here.\n"), "{text}");
+    // Nobody waits for its answer, so the next one is for another request.
+    client.request("ping", &Value::Null);
 }
 
 #[test]
@@ -337,9 +366,11 @@ fn a_call_that_cannot_be_done_says_why() {
     client.ask("tools/call", &json!([]));
     assert!(read(&client.hear()).is_err());
 
-    client.server.say("hello");
-    let answer = client.server.hear();
     let error = json!({ "code": -32700, "message": "this is no message" });
     let expected = json!({ "jsonrpc": "2.0", "id": null, "error": error });
-    assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), expected);
+    for line in [&b"hello"[..], b"{ \"id\": 1, \"method\": \"\xff\" }"] {
+        client.server.say(line);
+        let answer = client.server.hear();
+        assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), expected);
+    }
 }

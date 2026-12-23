@@ -193,8 +193,10 @@ pub(crate) struct Conversation {
 }
 
 impl Conversation {
-    pub(crate) fn say(&mut self, line: &str) {
-        writeln!(self.stdin, "{line}").expect("the program reads its input");
+    pub(crate) fn say(&mut self, line: impl AsRef<[u8]>) {
+        let line = [line.as_ref(), b"\n"].concat();
+        let said = self.stdin.write_all(&line);
+        said.expect("the program reads its input");
     }
 
     /// The next line that the program writes.

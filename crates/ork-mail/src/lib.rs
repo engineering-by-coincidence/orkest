@@ -25,8 +25,7 @@ const LONGEST: usize = 6_000;
 const FITS: usize = 9_000;
 
 /// Two agents could answer each other for ever. When one has sent the other this many messages within
-/// this time, the ones that follow start no turn. Hooks can make Claude Code go on this often in a row,
-/// and what they hand over after that is lost.
+/// this time, the ones that follow start no turn.
 const BURST: usize = 8;
 const BURST_TIME: Duration = Duration::from_mins(10);
 
@@ -116,13 +115,15 @@ impl Mail {
         messages(&self.directory.join(mailbox))
     }
 
-    /// Reads the oldest messages that are wanted, as many as one hook can hand over.
+    /// Reads the oldest messages that are wanted, as many as one hook can hand over that says this many
+    /// bytes besides.
     pub fn take(
         &self,
         mailbox: &str,
+        besides: usize,
         is_wanted: impl Fn(&Message) -> bool,
     ) -> io::Result<Vec<Message>> {
-        let mut room = FITS;
+        let mut room = FITS.saturating_sub(besides);
         let mut taken = Vec::new();
         for message in self.unread(mailbox)?.into_iter().filter(is_wanted) {
             let size = message.size();

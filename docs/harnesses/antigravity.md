@@ -130,7 +130,8 @@ anywhere. That took 0.1 seconds.
 ## Tools of an MCP server
 
 A user's servers are under `mcpServers` in `~/.gemini/config/mcp_config.json`. One that
-`agy mcp disable` has switched off has `"disabled": true` there.
+`agy mcp disable` has switched off has `"disabled": true` there. When the user presses `Esc` during a
+call, the server gets `notifications/cancelled` with the `requestId`.
 
 ## Questions to the user
 
@@ -165,7 +166,7 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
   and the token. So the first prompt comes with the request to run one, which a small model may
   ignore. Texts for an agent name the commands here, although it has the tools as well.
 - **What `ork mail read` shows counts as read.** `PreInvocation` comes before the agent could mark it.
-  So the server has no tool `mail_ack` here.
+  So the server has no tool `mail_ack` here, and a call that was cancelled takes no message.
 - **A command in the sandbox wakes nobody.** It leaves that to the next hook, which runs outside of the
   sandbox. Here that is `PreInvocation`, right after the command.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,

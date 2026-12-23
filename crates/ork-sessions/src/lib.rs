@@ -81,6 +81,8 @@ pub struct Session {
     /// Which of its agents have asked its user something and got no answer yet, and when. Its own agent
     /// has the id of the session here, a sub-agent another one.
     pub asking: BTreeMap<String, u64>,
+    /// How often in a row its agent was done, if a hook made it go on after each time but the last.
+    pub stops: u32,
     /// When its agent began to work for the first time since the session was opened.
     pub started: Option<u64>,
     /// What it is doing, in the words of its agent.
@@ -99,6 +101,8 @@ pub struct Sighting<'a> {
     pub model: Option<String>,
     pub directory: PathBuf,
     pub state: State,
+    /// True when its agent has just come to an end.
+    pub is_done: bool,
     pub process: u32,
     /// A file that its harness may keep locked while it is open.
     pub lock: Option<PathBuf>,
@@ -124,6 +128,7 @@ impl Sessions {
         // What a session left behind that was killed says nothing about the one that resumes it.
         let before = read(&path).filter(|before| before.is_open(now));
         let place = Place::of(&seen.directory);
+        let stops = before.as_ref().map_or(0, |before| before.stops);
         let started = before.as_ref().and_then(|before| before.started);
         let has_started = started.is_none() && seen.state == State::Working;
         let asking = before.as_ref().map(|before| before.asking.clone());
@@ -152,6 +157,7 @@ impl Sessions {
                 .filter(|before| before.state == seen.state)
                 .map_or(now, |before| before.since),
             asking,
+            stops: if seen.is_done { stops + 1 } else { 0 },
             started: started.or(has_started.then_some(now)),
             focus: None,
             process: seen.process,
@@ -182,6 +188,11 @@ impl Sessions {
     /// Notes that an agent of a session goes on with its work, so it waits for no answer.
     pub fn goes_on(&self, harness: &str, id: &str, agent: &str, now: u64) -> io::Result<()> {
         self.change(harness, id, now, |session| session.go_on(agent, now))
+    }
+
+    /// Notes that a hook makes an agent go on that was done.
+    pub fn keep_going(&self, harness: &str, id: &str, now: u64) -> io::Result<()> {
+        self.change(harness, id, now, |session| session.work(now))
     }
 
     /// Changes what is on file about an open session. One that is not there comes with its next prompt.
@@ -318,9 +329,16 @@ impl Session {
     /// One of its agents is at work, and has the answer if it has asked something.
     fn go_on(&mut self, agent: &str, now: u64) {
         self.asking.remove(agent);
-        // A hook of someone else can keep an agent going that was done, and no event says so. When its
-        // user has stopped it, only a prompt does that.
-        if agent == self.id && self.state == State::Idle {
+        if agent == self.id {
+            self.stops = 0;
+            // A hook of someone else can keep an agent going that was done, and no event says so.
+            self.work(now);
+        }
+    }
+
+    /// When its user has stopped its agent, only a prompt makes it work again.
+    fn work(&mut self, now: u64) {
+        if self.state == State::Idle {
             self.state = State::Working;
             self.since = now;
         }
