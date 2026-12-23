@@ -5,6 +5,8 @@
 //! message is shown twice.
 
 mod error;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -31,6 +33,9 @@ const HEAD: usize = 100;
 /// this time, the ones that follow start no turn.
 const BURST: usize = 8;
 const BURST_TIME: Duration = Duration::from_mins(10);
+
+/// How often to try again when another program clears an empty directory away at the same moment.
+const ATTEMPTS: usize = 64;
 
 /// The messages that were read, inside a mailbox.
 const READ: &str = "read";
@@ -102,14 +107,11 @@ impl Mail {
                 sent: now.as_secs(),
                 is_quiet,
             };
-            ork_home::create_private(&mailbox)?;
-            match place(&mailbox, &message) {
-                // Another message came in the same millisecond.
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
-                // Another program has cleared the directory away, because it was empty.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                result => return Ok(result.map(|()| message)?),
+            if place(&mailbox, &message)? {
+                return Ok(message);
             }
+            // Another message came in the same millisecond.
+            number += 1;
         }
     }
 
@@ -158,8 +160,8 @@ impl Mail {
     /// Leaves it to another program to tell a session about a message.
     pub fn leave(&self, mailbox: &str, id: &str) -> io::Result<()> {
         let untold = self.directory.join(UNTOLD);
-        ork_home::create_private(&untold)?;
-        fs::write(untold.join(format!("{mailbox}.{id}")), "")
+        let path = untold.join(format!("{mailbox}.{id}"));
+        write_in(&untold, || fs::write(&path, ""))
     }
 
     /// Takes over what other programs have left, one after the other: a mailbox, and a message in it
@@ -177,18 +179,18 @@ impl Mail {
 
     /// Moves a message to those that were read. False when it was not there.
     fn mark(&self, mailbox: &str, id: &str) -> io::Result<bool> {
+        if !self.is_unread(mailbox, id) {
+            return Ok(false);
+        }
         let name = file(id);
         let message = self.directory.join(mailbox).join(&name);
         let read = self.directory.join(mailbox).join(READ);
-        while self.is_unread(mailbox, id) {
-            ork_home::create_private(&read)?;
-            match fs::rename(&message, read.join(&name)) {
-                // Another program has moved it, or has cleared the directory away while it was empty.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                result => return result.map(|()| true),
+        write_in(&read, || {
+            if !message.exists() {
+                return Ok(false);
             }
-        }
-        Ok(false)
+            fs::rename(&message, read.join(&name)).map(|()| true)
+        })
     }
 
     /// Removes what is too old, and the mailboxes that are empty then.
@@ -225,18 +227,62 @@ fn file(id: &str) -> String {
     format!("{id}.json")
 }
 
-/// Puts the whole message in place in one step. Fails when another one has its number.
-fn place(mailbox: &Path, message: &Message) -> io::Result<()> {
+/// Puts the whole message in place in one step. False when another one has its number.
+fn place(mailbox: &Path, message: &Message) -> io::Result<bool> {
     let name = file(&message.id);
-    if mailbox.join(READ).join(&name).exists() {
-        return Err(io::ErrorKind::AlreadyExists.into());
+    let path = mailbox.join(&name);
+    let read = mailbox.join(READ).join(name);
+    let bytes = serde_json::to_vec(message)?;
+    write_in(mailbox, || {
+        if read.exists() {
+            return Ok(false);
+        }
+        let new = ork_home::beside(&path);
+        let result = fs::write(&new, &bytes).and_then(|()| fs::hard_link(&new, &path));
+        let _ = fs::remove_file(&new);
+        match result {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(error),
+        }
+    })
+}
+
+/// Creates a directory and writes into it, trying again when another program clears it away at
+/// the same moment.
+fn write_in<T>(directory: &Path, mut write: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut left = ATTEMPTS;
+    loop {
+        let result = create_directory(directory).and_then(|()| write());
+        match result {
+            Err(error) if left > 1 && is_cleared(&error) => left -= 1,
+            result => return result,
+        }
     }
-    let path = mailbox.join(name);
-    let new = ork_home::beside(&path);
-    let result =
-        fs::write(&new, serde_json::to_vec(message)?).and_then(|()| fs::hard_link(&new, path));
-    let _ = fs::remove_file(&new);
-    result
+}
+
+fn create_directory(directory: &Path) -> io::Result<()> {
+    match ork_home::create_private(directory) {
+        Ok(()) => Ok(()),
+        Err(_) if directory.is_dir() => Ok(()),
+        // The directory was there when `mkdir` failed, and gone when `create_private` looked.
+        Err(error)
+            if error.kind() == io::ErrorKind::AlreadyExists
+                && directory.symlink_metadata().is_err() =>
+        {
+            Err(io::ErrorKind::NotFound.into())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// True when creating a file or directory may have raced with `remove_dir`. On macOS that can
+/// fail with `InvalidInput` as well as `NotFound`.
+fn is_cleared(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+    )
 }
 
 /// The messages in a directory, the oldest first.
@@ -277,9 +323,14 @@ fn clear(directory: &Path, oldest: u64) {
 
 /// What is in a directory, if there is one.
 fn entries(directory: &Path) -> io::Result<Vec<PathBuf>> {
-    match fs::read_dir(directory) {
-        Ok(entries) => entries.map(|entry| Ok(entry?.path())).collect(),
+    let list =
+        fs::read_dir(directory).and_then(|entries| entries.map(|it| Ok(it?.path())).collect());
+    match list {
+        Ok(paths) => Ok(paths),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput && !directory.exists() => {
+            Ok(Vec::new())
+        }
         Err(error) => Err(ork_home::at(directory, &error)),
     }
 }
