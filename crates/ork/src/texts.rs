@@ -140,6 +140,10 @@ pub(crate) fn order(kind: Kind, text: &str, program: &str) -> String {
     format!("{rules}\n\n{text}")
 }
 
+/// What a worker reads whose CLI ended its turn because something was refused.
+pub(crate) const AFTER_REFUSAL: &str = "\
+    What you tried last was refused, and nobody is here who could allow it. Do without it, and go on.";
+
 /// What a worker reads that was interrupted, because someone has something to tell it.
 pub(crate) fn addition(text: &str) -> String {
     format!(
