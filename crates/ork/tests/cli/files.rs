@@ -35,7 +35,8 @@ pub(crate) fn git_in(sandbox: &Sandbox, git: &Path, directory: &Path, arguments:
     let program = git.to_str().expect("git path is UTF-8");
     let run = sandbox
         .program(program, arguments)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("PATH", "/usr/bin:/bin")
         .in_dir(directory)
         .run();
@@ -328,4 +329,93 @@ fn a_copy_failure_never_blocks_a_hook_or_a_worker_and_never_leaks_values() {
         "{input}"
     );
     assert!(!input.contains("998877"), "{input}");
+}
+
+#[test]
+fn ork_run_ignores_inherited_git_dir_and_index_file_from_another_repository() {
+    let repo = Repo::new();
+    let git = system_git();
+
+    // Another repository whose exclude rules and index differ from `repo.main`.
+    let other = repo.sandbox.path("other-repo");
+    fs::create_dir_all(&other).unwrap();
+    git_in(&repo.sandbox, &git, &other, &["init", "-q"]);
+    git_in(
+        &repo.sandbox,
+        &git,
+        &other,
+        &["config", "user.name", "Other"],
+    );
+    git_in(
+        &repo.sandbox,
+        &git,
+        &other,
+        &["config", "user.email", "other@example.invalid"],
+    );
+    fs::write(other.join("tracked.txt"), "stay\n").unwrap();
+    git_in(&repo.sandbox, &git, &other, &["add", "tracked.txt"]);
+    git_in(
+        &repo.sandbox,
+        &git,
+        &other,
+        &["commit", "-qm", "chore: other"],
+    );
+    fs::write(other.join(".git/info/exclude"), "!.env\n").unwrap();
+    let other_git = other.join(".git");
+    let other_index = other_git.join("index");
+    let config_before = fs::read(other_git.join("config")).unwrap();
+    let index_before = fs::read(&other_index).unwrap();
+    let head_before = fs::read(other_git.join("HEAD")).unwrap();
+
+    // Force-track `.env.tracked` in `repo.main` (absent from `other_index`) and delete it in `linked`.
+    fs::write(repo.main.join(".env.tracked"), "TRACKED=1\n").unwrap();
+    git_in(
+        &repo.sandbox,
+        &git,
+        &repo.main,
+        &["add", "-f", ".env.tracked"],
+    );
+    git_in(
+        &repo.sandbox,
+        &git,
+        &repo.main,
+        &["commit", "-qm", "chore: tracked env"],
+    );
+    let _ = fs::remove_file(repo.linked.join(".env.tracked"));
+
+    fs::write(repo.main.join(".env"), "PORT=7000\n").unwrap();
+    fs::create_dir_all(repo.main.join("config")).unwrap();
+    fs::write(repo.main.join("config/app.local.json"), "{\"ok\":1}\n").unwrap();
+    fs::write(repo.main.join(".worktreeinclude"), "config/*.local.json\n").unwrap();
+
+    install(&repo.sandbox, "codex", &print(WORKERS[1].2));
+    let run = repo
+        .sandbox
+        .prepare(&[
+            "run", "--harness", "codex", "--model", "m-1", "--in", "linked", "Work.",
+        ])
+        .env("GIT_DIR", &other_git)
+        .env("GIT_INDEX_FILE", &other_index)
+        .run();
+    assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ANSWER\n"));
+    assert_eq!(
+        fs::read_to_string(repo.linked.join(".env")).unwrap(),
+        "PORT=7000\n"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.linked.join("config/app.local.json")).unwrap(),
+        "{\"ok\":1}\n"
+    );
+    assert!(!repo.linked.join(".env.tracked").exists());
+    assert!(
+        call(&repo.sandbox)
+            .input
+            .contains("Copied from the main checkout: .env, config/app.local.json.")
+    );
+
+    // The other repository was left completely untouched.
+    assert_eq!(fs::read(other_git.join("config")).unwrap(), config_before);
+    assert_eq!(fs::read(&other_index).unwrap(), index_before);
+    assert_eq!(fs::read(other_git.join("HEAD")).unwrap(), head_before);
+    assert!(!other_git.join("worktrees").exists());
 }

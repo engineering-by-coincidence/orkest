@@ -1,6 +1,6 @@
 //! Running other programs from the repository root.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -13,12 +13,26 @@ pub(crate) fn run(
     arguments: &[&str],
     variables: &[(&str, &str)],
 ) -> bool {
-    Command::new(program)
+    run_without(context, program, arguments, variables, &[])
+}
+
+/// The same, with named variables removed from the child's environment.
+pub(crate) fn run_without(
+    context: &Context,
+    program: impl AsRef<OsStr>,
+    arguments: &[&str],
+    variables: &[(&str, &str)],
+    without: &[OsString],
+) -> bool {
+    let mut command = Command::new(program);
+    command
         .args(arguments)
         .envs(variables.iter().copied())
-        .current_dir(&context.root)
-        .status()
-        .is_ok_and(|status| status.success())
+        .current_dir(&context.root);
+    for variable in without {
+        command.env_remove(variable);
+    }
+    command.status().is_ok_and(|status| status.success())
 }
 
 /// Runs a program and returns what it printed, or nothing when it fails.

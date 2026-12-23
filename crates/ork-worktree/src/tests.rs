@@ -34,16 +34,32 @@ impl Fixture {
         Self { root, git }
     }
 
-    fn git(&self, directory: &Path, arguments: &[&str]) {
-        let status = Command::new(&self.git)
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "scrubs inherited GIT_* variables so fixture git calls never touch an outer repository"
+    )]
+    fn git_command(&self, directory: &Path, arguments: &[&str]) -> Command {
+        let mut command = Command::new(&self.git);
+        command
             .args(arguments)
             .current_dir(directory)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {arguments:?} failed");
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        for (name, _) in std::env::vars_os() {
+            if name.as_encoded_bytes().starts_with(b"GIT_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null");
+        command
+    }
+
+    fn git(&self, directory: &Path, arguments: &[&str]) {
+        let output = self.git_command(directory, arguments).output().unwrap();
+        assert!(output.status.success(), "git {arguments:?} failed");
     }
 
     fn repo_with_worktree(&self) -> (PathBuf, PathBuf) {
@@ -272,4 +288,20 @@ fn concurrent_callers_copy_each_file_once_and_whole() {
             .all(|r| r.failed.is_empty() && r.left_out.is_none())
     );
     assert_eq!(fs::read_to_string(linked.join(".env")).unwrap(), payload);
+}
+
+#[test]
+fn git_lists_no_variable_of_a_repository_that_is_missing_here() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .git_command(&fixture.root, &["rev-parse", "--local-env-vars"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    // Another version of git may list fewer.
+    let is_missing = |name: &&str| !crate::git::LOCAL_ENV_VARS.contains(name);
+    let missing: Vec<&str> = text.lines().filter(is_missing).collect();
+    assert_eq!(missing, Vec::<&str>::new());
+    assert!(text.lines().any(|name| name == "GIT_DIR"), "{text}");
 }

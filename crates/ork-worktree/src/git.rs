@@ -17,9 +17,26 @@ const MAX_STDERR: usize = 64 * 1024;
 /// How long to wait for buffered pipe bytes after the process has already exited.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(200);
 
-/// Git environment overrides that would divert commands away from the main worktree.
-const OVERRIDES: [&str; 5] = [
-    "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_WORK_TREE",
+/// Repository-local variables printed by `git rev-parse --local-env-vars`, sorted.
+///
+/// `ork` can run inside a Git hook where these point at another repository; clearing them lets
+/// Git inspect `main` instead.
+pub(crate) const LOCAL_ENV_VARS: [&str; 15] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
 ];
 
 #[derive(Debug, Eq, PartialEq)]
@@ -131,7 +148,7 @@ fn run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for variable in OVERRIDES {
+    for variable in LOCAL_ENV_VARS {
         command.env_remove(variable);
     }
     let mut child = command

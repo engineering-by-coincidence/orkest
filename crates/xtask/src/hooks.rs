@@ -51,13 +51,15 @@ pub(crate) fn ensure_enabled(context: &Context) {
 /// Runs one hook, then the hook of the same name from the machine-wide hooks directory.
 pub(crate) fn run(context: &Context, name: &str, arguments: &[&str]) -> bool {
     let mut input = Vec::new();
+    // Git runs hooks with GIT_DIR and related variables set; cargo and tests must not inherit them.
+    let cargo_context = context.without_git_for_cargo();
     let passed = match name {
-        "pre-commit" => gate::check(context, false),
-        "commit-msg" => commit_msg(context, arguments),
+        "pre-commit" => gate::check(&cargo_context, false),
+        "commit-msg" => commit_msg(&cargo_context, arguments),
         "pre-push" => {
             // Git lists the refs being pushed on standard input; the global hook needs them too.
             let _ = io::stdin().lock().read_to_end(&mut input);
-            pre_push(context, &input)
+            pre_push(&cargo_context, &input)
         }
         _ => {
             say(&format!("hook: there is no {name} hook"));
@@ -190,9 +192,12 @@ fn expand_home(path: &str, user_home: Option<&Path>) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
 
-    use super::{expand_home, moves_protected_branch, start, subject_problem};
+    use super::{expand_home, moves_protected_branch, run, start, subject_problem};
     use crate::context::Context;
 
     const ZERO: &str = "0000000000000000000000000000000000000000";
@@ -262,5 +267,65 @@ mod tests {
         );
         assert_eq!(expand_home("~/.hooks", None), None);
         assert_eq!(expand_home("", Some(home)), None);
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "re-executes this test with GIT_* set in the child environment to verify scrubbing"
+    )]
+    fn a_hook_starts_cargo_without_git_variables() {
+        const PROBE: &str = "XTASK_HOOK_GIT_SCRUB_PROBE";
+        if let Some(seen_path) = std::env::var_os(PROBE) {
+            let seen_path = PathBuf::from(seen_path);
+            let dir = seen_path.parent().unwrap();
+            let fake_cargo = dir.join("fake-cargo");
+            fs::write(
+                &fake_cargo,
+                format!("#!/bin/sh\n/usr/bin/env > '{}'\n", seen_path.display()),
+            )
+            .unwrap();
+            fs::set_permissions(&fake_cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let mut context = Context::capture();
+            context.cargo = fake_cargo.into_os_string();
+            context.ci = true;
+            assert!(run(&context, "pre-push", &[]));
+            return;
+        }
+
+        let dir = std::env::temp_dir().join(format!("xtask-hook-git-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let seen = dir.join("seen-env");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "hooks::tests::a_hook_starts_cargo_without_git_variables",
+            ])
+            .env(PROBE, &seen)
+            .env("HOME", &dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_DIR", "/poison/.git")
+            .env("GIT_INDEX_FILE", "/poison/.git/index")
+            .env("GIT_CONFIG_PARAMETERS", "'user.name=Poison'")
+            .env("XTASK_KEEP_THIS", "present")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        let captured = fs::read_to_string(&seen).unwrap_or_default();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(status.success(), "probe child failed");
+        assert!(
+            captured
+                .lines()
+                .any(|line| line == "XTASK_KEEP_THIS=present"),
+            "{captured}"
+        );
+        assert!(
+            !captured.lines().any(|line| line.starts_with("GIT_")),
+            "GIT_* leaked to cargo:\n{captured}"
+        );
     }
 }
