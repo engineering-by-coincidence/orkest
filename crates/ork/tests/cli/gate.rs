@@ -307,15 +307,43 @@ fn lines_keep_their_order_when_both_streams_lead_to_one_place() {
 
 #[test]
 fn a_gated_command_can_use_the_gate_itself() {
+    let inner = |sandbox: &Sandbox| {
+        for (name, next) in [("check.sh", "check-2.sh"), ("check-2.sh", "check-3.sh")] {
+            let script = format!("exec \"$1\" gate -- /bin/sh {next} \"$1\"");
+            fs::write(sandbox.path(name), script).unwrap();
+        }
+        fs::write(sandbox.path("check-3.sh"), "echo inner").unwrap();
+        let ork = env!("CARGO_BIN_EXE_ork");
+        let run = sandbox.ork(&["gate", "--", SHELL, "check.sh", ork]);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        assert_eq!(run.stdout, "inner\n");
+    };
     let sandbox = Sandbox::new();
-    let script = "exec \"$1\" gate -- /bin/sh check-2.sh";
-    fs::write(sandbox.path("check.sh"), script).unwrap();
-    fs::write(sandbox.path("check-2.sh"), "echo inner").unwrap();
-    let ork = env!("CARGO_BIN_EXE_ork");
-    let run = sandbox.ork(&["gate", "--", SHELL, "check.sh", ork]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(run.stdout, "inner\n");
+    inner(&sandbox);
     assert_eq!(logs(&sandbox).len(), 1);
+
+    let sandbox = Sandbox::new();
+    forbid_writing(&sandbox);
+    inner(&sandbox);
+}
+
+#[test]
+fn a_command_that_only_claims_to_be_inside_takes_its_turn() {
+    let sandbox = Sandbox::new();
+    let first = gated(&sandbox, HOLD).start();
+    wait_until("the first command", || sandbox.path("started").exists());
+    fs::write(sandbox.path("check-2.sh"), "echo > second").unwrap();
+    let second = "ORK_GATE_HELD=1 \"$0\" gate -- /bin/sh check-2.sh 2> notes";
+    let second = in_shell(&sandbox, second);
+    wait_until("a note", || notes(&sandbox).ends_with('\n'));
+    let note = notes(&sandbox);
+    assert!(note.starts_with("gate: waiting for "), "{note}");
+    assert!(!sandbox.path("second").exists());
+
+    fs::write(sandbox.path("release"), "").unwrap();
+    assert_eq!(first.finish().code, Some(0));
+    assert_eq!(second.finish().code, Some(0));
+    assert_eq!(logs(&sandbox).len(), 2);
 }
 
 #[test]
@@ -362,17 +390,21 @@ fn a_lock_that_can_only_be_read_still_keeps_others_out() {
 
 #[test]
 fn only_recent_logs_are_kept() {
-    let sandbox = Sandbox::new();
-    let directory = sandbox.ork_home().join("gate/logs");
-    fs::create_dir_all(&directory).unwrap();
-    for index in 0..45 {
-        fs::write(directory.join(format!("{index:012}-1.log")), "").unwrap();
+    // The clock may have been set back, so that the others seem to be newer.
+    for first in [0, 999_999_999_000_u64] {
+        let sandbox = Sandbox::new();
+        let directory = sandbox.ork_home().join("gate/logs");
+        fs::create_dir_all(&directory).unwrap();
+        let log = |index| directory.join(format!("{:012}-1.log", first + index));
+        for index in 0..45 {
+            fs::write(log(index), "").unwrap();
+        }
+        let run = gated(&sandbox, "echo newest").run();
+        let kept = logs(&sandbox);
+        assert_eq!(kept.len(), 40);
+        assert!(!log(5).exists());
+        assert!(log(6).exists());
+        let named = run.stderr.trim_end().rsplit(' ').next().unwrap();
+        assert!(kept.iter().any(|path| path == Path::new(named)));
     }
-    let run = gated(&sandbox, "echo newest").run();
-    let kept = logs(&sandbox);
-    assert_eq!(kept.len(), 40);
-    assert!(!directory.join("000000000005-1.log").exists());
-    assert!(directory.join("000000000006-1.log").exists());
-    let named = run.stderr.trim_end().rsplit(' ').next().unwrap();
-    assert!(kept.iter().any(|path| path == Path::new(named)));
 }

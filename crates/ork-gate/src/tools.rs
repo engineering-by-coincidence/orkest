@@ -24,13 +24,18 @@ const BUILD_TOOLS: &[&str] = &[
     "nx", "swift", "turbo", "xcodebuild",
 ];
 
-/// Words that say, in the name of a script, that it is a test, a build or a check.
+/// Words that say, in the name of a script, that it is a test.
+const TESTS: &[&str] = &[
+    "e2e", "jest", "mocha", "playwright", "pytest", "test", "tests", "unittest", "vitest",
+];
+/// And those that say that it is a build or a check.
 const CHECKS: &[&str] = &[
-    "build", "check", "checks", "e2e", "eslint", "lint", "test", "tests", "tsc", "typecheck",
-    "types",
+    "build", "check", "checks", "eslint", "lint", "tsc", "typecheck", "types",
 ];
 /// More of them, for the tasks of build tools.
 const STEPS: &[&str] = &["assemble", "compile", "package", "verify", "vet"];
+/// Words behind the name of a test that say what is done with it instead.
+const NO_TEST: &[&str] = &["codegen", "debug", "install", "open", "report", "ui"];
 /// Words that say that it keeps running.
 const ENDLESS: &[&str] = &["dev", "serve", "start", "watch"];
 
@@ -94,7 +99,11 @@ fn cargo(arguments: &[String]) -> Kind {
     let (is_check, is_whole) = match command {
         "t" | "test" => (true, is_whole && names.next().is_none()),
         "b" | "build" => (true, is_whole && has(own, &["--release", "-r"])),
-        "xtask" => (is_told_to_check(targets(own, &[]).next()), false),
+        "xtask" => {
+            let task = names.next();
+            let tests_all = task == Some("test") && is_whole && names.next().is_none();
+            (is_told_to_check(task), tests_all)
+        }
         "bench" | "c" | "check" | "clippy" | "doc" | "fmt" | "nextest" => (true, false),
         _ => (false, false),
     };
@@ -157,12 +166,12 @@ fn javascript(name: &str, arguments: &[String]) -> Option<Kind> {
 /// A package script says what it does in its name: `test`, `build:prod`, `lint`. One that is
 /// named after something else first, as in `docs:build`, may be small.
 pub(crate) fn package_script(name: &str, arguments: &[String]) -> Kind {
-    // A test with one of these behind it waits for somebody to look, while `build:ui` just ends.
-    let mut test = parts(name).skip_while(|part| !["e2e", "test", "tests"].contains(part));
-    let waits = test.any(|part| ["debug", "open", "ui"].contains(&part));
-    let is_check = says(name, CHECKS) && !says(name, ENDLESS) && !waits;
-    let first = parts(name).next().unwrap_or_default();
-    let is_named_after_it = name == "type-check" || CHECKS.contains(&first);
+    // A test with one of these behind it waits for somebody or does not test, while `build:ui` does
+    // build and ends.
+    let mut test = parts(name).skip_while(|part| !TESTS.contains(part));
+    let tests_nothing = test.any(|part| NO_TEST.contains(&part));
+    let is_check = parts(name).any(names_a_check) && !says(name, ENDLESS) && !tests_nothing;
+    let is_named_after_it = name == "type-check" || parts(name).next().is_some_and(names_a_check);
     let is_narrow = says(name, &["affected", "changed", "file", "related", "staged"]);
     let values = [PACKAGE_VALUES, TEST_VALUES].concat();
     let is_whole = is_named_after_it && !is_narrow && is_whole(arguments, &values);
@@ -179,10 +188,8 @@ pub(crate) fn own_script(path: &str, arguments: &[String]) -> Kind {
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     let mut parts = name.split(['-', '.', '_']);
-    let is_named_so = parts.any(|part| CHECKS.contains(&part));
-    let is_told_to = arguments
-        .first()
-        .is_some_and(|word| CHECKS.contains(&word.as_str()));
+    let is_named_so = parts.any(names_a_check);
+    let is_told_to = arguments.first().is_some_and(|word| names_a_check(word));
     let is_file = is_code || path.components().count() > 1;
     let is_check = is_file && is_named_so || is_code && is_told_to;
     judge(arguments, is_check, false)
@@ -193,7 +200,7 @@ pub(crate) fn own_script(path: &str, arguments: &[String]) -> Kind {
 pub(crate) fn is_told_to_check<'words>(tasks: impl IntoIterator<Item = &'words str>) -> bool {
     let mut is_check = false;
     for task in tasks {
-        let says_so = says(task, CHECKS) || says(task, STEPS);
+        let says_so = parts(task).any(names_a_check) || says(task, STEPS);
         // `make build run` starts the program, unlike `turbo run build` and `run-tests`.
         let runs = is_check && !says_so && says(task, &["run"]);
         if runs || says(task, ENDLESS) || says(task, &["deploy", "publish", "push"]) {
@@ -202,6 +209,11 @@ pub(crate) fn is_told_to_check<'words>(tasks: impl IntoIterator<Item = &'words s
         is_check |= says_so;
     }
     is_check
+}
+
+/// True for a word that says that something is tested, built or checked.
+fn names_a_check(word: &str) -> bool {
+    TESTS.contains(&word) || CHECKS.contains(&word)
 }
 
 /// True when a part of a name is one of the words.
@@ -382,11 +394,13 @@ mod tests {
             "cargo nextest run", "cargo nextest run -P ci", "cargo -q test", "cargo --locked test",
             "cargo --color never test", "cargo -q build --release", "cargo test --exclude a",
             "cargo test --color always", "cargo t -- --test-threads 1", "cargo test -- --skip a",
+            "cargo xtask test", "cargo xtask test --verbose",
         ]);
         light(&[
             "cargo nextest run -p a", "cargo nextest run -E a", "cargo nextest run a",
             "cargo nextest list", "cargo test tests", "cargo test -- --exact a",
-            "cargo xtask check --full", "cargo xtask build-docs",
+            "cargo xtask check --full", "cargo xtask build-docs", "cargo xtask test a",
+            "cargo xtask test -p a", "cargo xtask test -- a", "cargo xtask test-one",
         ]);
         light(&["cargo nextest run --filterset=a"]);
         other(&[

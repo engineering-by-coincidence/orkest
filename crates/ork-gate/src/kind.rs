@@ -16,6 +16,7 @@ const KEYWORDS: &[&str] = &[
     "!", "do", "elif", "else", "if", "then", "until", "while", "{",
 ];
 /// Programs that run the command behind them, and their options that are followed by a value.
+/// `sudo` is left out: nobody who lets agents use the gate has let them do that.
 const WRAPPERS: &[&str] = &[
     "caffeinate", "corepack", "env", "gtimeout", "nice", "nohup", "time", "timeout",
 ];
@@ -36,11 +37,10 @@ const RUNNER_VALUES: &[&str] = &[
 ];
 const SHELLS: &[&str] = &["bash", "dash", "sh", "zsh"];
 
-/// Options of an interpreter that are followed by a value, and those that hold code.
+/// Options of an interpreter that are followed by a value.
 const INTERPRETER_VALUES: &[&str] = &[
     "--conditions", "--import", "--loader", "--require", "-C", "-W", "-X", "-r",
 ];
-const CODE: &[&str] = &["--eval", "--print", "-c", "-e", "-p", "-pe"];
 
 /// Options of a package manager that are followed by a value.
 pub(crate) const PACKAGE_VALUES: &[&str] = &[
@@ -116,11 +116,20 @@ fn unwrapped(words: &[String]) -> &[String] {
         if !WRAPPERS.contains(&name) {
             break;
         }
-        let rest = after_options(rest, WRAPPER_VALUES);
+        let command = after_options(rest, WRAPPER_VALUES);
+        if name == "env" && in_front(rest, command).iter().any(|it| is_split(it)) {
+            return &[];
+        }
         let has_duration = name.ends_with("timeout");
-        words = start(rest.get(usize::from(has_duration)..).unwrap_or_default());
+        words = start(command.get(usize::from(has_duration)..).unwrap_or_default());
     }
     words
+}
+
+/// `env -S` makes a whole command out of the text behind it, which nobody could judge.
+fn is_split(option: &str) -> bool {
+    let is_long = option.starts_with("--");
+    option.starts_with("--s") || !is_long && option.starts_with('-') && option.contains('S')
 }
 
 fn is_assignment(word: &str) -> bool {
@@ -138,7 +147,7 @@ fn script(words: &[String]) -> Option<&str> {
     let runs_a_script = |option: &String| {
         option
             .strip_prefix('-')
-            .is_some_and(|letters| !letters.starts_with('-') && letters.ends_with('c'))
+            .is_some_and(|letters| !letters.starts_with('-') && letters.contains('c'))
     };
     let position = arguments.iter().position(runs_a_script)?;
     let script = arguments.get(position + 1)?;
@@ -177,7 +186,7 @@ fn judged(words: &[String]) -> Kind {
         "bun" | "npm" | "pnpm" | "yarn" => package_manager(arguments),
         name if RUNNERS.contains(&name) => runner(arguments),
         name if name == "node" || name.starts_with("python") || SHELLS.contains(&name) => {
-            interpreter(words, arguments)
+            interpreter(name, words, arguments)
         }
         name => tools::tool(name, arguments).unwrap_or_else(|| tools::own_script(first, arguments)),
     }
@@ -199,12 +208,10 @@ fn runner(arguments: &[String]) -> Kind {
 }
 
 /// An interpreter with a script, a module or the test runner that is part of it.
-fn interpreter(words: &[String], arguments: &[String]) -> Kind {
+fn interpreter(name: &str, words: &[String], arguments: &[String]) -> Kind {
     let rest = after_options(arguments, INTERPRETER_VALUES);
-    let options = arguments
-        .get(..arguments.len() - rest.len())
-        .unwrap_or_default();
-    if script(words).is_some() || has(options, CODE) {
+    let options = in_front(arguments, rest);
+    if script(words).is_some() || holds_code(options, name) {
         Kind::Other
     } else if has(options, &["--test"]) {
         judge(arguments, true, false)
@@ -212,6 +219,27 @@ fn interpreter(words: &[String], arguments: &[String]) -> Kind {
         // A module has the name of its program, as in `python -m pytest`.
         judged(rest)
     }
+}
+
+/// True when one of the options holds code, or makes the interpreter read it from its input.
+fn holds_code(options: &[String], interpreter: &str) -> bool {
+    // The letters that do so, and those that take the rest of the word, as in `-Werror`.
+    let (code, with_value) = match interpreter {
+        "node" => ("ceip", ""),
+        name if name.starts_with("python") => ("ci", "WXm"),
+        _ => ("cs", ""),
+    };
+    let is_code = |option: &String| {
+        let short = option.strip_prefix('-');
+        short
+            .filter(|letters| !letters.starts_with('-'))
+            .is_some_and(|letters| {
+                let mut letters = letters.chars().take_while(|it| !with_value.contains(*it));
+                // A dash alone stands for the input.
+                option == "-" || letters.any(|letter| code.contains(letter))
+            })
+    };
+    has(options, &["--eval", "--interactive", "--print"]) || options.iter().any(is_code)
 }
 
 fn package_manager(arguments: &[String]) -> Kind {
@@ -222,7 +250,16 @@ fn package_manager(arguments: &[String]) -> Kind {
         // "yarn workspace NAME ..." names the package without a dash.
         "workspace" => package_manager(rest.get(1..).unwrap_or_default()),
         "foreach" => package_manager(after_options(rest, EACH_VALUES)),
-        "run" | "run-script" | "workspaces" => package_manager(rest),
+        "run" | "run-script" | "workspaces" => match after_options(rest, PACKAGE_VALUES) {
+            // Without a subcommand the program only shows its help, but a script of its name tests.
+            [name, options @ ..]
+                if name == "playwright" && options.iter().all(|it| it.starts_with('-')) =>
+            {
+                let test = [&["test".to_owned()], options].concat();
+                tools::tool(name, &test).unwrap_or(Kind::Other)
+            }
+            script => package_manager(script),
+        },
         "dlx" | "exec" | "x" => judged(after_options(rest, PACKAGE_VALUES)),
         "t" | "tst" => tools::package_script("test", rest),
         name => tools::tool(name, rest).unwrap_or_else(|| tools::package_script(name, rest)),
@@ -236,6 +273,12 @@ fn without_version(package: &str) -> &str {
         Some((name, version)) if !version.contains('/') => name,
         _ => package,
     }
+}
+
+/// The arguments that are in front of the last ones.
+fn in_front<'words>(arguments: &'words [String], last: &[String]) -> &'words [String] {
+    let count = arguments.len().saturating_sub(last.len());
+    arguments.get(..count).unwrap_or_default()
 }
 
 /// The arguments after any options in front, given those that take a value. An option is no value.
@@ -255,241 +298,4 @@ pub(crate) fn after_options<'words>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Kind, kind};
-
-    fn heavy(line: &str) -> Option<String> {
-        super::heavy(line, "ork")
-    }
-
-    #[test]
-    fn whole_runs_are_heavy() {
-        for line in [
-            "vitest",
-            "vitest run --coverage",
-            "./node_modules/.bin/vitest run",
-            "vitest run .",
-            "npx jest",
-            "npx jest -t 'renders'",
-            "node node_modules/jest/bin/jest.js",
-            "yarn vitest run",
-            "npx playwright test",
-            "playwright test --project chromium",
-            "pytest",
-            "pytest -v",
-            "python3 -m pytest -k name",
-            "python3 -m unittest discover -s tests",
-            "cargo test",
-            "cargo +nightly test --workspace -- --nocapture",
-            "cargo build --release",
-            "cargo test -v",
-            "jest -w 2",
-            "vitest --watch=false",
-            "python3.14 -m pytest",
-            "tsc --noEmit",
-            "tsc --build tsconfig.json",
-            "yarn tsc -p tsconfig.json",
-            "eslint .",
-            "eslint src",
-            "eslint 'src/**/*.ts'",
-            "eslint",
-            "vite build",
-            "next build",
-            "webpack",
-            "npx storybook build",
-        ] {
-            assert!(heavy(line).is_some(), "{line}");
-        }
-    }
-
-    #[test]
-    fn package_scripts_are_judged_by_name() {
-        for line in [
-            "yarn test",
-            "npm test",
-            "npm run build",
-            "yarn build:prod",
-            "pnpm check",
-            "corepack pnpm test",
-            "yarn --cwd packages/web test",
-            "yarn workspace @app/web test",
-            "pnpm --filter @app/web run lint",
-            "npm -w @app/web run build",
-            "npm run typecheck",
-            "npm run lint -- --fix",
-            "npm run build -w @app/web",
-        ] {
-            assert!(heavy(line).is_some(), "{line}");
-        }
-        for line in [
-            "yarn install",
-            "yarn start",
-            "yarn test:changed",
-            "npm run build:watch",
-            "npm run build -- -w",
-            "npm test -- src/a.test.ts",
-            "yarn workspace @app/web test src/a.test.ts",
-            "yarn",
-            "npm run",
-        ] {
-            assert_eq!(heavy(line), None, "{line}");
-        }
-    }
-
-    #[test]
-    fn a_run_that_names_its_files_is_not() {
-        for line in [
-            "vitest run src/a.test.ts",
-            "vitest related src/a.ts",
-            "vitest --changed",
-            "jest src/a",
-            "jest --findRelatedTests src/a.ts",
-            "playwright test login.spec.ts",
-            "pytest tests/test_a.py",
-            "python3 -m unittest tests.test_a",
-            "cargo test the_name",
-            "cargo test -p one",
-            "cargo build",
-            "eslint src/a.ts src/b.tsx",
-            "eslint locales/fr.json",
-            "jest --testPathPatterns=name",
-            "eslint --stdin --stdin-filename src/a.ts",
-            "tsc --noEmit src/a.ts",
-        ] {
-            assert_eq!(heavy(line), None, "{line}");
-        }
-        let files = "src/a.ts ".repeat(11);
-        assert!(heavy(&format!("eslint {files}")).is_some());
-        assert!(heavy(&format!("vitest related {files}")).is_some());
-    }
-
-    #[test]
-    fn files_that_only_the_shell_knows_are_taken_to_be_few() {
-        for line in [
-            "eslint $FILES",
-            "eslint --fix $(git diff --name-only)",
-            "eslint `cat list`",
-            "vitest run $FILE",
-        ] {
-            assert_eq!(heavy(line), None, "{line}");
-        }
-    }
-
-    #[test]
-    fn commands_that_never_end_or_only_inform_are_not() {
-        for line in [
-            "vite", "next dev", "vitest --watch", "vitest watch", "tsc --watch", "webpack serve",
-            "vitest --version", "jest --listTests", "playwright test --list", "playwright install",
-            "cargo test --help", "command -v vitest", "tsc --showConfig", "tsc -v",
-            "tsc -w -p tsconfig.json", "tsc -w src/a.ts", "rollup -w config.js",
-        ] {
-            assert_eq!(heavy(line), None, "{line}");
-        }
-    }
-
-    #[test]
-    fn the_command_is_found_inside_a_longer_line() {
-        for (line, found) in [
-            (
-                "cd pkg && CI=1 yarn test > log 2>&1; echo done",
-                "yarn test",
-            ),
-            ("bash -lc 'vitest run | tail'", "vitest run"),
-            (
-                "CI=1 time -p nice -n 5 timeout -k 5 600 npx vitest run",
-                "nice -n 5 timeout -k 5 600 npx vitest run",
-            ),
-            ("corepack pnpm test", "corepack pnpm test"),
-            ("if yarn lint; then echo ok; fi", "yarn lint"),
-            ("out=\"$(tsc --noEmit)\"", "tsc --noEmit"),
-            (
-                "CI=1 npx jest -t 'shows a name' 2>&1",
-                "npx jest -t 'shows a name'",
-            ),
-            ("eslint \"$ROOT\"/a.ts .", "eslint \"$ROOT\"/a.ts ."),
-            ("ork gate -- yarn test && yarn build", "yarn build"),
-        ] {
-            assert_eq!(heavy(line).as_deref(), Some(found), "{line}");
-        }
-    }
-
-    #[test]
-    fn the_gate_of_another_ork_does_not_count() {
-        let line = "cd web && ork gate --heavy -- yarn test";
-        assert_eq!(super::heavy(line, "ork2").as_deref(), Some("yarn test"));
-        let line = "timeout 60 ork gate -- timeout 50 yarn test";
-        assert_eq!(
-            super::heavy(line, "ork2").as_deref(),
-            Some("timeout 50 yarn test")
-        );
-        assert_eq!(super::heavy("ork2 gate -- yarn test", "ork2"), None);
-        assert_eq!(
-            super::heavy("ork gate -- vitest run a.test.ts", "ork2"),
-            None
-        );
-    }
-
-    #[test]
-    fn a_command_that_is_only_mentioned_is_not_heavy() {
-        for line in [
-            "ork gate -- yarn test",
-            "grep -r vitest .",
-            "cat jest.config.js",
-            "echo hi # yarn build",
-            "echo 'yarn build'",
-            "git commit -F - <<'END'\nyarn build\nEND",
-            "echo \"unclosed\nyarn test",
-            "which tsc",
-            "node tools/test.js",
-            "",
-        ] {
-            assert_eq!(heavy(line), None, "{line}");
-        }
-    }
-
-    fn kind_of(line: &str) -> Kind {
-        let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
-        kind(&words)
-    }
-
-    #[test]
-    fn smaller_checks_are_light() {
-        for line in [
-            "vitest run src/a.test.ts",
-            "yarn eslint src/a.ts",
-            "vitest list",
-            "oxlint .",
-            "npx prettier --check .",
-            "yarn docs:build",
-            "yarn test:changed",
-            "npm run lint -- src/a.ts",
-            "cargo clippy --workspace",
-            "cargo xtask test",
-            "python3 -m unittest tests.test_a",
-            "node --test",
-            "node --test tests/a.test.mjs",
-            "node scripts/build.mjs --production",
-            "node scripts/site.mjs typecheck",
-            "bash scripts/check.sh",
-            "./scripts/run-e2e.sh",
-            "env CI=1 ./check",
-            "ork gate -- ./check",
-        ] {
-            assert_eq!(kind_of(line), Kind::Light, "{line}");
-        }
-        assert_eq!(kind_of("time npx vitest run"), Kind::Heavy);
-    }
-
-    #[test]
-    fn what_is_no_check_or_never_ends_is_something_else() {
-        for line in [
-            "git push", "rm -rf build", "sh -c vitest", "bash -lc ./check.sh", "node -e test()",
-            "python3 -c test", "node server.js", "node", "test -e file", "/bin/rm build",
-            "scripts/check.sh --watch", "tsc -w src/a.ts", "yarn", "yarn install", "yarn dev:test",
-            "yarn test --watch", "vitest --watch", "vite", "playwright install", "cargo run",
-            "cargo install ripgrep", "ork gate -- git push", "",
-        ] {
-            assert_eq!(kind_of(line), Kind::Other, "{line}");
-        }
-    }
-}
+mod tests;

@@ -20,20 +20,21 @@ impl Log {
             .map_or(0, |elapsed| elapsed.as_secs());
         // Names sort by age. Only the holder of the gate creates one, so they do not collide.
         let path = directory.join(format!("{seconds:012}-{}.log", std::process::id()));
-        let file = File::create(&path)?;
+        // This comes first. The new one sorts before the others when the clock was set back.
         prune(directory);
+        let file = File::create(&path)?;
         Ok(Self { path, file })
     }
 }
 
-/// A log that cannot be removed now is tried again on the next run.
+/// Makes room for one more. A log that cannot be removed now is tried again on the next run.
 fn prune(directory: &Path) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort_unstable();
-    let excess = paths.len().saturating_sub(KEPT);
+    let excess = (paths.len() + 1).saturating_sub(KEPT);
     for path in paths.iter().take(excess) {
         let _ = fs::remove_file(path);
     }
