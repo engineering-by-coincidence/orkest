@@ -63,11 +63,11 @@ Seen in interactive sessions, with a stand-in for the model.
 | The user refuses it                                        | `Interrupt`. For a sub-agent, none                            |
 | The agent asks a question, which it can in the Plan mode   | `PreToolUse` for the tool `request_user_input`                |
 | The user answers it                                        | `PostToolUse`                                                 |
-| `/compact`                                                 | `PreCompact` and `PostCompact`                                |
+| `/compact`                                                 | `PreCompact`, `PostCompact`, and in 0.180.0 `SessionStart`    |
 | `/new`, `/clear`, or its window is closed or killed        | `SessionEnd`, about 60 seconds later                          |
 
-- The `source` of `SessionStart` is `startup`, `clear` or `resume`. After a resume the
-  `session_id` is the old one, otherwise it is new.
+- The `source` of `SessionStart` is `startup`, `clear`, `resume`, or (in 0.180.0) `compact`. After
+  a resume or `/compact` the `session_id` is the old one, otherwise it is new.
 - Every event has `session_id`, `cwd` and `transcript_path`, and all but `SessionEnd` have `model`.
 - Hook events send no effort. When `UserPromptSubmit` runs, the file at `transcript_path` already has a
   `turn_context` line near its end (`{"type":"turn_context","payload":{"model":"…","effort":"high",…}}`)

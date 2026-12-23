@@ -46,21 +46,11 @@ pub enum PaceNote {
     ExpiresUnused(u8),
 }
 
-/// The slice of an account's reading that applies to one model, free of account names and paths.
-#[derive(Clone, Debug, Serialize)]
+/// The quota windows of an account's reading that count for one model.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ForModel {
     pub read: u64,
     pub windows: Vec<ModelWindow>,
-    pub credits: Option<ModelCredits>,
-}
-
-/// Credit balance carried on `ork.quota`, without breakdown parts or spending totals.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ModelCredits {
-    pub left: Option<f64>,
-    pub currency: Option<String>,
-    pub unlimited: bool,
-    pub resets: Option<u64>,
 }
 
 /// One quota window that counts for a model.
@@ -190,19 +180,7 @@ impl Reading {
             })
             .collect();
         windows.sort_by_key(|window| window.minutes.unwrap_or(u32::MAX));
-        if windows.is_empty() && self.credits.is_none() {
-            return None;
-        }
-        Some(ForModel {
-            read,
-            windows,
-            credits: self.credits.as_ref().map(|credits| ModelCredits {
-                left: credits.left,
-                currency: credits.currency.clone(),
-                unlimited: credits.unlimited,
-                resets: credits.resets,
-            }),
-        })
+        (!windows.is_empty()).then_some(ForModel { read, windows })
     }
 }
 

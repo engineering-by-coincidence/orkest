@@ -162,10 +162,11 @@ fn a_fresh_reading_on_file_sets_ork_quota_without_calling_any_cli() {
 }
 
 #[test]
-fn ork_quota_label_omits_parts_spending_and_banked_resets() {
+fn ork_quota_holds_windows_alone_and_is_absent_or_removed_when_only_credits_apply() {
     let sandbox = Sandbox::new();
     let core = StandInCore::start(&sandbox);
     core.add_own_terminal("t1", Path::new("/"));
+    core.add_own_terminal("t2", Path::new("/"));
 
     codex(
         &sandbox,
@@ -186,25 +187,29 @@ fn ork_quota_label_omits_parts_spending_and_banked_resets() {
             json!([{"name": "Bonus", "left": 42.5, "expires": null}]);
     });
 
-    let codex_prompt = event(
-        "UserPromptSubmit",
-        "cx-quota",
-        json!({ "model": "gpt-5.4" }),
-    );
-    send_in(&sandbox, &core, "t1", "codex", &codex_prompt);
+    let codex_prompt = |id: &str| event("UserPromptSubmit", id, json!({ "model": "gpt-5.4" }));
+    send_in(&sandbox, &core, "t1", "codex", &codex_prompt("cx-quota"));
 
     let quota_text = core.labels("t1").get("ork.quota").cloned().unwrap();
-    for forbidden in ["parts", "spent", "spent_month", "banked_resets", "Bonus"] {
+    for word in ["credits", "42.5", "parts", "spent", "banked_resets"] {
         assert!(
-            !quota_text.contains(forbidden),
-            "unexpected `{forbidden}` in ork.quota: {quota_text}"
+            !quota_text.contains(word),
+            "unexpected `{word}`: {quota_text}"
         );
     }
     let quota_json: Value = serde_json::from_str(&quota_text).unwrap();
     assert_eq!(
-        quota_json["credits"],
-        json!({"left": 42.5, "currency": null, "unlimited": false, "resets": null})
+        (quota_json.get("credits"), &quota_json["windows"][0]["left"]),
+        (None, &json!(75.0))
     );
+
+    change_saved(&sandbox, |saved| {
+        saved[0]["usage"]["pools"][0]["name"] = json!("GPT-5.3-Codex-Spark");
+    });
+    send_in(&sandbox, &core, "t2", "codex", &codex_prompt("cx-credits"));
+    assert!(!core.labels("t2").contains_key("ork.quota"));
+    send_in(&sandbox, &core, "t1", "codex", &codex_prompt("cx-quota"));
+    assert!(!core.labels("t1").contains_key("ork.quota"));
 }
 
 #[test]

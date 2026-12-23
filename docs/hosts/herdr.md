@@ -49,8 +49,8 @@ machines to the desktop application, so labels must stand on their own without l
 
 A value that is unknown is removed by sending `""`. `ork` compares the desired map against the
 labels the terminal already carries and sends only the keys that differ, omitting `terminal.label`
-altogether when nothing changed. Non-`ork` labels on the terminal are untouched. A file path or an
-account identifier never appears on a label.
+altogether when nothing changed. Non-`ork` labels on the terminal are untouched. A file path, an
+account identifier or a credit balance never appears on a label.
 
 ### `ork.quota`
 
@@ -61,12 +61,12 @@ regardless of case (`Fable` for `claude-fable-5`, `Gemini Models` for `gemini-4-
 the shortest window to the longest, with the field names and units of `ork quota --json`:
 
 ```json
-{"read":1798051628,"windows":[{"name":"5h","minutes":300,"left":15.0,"resets":1798060000},{"pool":"Fable","name":"weekly","minutes":10080,"left":37.0,"resets":1798200000}],"credits":null}
+{"read":1798051628,"windows":[{"name":"5h","minutes":300,"left":15.0,"resets":1798060000},{"pool":"Fable","name":"weekly","minutes":10080,"left":37.0,"resets":1798200000}]}
 ```
 
-Windows of an unnamed pool omit `"pool"`; `"credits"` holds `left`, `currency`, `unlimited` and
-`resets` (or `null`), omitting `parts`, spending totals and `banked_resets`. When no reading is on
-file (or no pool or credit balance applies), `ork.quota` is absent.
+Windows of an unnamed pool omit `"pool"`, and credit balances and spending totals are omitted. When
+no reading is on file or no window counts for the model, `ork.quota` is absent (and any earlier one
+is removed).
 
 While a session in Herdr is working and its account's reading is missing or at least ten minutes
 old, a hook starts at most one detached background process (`setsid`, no standard input or output,

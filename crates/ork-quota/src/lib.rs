@@ -11,9 +11,7 @@ use ork_harness::usage::Usage;
 use ork_home::{create_private, replace};
 use serde::{Deserialize, Serialize};
 
-pub use reading::{
-    Exhausted, ForModel, ModelCredits, ModelWindow, PaceNote, Pool, Reading, Window, pace,
-};
+pub use reading::{Exhausted, ForModel, ModelWindow, PaceNote, Pool, Reading, Window, pace};
 pub use refresh::SESSION_REFRESH_AGE;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

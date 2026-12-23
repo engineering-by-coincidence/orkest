@@ -129,30 +129,6 @@ export function remoteUsage(labels = {}, now = Date.now()) {
     warning ||= chosen.left <= 15;
   }
 
-  if (parts.length === 0 && data.credits && typeof data.credits === "object") {
-    const credit = creditLabels(data.credits);
-    if (credit.hasCredits) {
-      const label = (stale ? "Stale · " : "") + credit.text;
-      return {
-        remoteSnapshot: {
-          raw,
-          session,
-          harness,
-          model,
-          validUntil,
-          staleAt: stale ? null : staleAt,
-        },
-        label,
-        warning: warning || credit.depleted,
-        hint: [
-          `Remote · ${model || harnessLabel(harness)}`,
-          label,
-          `Recorded ${formatRelativeAge(readMs, now)}`,
-        ].join("\n"),
-      };
-    }
-  }
-
   if (parts.length === 0) return unavailableRemote("Remote label has no valid quota windows.");
   const label = usageLabel(parts, stale);
   return {
