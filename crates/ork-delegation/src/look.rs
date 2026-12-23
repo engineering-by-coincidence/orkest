@@ -12,8 +12,9 @@ use crate::{ADDITION, LOG, PAUSE, RunError, Runs, is_going_on};
 const TURN: &str = "addition.lock";
 
 impl Runs {
-    /// Passes on the log of a run, and what is added to it until the run has ended.
-    pub fn follow(&self, id: u32, mut show: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
+    /// Passes on the log of a run, and what is added to it until the run has ended or `show` says
+    /// that nobody looks any more.
+    pub fn follow(&self, id: u32, mut show: impl FnMut(&[u8]) -> bool) -> io::Result<()> {
         let directory = self.path(id);
         let path = directory.join(LOG);
         let mut log = File::open(&path).map_err(|error| at(&path, &error))?;
@@ -22,8 +23,7 @@ impl Runs {
             let is_going_on = is_going_on(&directory);
             let mut news = Vec::new();
             log.read_to_end(&mut news)?;
-            show(&news)?;
-            if !is_going_on {
+            if !show(&news) || !is_going_on {
                 return Ok(());
             }
             thread::sleep(PAUSE);

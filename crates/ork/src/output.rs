@@ -33,7 +33,7 @@ pub(crate) fn emit<Report: Serialize + Display>(
     format: Format,
 ) -> Result<(), Error> {
     match format {
-        Format::Text => writeln!(io::stdout().lock(), "{report}")?,
+        Format::Text => writeln!(io::stdout().lock(), "{}", plain(report))?,
         Format::Json => json(report)?,
     }
     Ok(())
@@ -45,9 +45,9 @@ pub(crate) fn emit<Report: Serialize + Display>(
     reason = "this module is where reports reach the terminal"
 )]
 pub(crate) fn json(value: &impl Serialize) -> Result<(), Error> {
-    let mut stdout = io::stdout().lock();
-    serde_json::to_writer_pretty(&mut stdout, value)?;
-    writeln!(stdout)?;
+    // If this fails, half of it would be worse than nothing.
+    let text = serde_json::to_string_pretty(value)?;
+    writeln!(io::stdout().lock(), "{text}")?;
     Ok(())
 }
 
@@ -89,8 +89,11 @@ fn place(stream: &impl AsFd) -> Option<(u64, u64)> {
     reason = "this module is where texts reach the terminal"
 )]
 pub(crate) fn passage(text: &[u8]) -> io::Result<()> {
+    let mut text = text.to_vec();
+    // These are bytes, because a letter can end in the next part.
+    text.retain(|byte| !byte.is_ascii_control() || matches!(byte, b'\n' | b'\t'));
     let mut stdout = io::stdout().lock();
-    stdout.write_all(text)?;
+    stdout.write_all(&text)?;
     stdout.flush()
 }
 
@@ -100,7 +103,7 @@ pub(crate) fn passage(text: &[u8]) -> io::Result<()> {
     reason = "this module is where notes reach the terminal"
 )]
 pub(crate) fn note(text: &str) {
-    let _ = writeln!(io::stderr().lock(), "{text}");
+    let _ = writeln!(io::stderr().lock(), "{}", plain(text));
 }
 
 /// Writes a failure to standard error. If that fails too there is nowhere left to report it.
@@ -109,5 +112,12 @@ pub(crate) fn note(text: &str) {
     reason = "this module is where failures reach the terminal"
 )]
 pub(crate) fn failure(error: &Error) {
-    let _ = writeln!(io::stderr().lock(), "error: {error}");
+    let _ = writeln!(io::stderr().lock(), "error: {}", plain(error));
+}
+
+/// The text without the characters that command a terminal. A name or an answer can hold some.
+fn plain(text: impl Display) -> String {
+    let mut text = text.to_string();
+    text.retain(|letter| !letter.is_control() || matches!(letter, '\n' | '\t'));
+    text
 }

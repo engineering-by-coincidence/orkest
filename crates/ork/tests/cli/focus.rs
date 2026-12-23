@@ -113,7 +113,8 @@ fn the_inner_one_speaks_when_a_harness_was_started_from_another() {
 fn a_text_that_cannot_be_set_is_refused_with_the_reason() {
     let sandbox = Sandbox::new();
     let run = sandbox.ork(&["focus", "fixing the parser"]);
-    let reason = "error: this is for the agent of a session, and none started this command\n";
+    let reason = "error: only the agent of a session can do this, and this command does not come from \
+                  one\n";
     assert_eq!((run.code, run.stderr.as_str()), (Some(1), reason));
 
     let run = focus(&sandbox, ID, "fixing the parser");

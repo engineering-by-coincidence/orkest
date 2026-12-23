@@ -49,7 +49,7 @@ The prompt goes to standard input, which has no limit on its length.
 | ----------- | ----------------------------------- | -------------------------- |
 | Claude Code | `--effort E`                        | A warning, and the default |
 | Codex       | `-c model_reasoning_effort="E"`     | Refused                    |
-| Antigravity | The end of the id, as in the list   | Refused                    |
+| Antigravity | The end of the id, or `--effort E`  | Refused                    |
 | OpenCode    | `provider/model#E`, not in the list | Refused                    |
 
 ## What comes back
