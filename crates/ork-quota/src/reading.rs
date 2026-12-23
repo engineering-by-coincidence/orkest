@@ -17,6 +17,7 @@ pub struct Reading {
     pub problem: Option<String>,
     pub pools: Vec<Pool>,
     pub credits: Option<Credits>,
+    pub banked_resets: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -50,7 +51,16 @@ pub enum PaceNote {
 pub struct ForModel {
     pub read: u64,
     pub windows: Vec<ModelWindow>,
-    pub credits: Option<Credits>,
+    pub credits: Option<ModelCredits>,
+}
+
+/// Credit balance carried on `ork.quota`, without breakdown parts or spending totals.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ModelCredits {
+    pub left: Option<f64>,
+    pub currency: Option<String>,
+    pub unlimited: bool,
+    pub resets: Option<u64>,
 }
 
 /// One quota window that counts for a model.
@@ -72,6 +82,7 @@ impl From<&Saved> for Reading {
             read: saved.read,
             problem: saved.problem.clone(),
             credits: saved.usage.credits.clone(),
+            banked_resets: saved.usage.banked_resets,
             pools: saved
                 .usage
                 .pools
@@ -185,7 +196,12 @@ impl Reading {
         Some(ForModel {
             read,
             windows,
-            credits: self.credits.clone(),
+            credits: self.credits.as_ref().map(|credits| ModelCredits {
+                left: credits.left,
+                currency: credits.currency.clone(),
+                unlimited: credits.unlimited,
+                resets: credits.resets,
+            }),
         })
     }
 }

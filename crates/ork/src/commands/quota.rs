@@ -286,11 +286,19 @@ fn rows(reading: &Reading, now: u64) -> Vec<[String; 6]> {
         }
     }
     if let Some(credits) = &reading.credits {
+        credit_rows(name, credits, now, &mut rows);
+    }
+    if let Some(count) = reading.banked_resets.filter(|count| *count > 0) {
+        let noun = if count == 1 {
+            "banked reset"
+        } else {
+            "banked resets"
+        };
         rows.push([
             name.clone(),
-            "credits".to_owned(),
-            credit_left(credits),
-            reset(credits.resets, now),
+            format!("{count} {noun}"),
+            String::new(),
+            String::new(),
             String::new(),
             String::new(),
         ]);
@@ -346,6 +354,41 @@ fn window_row(
     ]
 }
 
+fn credit_rows(account: &str, credits: &Credits, now: u64, rows: &mut Vec<[String; 6]>) {
+    let currency = credits.currency.as_deref();
+    let spent = credits.spent_month.map_or_else(String::new, |amount| {
+        format!("{} spent this month", credit_amount(amount, currency))
+    });
+    rows.push([
+        account.to_owned(),
+        "credits".to_owned(),
+        credit_left(credits),
+        reset(credits.resets, now),
+        spent,
+        String::new(),
+    ]);
+    for part in &credits.parts {
+        if part.left > 0.0 {
+            rows.push([
+                account.to_owned(),
+                part.name.clone(),
+                format!("{} left", credit_amount(part.left, currency)),
+                expires(part.expires, now),
+                String::new(),
+                String::new(),
+            ]);
+        }
+    }
+}
+
+fn credit_amount(amount: f64, currency: Option<&str>) -> String {
+    match currency {
+        Some("USD") => format!("${amount:.2}"),
+        Some(currency) => format!("{amount:.2} {currency}"),
+        None => format!("{amount:.2}"),
+    }
+}
+
 fn credit_left(credits: &Credits) -> String {
     if credits.unlimited {
         return "unlimited".to_owned();
@@ -353,11 +396,17 @@ fn credit_left(credits: &Credits) -> String {
     let Some(left) = credits.left else {
         return "unknown".to_owned();
     };
-    match credits.currency.as_deref() {
-        Some("USD") => format!("${left:.2} left"),
-        Some(currency) => format!("{left:.2} {currency} left"),
-        None => format!("{left:.2} left"),
-    }
+    format!("{} left", credit_amount(left, credits.currency.as_deref()))
+}
+
+fn expires(time: Option<u64>, now: u64) -> String {
+    time.map_or_else(String::new, |time| {
+        if time <= now {
+            "expired".to_owned()
+        } else {
+            format!("expires in {}", age(time - now))
+        }
+    })
 }
 
 fn reset(time: Option<u64>, now: u64) -> String {

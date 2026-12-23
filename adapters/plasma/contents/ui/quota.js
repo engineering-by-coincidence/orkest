@@ -1,214 +1,426 @@
-// Pure quota model for the Plasma 6 widget (Qt 6 QJSEngine and Node.js compatible).
-// Rules: shortNames (CL/CD/C<X>, CX, AG, KI, OR); levels (<=0.5 out or awaiting when resets <= now, <20 low,
-// <50 mid, >=50 ok); unnamed parent pool + named sub-pools; windows sorted shortest first; 5-tier pool order.
-
-function shellQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
-function buildCommand(orkPath, mode) {
-    const base = shellQuote(orkPath || "ork") + " quota --json";
-    return mode === "cached" ? base + " --cached" : (mode === "refresh" ? base + " --refresh" : base);
-}
-
-function nextQueuedMode(queued, incoming) {
-    const rank = function(m) { return m === "refresh" ? 2 : (m === "due" ? 1 : 0); };
-    return (!queued || rank(incoming) > rank(queued)) ? incoming : queued;
-}
-
-function shouldRefreshOnOpen(lastDueSec, accounts, nowSec, intervalSec) {
-    if (!lastDueSec || nowSec - lastDueSec >= intervalSec) return true;
-    if (nowSec - lastDueSec < 60) return false;
-    const reads = (accounts || []).map(function(a) { return a.read; }).filter(Boolean);
-    return reads.length === 0 || (nowSec - Math.min.apply(null, reads)) >= intervalSec;
-}
+// Pure quota report normalization, credit formatting and 5-tier pool ranking for Plasma 6.
+// Compatible with both Qt 6 QJSEngine and Node.js CommonJS tests.
 
 function levelFor(pct, awaiting) {
-    return pct <= 0.5 ? (awaiting ? "awaiting" : "out") : (pct < 20 ? "low" : (pct < 50 ? "mid" : "ok"));
+    if (pct <= 0.5) {
+        return awaiting ? "awaiting" : "out";
+    }
+    if (pct < 20) {
+        return "low";
+    }
+    return pct < 50 ? "mid" : "ok";
 }
 
-function profileSuffix(name, prefix, path, dot) {
+function profileSuffix(name, prefix, accountPath, dotPrefix) {
     if (name && name.indexOf(prefix + " ") === 0) {
         const rest = name.slice(prefix.length + 1).trim();
-        if (rest) return rest;
+        if (rest) {
+            return rest;
+        }
     }
-    const last = String(path || "").split("/").pop() || "";
-    return last.indexOf(dot) === 0 && last.length > dot.length ? last.slice(dot.length) : null;
+    const lastSegment = String(accountPath || "").split("/").pop() || "";
+    if (lastSegment.indexOf(dotPrefix) === 0 && lastSegment.length > dotPrefix.length) {
+        return lastSegment.slice(dotPrefix.length);
+    }
+    return null;
 }
 
 function shortNames(accounts) {
-    const claudeCount = accounts.filter(function(a) { return a.harness === "claude-code"; }).length;
+    const claudeCount = accounts.filter((account) => account.harness === "claude-code").length;
     const used = {};
-    return accounts.map(function(acc) {
-        const name = String(acc.name || "");
+
+    return accounts.map((account) => {
+        const name = String(account.name || "");
+        const prefixed = {
+            "claude-code": ["Claude Code", ".claude-", "C", claudeCount > 1 ? "CD" : "CL"],
+            codex: ["Codex", ".codex-", "X", "CX"],
+            antigravity: ["Antigravity", ".antigravity-", "A", "AG"]
+        }[account.harness];
         let base = "AI";
-        if (acc.harness === "claude-code") {
-            const s = profileSuffix(name, "Claude Code", acc.account, ".claude-");
-            base = s ? "C" + s.charAt(0).toUpperCase() : (claudeCount > 1 ? "CD" : "CL");
-        } else if (acc.harness === "codex") {
-            const s = profileSuffix(name, "Codex", acc.account, ".codex-");
-            base = s ? "X" + s.charAt(0).toUpperCase() : "CX";
-        } else if (acc.harness === "antigravity") {
-            const s = profileSuffix(name, "Antigravity", acc.account, ".antigravity-");
-            base = s ? "A" + s.charAt(0).toUpperCase() : "AG";
-        } else if (acc.harness === "kiro") base = "KI";
-        else if (acc.harness === "opencode") base = name.toLowerCase().indexOf("openrouter") >= 0 ? "OR" : "OC";
-        else { const clean = name.toUpperCase().replace(/[^A-Z0-9]/g, ""); if (clean.length >= 2) base = clean.slice(0, 2); }
-        let c = base, n = 2;
-        while (used[c]) { c = base + n; n += 1; }
-        used[c] = true; return c;
+        if (prefixed) {
+            const suffix = profileSuffix(name, prefixed[0], account.account, prefixed[1]);
+            base = suffix ? prefixed[2] + suffix.charAt(0).toUpperCase() : prefixed[3];
+        } else if (account.harness === "kiro") {
+            base = "KI";
+        } else if (account.harness === "opencode") {
+            base = name.toLowerCase().indexOf("openrouter") >= 0 ? "OR" : "OC";
+        } else {
+            const alphanumeric = name.toUpperCase().replace(/[^A-Z0-9]/g, "");
+            if (alphanumeric.length >= 2) {
+                base = alphanumeric.slice(0, 2);
+            }
+        }
+
+        let candidate = base;
+        let nextNumber = 2;
+        while (used[candidate]) {
+            candidate = base + nextNumber;
+            nextNumber += 1;
+        }
+        used[candidate] = true;
+        return candidate;
     });
 }
 
-function groupDigits(s) { return s.replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+function groupDigits(digits) {
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function formatMoney(amount, currency) {
+    if (currency === "USD") {
+        if (amount > 0 && amount < 0.01) {
+            return "<$0.01";
+        }
+        const parts = amount.toFixed(2).split(".");
+        return "$" + groupDigits(parts[0]) + "." + parts[1];
+    }
+    return currency ? amount.toFixed(2) + " " + currency : amount.toFixed(2) + " cr";
+}
 
 function formatCredits(raw) {
-    if (!raw || (!raw.unlimited && raw.left === null)) return null;
-    const bal = raw.left === null || raw.left === undefined ? 0 : Number(raw.left);
-    if (!raw.unlimited && !Number.isFinite(bal)) return null;
-    const usable = Boolean(raw.unlimited) || bal > 0;
-    let text;
-    if (raw.unlimited) text = "∞ cr";
-    else if (raw.currency === "USD") {
-        if (bal > 0 && bal < 0.01) text = "<$0.01";
-        else { const p = bal.toFixed(2).split("."); text = "$" + groupDigits(p[0]) + "." + p[1]; }
-    } else if (bal > 0 && bal < 0.01) text = "<0.01 cr";
-    else {
-        const p = (Math.floor(bal * 100) / 100).toFixed(2).replace(/\.?0+$/, "").split(".");
-        text = groupDigits(p[0]) + (p[1] ? "." + p[1] : "") + " cr";
+    if (!raw || (!raw.unlimited && raw.left === null)) {
+        return null;
     }
-    return { text: text, level: usable ? "ok" : "out", usable: usable, resets: raw.resets || null };
+    const balance = raw.left === null || raw.left === undefined ? 0 : Number(raw.left);
+    if (!raw.unlimited && !Number.isFinite(balance)) {
+        return null;
+    }
+    const usable = Boolean(raw.unlimited) || balance > 0;
+    let text = "";
+    if (raw.unlimited) {
+        text = "∞ cr";
+    } else if (raw.currency === "USD") {
+        text = formatMoney(balance, "USD");
+    } else if (balance > 0 && balance < 0.01) {
+        text = "<0.01 cr";
+    } else {
+        const parts = (Math.floor(balance * 100) / 100).toFixed(2).replace(/\.?0+$/, "").split(".");
+        text = groupDigits(parts[0]) + (parts[1] ? "." + parts[1] : "") + " cr";
+    }
+    return { text, level: usable ? "ok" : "out", usable, resets: raw.resets || null };
 }
 
-function shortPoolName(raw) {
-    const t = String(raw || "").trim();
-    return /^gemini/i.test(t) ? "Gemini" : (/claude.*gpt/i.test(t) ? "Claude & GPT" : t.replace(/\s+models?$/i, ""));
+function formatPartExpiry(expiresSec, nowSec) {
+    if (!Number.isFinite(expiresSec)) {
+        return "";
+    }
+    const remaining = Math.floor(expiresSec - nowSec);
+    if (remaining <= 0) {
+        return " · expired";
+    }
+    if (remaining >= 86400) {
+        return " · expires in " + Math.floor(remaining / 86400) + "d";
+    }
+    if (remaining >= 3600) {
+        return " · expires in " + Math.floor(remaining / 3600) + "h";
+    }
+    if (remaining >= 60) {
+        return " · expires in " + Math.floor(remaining / 60) + "m";
+    }
+    return " · expires in " + remaining + "s";
 }
 
-function durationLabel(m) {
-    if (!m || m <= 0) return "limit";
-    return m === 10080 ? "wk" : (m % 1440 === 0 ? (m / 1440) + "d" : (m % 60 === 0 ? (m / 60) + "h" : m + "m"));
+function accountDetails(raw, nowSec, stale) {
+    const details = [];
+    const credits = raw.credits;
+    if (credits) {
+        const spentItems = [];
+        if (Number.isFinite(credits.spent_month) && credits.spent_month >= 0) {
+            spentItems.push(formatMoney(credits.spent_month, credits.currency) + " this month");
+        }
+        if (Number.isFinite(credits.spent) && credits.spent >= 0) {
+            spentItems.push(formatMoney(credits.spent, credits.currency) + " total");
+        }
+        if (spentItems.length > 0) {
+            details.push("Spent: " + spentItems.join(" · "));
+        }
+        const parts = Array.isArray(credits.parts) ? credits.parts : [];
+        for (const part of parts) {
+            if (!part || !Number.isFinite(part.left) || part.left <= 0) {
+                continue;
+            }
+            const prefix = credits.currency === "USD" ? "$" : "";
+            const unit = credits.currency && credits.currency !== "USD" ? " " + credits.currency : "";
+            const amount = prefix + part.left.toFixed(2) + unit + " left";
+            details.push(part.name + ": " + amount + formatPartExpiry(part.expires, nowSec));
+        }
+    }
+    if (Number.isInteger(raw.banked_resets) && raw.banked_resets > 0) {
+        const staleSuffix = stale ? " (last reported)" : "";
+        details.push("Banked resets: " + raw.banked_resets + " available" + staleSuffix);
+    }
+    return details;
 }
 
-function windowTitle(name, m) {
-    if (m === 300 || name === "5h") return "5-hour";
-    if (m === 10080 || name === "weekly") return "weekly";
-    if (m === 1440) return "daily";
-    return (m > 0 && m < 1440 && m % 60 === 0) ? (m / 60) + "-hour" : (name || "window");
+function shortPoolName(rawName) {
+    const trimmed = String(rawName || "").trim();
+    if (/^gemini/i.test(trimmed)) {
+        return "Gemini";
+    }
+    if (/claude.*gpt/i.test(trimmed)) {
+        return "Claude & GPT";
+    }
+    return trimmed.replace(/\s+models?$/i, "");
 }
 
-function paceNote(pct, pace, mins, resets, read, now, awaiting) {
-    if (pct <= 0.5 || awaiting || pace === null || pace === undefined) return "";
-    if (pace <= -10) return "Runs out early at this pace";
-    if (pace < 15 || !mins || mins < 1440 || !resets || !read) return "";
-    const dur = mins * 60;
-    if (Math.min(dur, Math.max(0, resets - now)) * 5 >= dur) return "";
-    const elapsed = dur - Math.min(dur, Math.max(0, resets - read));
-    if (elapsed <= 0) return "";
-    return Math.round(Math.min(100, Math.max(0, 100 - Math.min(100, Math.max(0, 100 - pct)) * (dur / elapsed)))) + "% will expire unused";
+function durationLabel(minutes) {
+    if (!minutes || minutes <= 0) {
+        return "limit";
+    }
+    if (minutes === 10080) {
+        return "wk";
+    }
+    if (minutes % 1440 === 0) {
+        return (minutes / 1440) + "d";
+    }
+    return minutes % 60 === 0 ? (minutes / 60) + "h" : minutes + "m";
+}
+
+function windowTitle(name, minutes) {
+    if (minutes === 300 || name === "5h") {
+        return "5-hour";
+    }
+    if (minutes === 10080 || name === "weekly") {
+        return "weekly";
+    }
+    if (minutes === 1440) {
+        return "daily";
+    }
+    if (minutes > 0 && minutes < 1440 && minutes % 60 === 0) {
+        return (minutes / 60) + "-hour";
+    }
+    return name || "window";
+}
+
+function paceNote(pct, pace, minutes, resets, read, nowSec, awaiting) {
+    if (pct <= 0.5 || awaiting || pace === null || pace === undefined) {
+        return "";
+    }
+    if (pace <= -10) {
+        return "Runs out early at this pace";
+    }
+    if (pace < 15 || !minutes || minutes < 1440 || !resets || !read) {
+        return "";
+    }
+    const duration = minutes * 60;
+    if (Math.min(duration, Math.max(0, resets - nowSec)) * 5 >= duration) {
+        return "";
+    }
+    const elapsed = duration - Math.min(duration, Math.max(0, resets - read));
+    if (elapsed <= 0) {
+        return "";
+    }
+    const usedPct = Math.min(100, Math.max(0, 100 - pct));
+    return Math.round(Math.min(100, Math.max(0, 100 - usedPct * (duration / elapsed)))) + "% will expire unused";
 }
 
 function parseReport(input, nowSec) {
     const raw = typeof input === "string" ? JSON.parse(input) : input;
-    if (!raw || typeof raw !== "object" || !Array.isArray(raw.accounts)) throw new Error("Unsupported quota response");
+    if (!raw || typeof raw !== "object" || !Array.isArray(raw.accounts)) {
+        throw new Error("Unsupported quota response");
+    }
     const now = Number.isFinite(nowSec) ? nowSec : Math.floor(Date.now() / 1000);
-    const shorts = shortNames(raw.accounts);
-    const accounts = raw.accounts.map(function(acc, i) { return normalizeAccount(acc, shorts[i], now); });
+    const assignedNames = shortNames(raw.accounts);
+    const accounts = raw.accounts.map((account, index) => normalizeAccount(account, assignedNames[index], now));
     return { now: now, accounts: accounts, lanes: orderPools(accounts, now) };
 }
 
-function normalizeAccount(raw, shortName, now) {
-    const stale = Boolean(raw.problem), oldFailed = Boolean(stale && raw.read && (now - raw.read > 3600));
-    const credits = formatCredits(raw.credits), isBalance = raw.harness === "kiro" || raw.harness === "opencode";
-    const pools = (Array.isArray(raw.pools) ? raw.pools : []).slice().sort(function(a, b) {
-        return (a.name === null) === (b.name === null) ? 0 : (a.name === null ? -1 : 1);
-    });
-    const hasParent = pools.some(function(p) { return p.name === null && Array.isArray(p.windows) && p.windows.length > 0; });
+function preparePoolWindows(pools, rawRead, oldFailed, nowSec) {
     const poolWins = [];
-    for (let i = 0; i < pools.length; i++) {
-        const p = pools[i];
-        const sorted = (Array.isArray(p.windows) ? p.windows : []).slice().sort(function(a, b) { return (a.minutes || 1e9) - (b.minutes || 1e9); });
-        const verified = !oldFailed && !sorted.some(function(w) { return w.resets && w.resets <= now; });
-        const prep = sorted.map(function(w) {
-            const pct = Math.min(100, Math.max(0, Number(w.left) || 0)), awaiting = Boolean(w.resets && w.resets <= now);
-            const exh = pct <= 0.5 && !awaiting, leftSec = w.resets ? w.resets - now : 0;
-            const exp = Boolean(verified && !exh && !awaiting && w.minutes >= 1440 && pct >= 5 && leftSec > 0 && leftSec <= w.minutes * 12);
-            const pace = (w.pace !== null && w.pace !== undefined) ? w.pace : (w.minutes >= 1440 && w.resets && raw.read
-                ? pct - (Math.min(w.minutes * 60, Math.max(0, w.resets - raw.read)) / (w.minutes * 60) * 100) : null);
-            return { poolName: p.name, name: w.name, minutes: w.minutes || null, pct: pct, resets: awaiting ? null : (w.resets || null), awaitingRefresh: awaiting, exhausted: exh, expiring: exp, pace: pace, paceNote: paceNote(pct, pace, w.minutes, w.resets, raw.read, now, awaiting) };
+    for (const pool of pools) {
+        const rawWindows = Array.isArray(pool.windows) ? pool.windows : [];
+        const sorted = rawWindows.slice().sort((first, second) => (first.minutes || 1e9) - (second.minutes || 1e9));
+        const verified = !oldFailed && !sorted.some((win) => Boolean(win.resets && win.resets <= nowSec));
+        const prepared = sorted.map((win) => {
+            const pct = Math.min(100, Math.max(0, Number(win.left) || 0));
+            const awaiting = Boolean(win.resets && win.resets <= nowSec);
+            const exhausted = pct <= 0.5 && !awaiting;
+            const leftSec = win.resets ? win.resets - nowSec : 0;
+            const expiring = Boolean(
+                verified && !exhausted && !awaiting && win.minutes >= 1440
+                && pct >= 5 && leftSec > 0 && leftSec <= win.minutes * 12
+            );
+            let pace = null;
+            if (win.pace !== null && win.pace !== undefined) {
+                pace = win.pace;
+            } else if (win.minutes >= 1440 && win.resets && rawRead) {
+                const duration = win.minutes * 60;
+                pace = pct - (Math.min(duration, Math.max(0, win.resets - rawRead)) / duration * 100);
+            }
+            return {
+                poolName: pool.name,
+                name: win.name,
+                minutes: win.minutes || null,
+                pct: pct,
+                resets: awaiting ? null : (win.resets || null),
+                awaitingRefresh: awaiting,
+                exhausted: exhausted,
+                expiring: expiring,
+                pace: pace,
+                paceNote: paceNote(pct, pace, win.minutes, win.resets, rawRead, nowSec, awaiting)
+            };
         });
-        if (prep.length > 0) poolWins.push(prep);
-    }
-    const parentWins = hasParent ? (poolWins[0] || []) : [], windows = [];
-    for (let i = 0; i < poolWins.length; i++) {
-        const pw = poolWins[i], pName = pw[0].poolName, prefix = pName ? shortPoolName(pName) + " " : "";
-        for (let j = 0; j < pw.length; j++) {
-            const w = pw[j];
-            const blocker = pw.find(function(o) { return (o.minutes || 0) > (w.minutes || 0) && o.exhausted; })
-                || (pName !== null && hasParent ? parentWins.find(function(o) { return (o.minutes || 0) >= (w.minutes || 0) && o.exhausted; }) : null);
-            const blockedBy = blocker ? durationLabel(blocker.minutes) : null;
-            windows.push({ label: prefix + windowTitle(w.name, w.minutes), minutes: w.minutes, remainingPct: w.pct, level: (w.exhausted || blockedBy) ? "out" : levelFor(w.pct, w.awaitingRefresh), resets: w.resets, exhausted: w.exhausted, awaitingRefresh: w.awaitingRefresh, blockedBy: blockedBy, expiring: w.expiring, pace: w.pace, paceNote: w.paceNote });
+        if (prepared.length > 0) {
+            poolWins.push(prepared);
         }
     }
-    const indep = hasParent ? [poolWins[0]] : poolWins;
-    const codexLong = raw.harness === "codex" && hasParent ? indep[0].filter(function(w) { return (w.minutes || 0) >= 1440; }).sort(function(a, b) { return a.pct - b.pct; })[0] : null;
-    let reading = "—", level = "error";
-    if ((isBalance || (codexLong && codexLong.exhausted)) && credits) { reading = credits.text; level = credits.level; }
-    else if (indep.length > 0) {
-        const vals = indep.map(function(pw) { return Math.min.apply(null, pw.map(function(w) { return w.pct; })); });
-        const allExh = indep.every(function(pw) { return pw.some(function(w) { return w.exhausted; }); });
-        const allAwait = indep.every(function(pw) { return pw.every(function(w) { return w.awaitingRefresh; }); });
-        reading = allExh ? "☠" : vals.map(function(v) { return String(Math.floor(v)); }).join("/") + "%";
-        level = levelFor(Math.max.apply(null, vals), allAwait);
-    }
-    if (stale && reading !== "—") reading += " !";
-    return { id: raw.harness + ":" + raw.account, harness: raw.harness, label: raw.name, short: shortName, plan: raw.plan || null, read: raw.read || null, problem: raw.problem || null, stale: stale, oldFailed: oldFailed, isBalance: isBalance, hasParent: hasParent, poolWins: poolWins, windows: windows, credits: credits, reading: reading, level: level };
+    return poolWins;
 }
 
-function orderPools(accounts, now) {
-    const out = [];
-    for (let a = 0; a < accounts.length; a++) {
-        const acc = accounts[a];
-        if (acc.isBalance) continue;
-        if (acc.poolWins.length === 0) { out.push({ label: acc.label, status: "error", surplusPts: null, score: -2000 }); continue; }
-        const parent = acc.hasParent ? acc.poolWins[0] : [], built = [];
-        for (let i = 0; i < acc.poolWins.length; i++) {
-            const ws = acc.poolWins[i], pName = ws[0].poolName, isSub = acc.hasParent && pName !== null, eff = isSub ? parent.concat(ws) : ws;
-            const avail = Math.min.apply(null, eff.map(function(w) { return w.pct; })), exh = eff.filter(function(w) { return w.exhausted; });
-            const blockedUntil = exh.length ? Math.max.apply(null, exh.map(function(w) { return w.resets || 0; })) : 0;
-            const long = eff.filter(function(w) { return (w.minutes || 0) >= 1440; });
-            const paces = long.map(function(w) { return w.pace; }).filter(function(p) { return p !== null && p !== undefined; });
-            const pace = paces.length ? Math.min.apply(null, paces) : null, surplus = pace === null ? 0 : pace;
-            const unverified = acc.oldFailed || eff.some(function(w) { return w.awaitingRefresh; });
-            const useCr = exh.length > 0 && acc.harness === "codex" && pName === null && acc.credits && acc.credits.usable;
-            const status = useCr ? "credits" : (exh.length > 0 ? "blocked" : "available");
-            const exp = status === "available" && !unverified ? long.filter(function(w) { return w.expiring; })[0] : null;
-            const score = status === "blocked" ? (-1000 - (blockedUntil > now ? (blockedUntil - now) / 3600 : 999))
-                : (status === "credits" ? -250 : (avail < 10 ? (-500 + Math.min(surplus, avail))
-                : (unverified ? (-150 + Math.min(100, Math.max(-90, Math.min(surplus, avail))) * 0.4)
-                : (exp ? (1000 + exp.pct / Math.max(0.25, (exp.resets - now) / 3600)) : Math.min(surplus, avail)))));
-            built.push({ isSub: isSub, avail: avail, lane: { label: pName ? acc.label + " · " + shortPoolName(pName) : acc.label, status: status, surplusPts: pace === null ? null : Math.round(pace), score: score } });
-        }
-        const par = built[0];
-        for (let i = 0; i < built.length; i++) {
-            const b = built[i];
-            if (b.isSub && b.lane.status === par.lane.status && Math.abs(b.lane.score - par.lane.score) < 1 && Math.abs(b.avail - par.avail) < 1) continue;
-            out.push(b.lane);
+function buildAccountWindows(poolWins, hasParent) {
+    const parentWins = hasParent ? (poolWins[0] || []) : [];
+    const windows = [];
+    for (const poolGroup of poolWins) {
+        const poolName = poolGroup[0].poolName;
+        const prefix = poolName ? shortPoolName(poolName) + " " : "";
+        for (const win of poolGroup) {
+            const ownBlocker = poolGroup.find((other) => (other.minutes || 0) > (win.minutes || 0) && other.exhausted);
+            const parentBlocker = (poolName !== null && hasParent)
+                ? parentWins.find((other) => (other.minutes || 0) >= (win.minutes || 0) && other.exhausted)
+                : null;
+            const blockedBy = (ownBlocker || parentBlocker) ? durationLabel((ownBlocker || parentBlocker).minutes) : null;
+            windows.push({
+                label: prefix + windowTitle(win.name, win.minutes),
+                minutes: win.minutes,
+                remainingPct: win.pct,
+                level: (win.exhausted || blockedBy) ? "out" : levelFor(win.pct, win.awaitingRefresh),
+                resets: win.resets,
+                exhausted: win.exhausted,
+                awaitingRefresh: win.awaitingRefresh,
+                blockedBy: blockedBy,
+                expiring: win.expiring,
+                pace: win.pace,
+                paceNote: win.paceNote
+            });
         }
     }
-    return out.sort(function(x, y) { return y.score - x.score; });
+    return windows;
 }
 
-function panelSummary(accounts, vertical) {
-    return (!accounts || !accounts.length) ? "Ork Quota" : accounts.map(function(a) { return a.short + " " + a.reading; }).join(vertical ? "\n" : " · ");
+function normalizeAccount(raw, shortName, nowSec) {
+    const stale = Boolean(raw.problem);
+    const oldFailed = Boolean(stale && raw.read && (nowSec - raw.read > 3600));
+    const credits = formatCredits(raw.credits);
+    const isBalance = raw.harness === "kiro" || raw.harness === "opencode";
+    const pools = (Array.isArray(raw.pools) ? raw.pools : [])
+        .slice()
+        .sort((first, second) => Number(first.name !== null) - Number(second.name !== null));
+    const hasParent = pools.some((pool) => pool.name === null && Array.isArray(pool.windows) && pool.windows.length > 0);
+    const poolWins = preparePoolWindows(pools, raw.read, oldFailed, nowSec);
+    const windows = buildAccountWindows(poolWins, hasParent);
+    const independentPools = hasParent ? [poolWins[0]] : poolWins;
+    const codexLong = (raw.harness === "codex" && hasParent)
+        ? independentPools[0].filter((win) => (win.minutes || 0) >= 1440).sort((a, b) => a.pct - b.pct)[0] || null
+        : null;
+
+    let reading = "—";
+    let level = "error";
+    if ((isBalance || (codexLong && codexLong.exhausted)) && credits) {
+        reading = credits.text;
+        level = credits.level;
+    } else if (independentPools.length > 0) {
+        const minimums = independentPools.map((group) => Math.min(...group.map((win) => win.pct)));
+        const allExhausted = independentPools.every((group) => group.some((win) => win.exhausted));
+        const allAwaiting = independentPools.every((group) => group.every((win) => win.awaitingRefresh));
+        reading = allExhausted ? "☠" : minimums.map((val) => String(Math.floor(val))).join("/") + "%";
+        level = levelFor(Math.max(...minimums), allAwaiting);
+    }
+    if (stale && reading !== "—") {
+        reading += " !";
+    }
+
+    return {
+        id: raw.harness + ":" + raw.account,
+        harness: raw.harness,
+        label: raw.name,
+        short: shortName,
+        plan: raw.plan || null,
+        read: raw.read || null,
+        problem: raw.problem || null,
+        stale: stale,
+        oldFailed: oldFailed,
+        isBalance: isBalance,
+        hasParent: hasParent,
+        poolWins: poolWins,
+        windows: windows,
+        credits: credits,
+        details: accountDetails(raw, nowSec, stale),
+        reading: reading,
+        level: level
+    };
 }
 
-function hoverDetails(accounts) {
-    if (!accounts || !accounts.length) return "No quota readings yet";
-    return accounts.map(function(a) {
-        const wins = a.windows.map(function(w) { return w.label + " " + (w.exhausted || w.blockedBy ? "used up" : Math.floor(w.remainingPct) + "%"); }).join(", ");
-        const cr = a.credits ? a.credits.text : "";
-        return a.label + ": " + ([wins, cr].filter(Boolean).join(" · ") || (a.problem || "Unavailable")) + (a.stale && (wins || cr) ? " (stale)" : "");
-    }).join("\n");
+function scorePoolLane(status, blockedUntil, availableNow, unverified, expiringWin, surplus, nowSec) {
+    if (status === "blocked") {
+        return -1000 - (blockedUntil > nowSec ? (blockedUntil - nowSec) / 3600 : 999);
+    }
+    if (status === "credits") {
+        return -250;
+    }
+    if (availableNow < 10) {
+        return -500 + Math.min(surplus, availableNow);
+    }
+    if (unverified) {
+        return -150 + Math.min(100, Math.max(-90, Math.min(surplus, availableNow))) * 0.4;
+    }
+    if (expiringWin) {
+        return 1000 + expiringWin.pct / Math.max(0.25, (expiringWin.resets - nowSec) / 3600);
+    }
+    return Math.min(surplus, availableNow);
+}
+
+function orderPools(accounts, nowSec) {
+    const ranked = [];
+    for (const account of accounts) {
+        if (account.isBalance) {
+            continue;
+        }
+        if (account.poolWins.length === 0) {
+            ranked.push({ label: account.label, status: "error", surplusPts: null, score: -2000 });
+            continue;
+        }
+        const parentGroup = account.hasParent ? account.poolWins[0] : [];
+        const built = [];
+        for (const group of account.poolWins) {
+            const poolName = group[0].poolName;
+            const isSubPool = account.hasParent && poolName !== null;
+            const effective = isSubPool ? parentGroup.concat(group) : group;
+            const availableNow = Math.min(...effective.map((win) => win.pct));
+            const exhausted = effective.filter((win) => win.exhausted);
+            const blockedUntil = exhausted.length > 0 ? Math.max(...exhausted.map((win) => win.resets || 0)) : 0;
+            const longWins = effective.filter((win) => (win.minutes || 0) >= 1440);
+            const paces = longWins.map((win) => win.pace).filter((val) => val !== null && val !== undefined);
+            const pace = paces.length > 0 ? Math.min(...paces) : null;
+            const surplus = pace === null ? 0 : pace;
+            const unverified = account.oldFailed || effective.some((win) => win.awaitingRefresh);
+            const useCredits = exhausted.length > 0 && account.harness === "codex"
+                && poolName === null && Boolean(account.credits && account.credits.usable);
+            let status = "available";
+            if (useCredits) {
+                status = "credits";
+            } else if (exhausted.length > 0) {
+                status = "blocked";
+            }
+            const expiringWin = (status === "available" && !unverified) ? (longWins.find((win) => win.expiring) || null) : null;
+            const score = scorePoolLane(status, blockedUntil, availableNow, unverified, expiringWin, surplus, nowSec);
+            const label = poolName ? account.label + " · " + shortPoolName(poolName) : account.label;
+            const lane = { label: label, status: status, surplusPts: pace === null ? null : Math.round(pace), score: score };
+            built.push({ isSubPool: isSubPool, availableNow: availableNow, lane: lane });
+        }
+        const parentEntry = built[0];
+        for (const candidate of built) {
+            const sameAsParent = candidate.isSubPool
+                && candidate.lane.status === parentEntry.lane.status
+                && Math.abs(candidate.lane.score - parentEntry.lane.score) < 1
+                && Math.abs(candidate.availableNow - parentEntry.availableNow) < 1;
+            if (!sameAsParent) {
+                ranked.push(candidate.lane);
+            }
+        }
+    }
+    return ranked.sort((first, second) => second.score - first.score);
 }
 
 if (typeof module === "object" && module !== null) {
-    module.exports = { buildCommand: buildCommand, formatCredits: formatCredits, hoverDetails: hoverDetails, levelFor: levelFor, nextQueuedMode: nextQueuedMode, orderPools: orderPools, panelSummary: panelSummary, parseReport: parseReport, shortNames: shortNames, shouldRefreshOnOpen: shouldRefreshOnOpen };
+    module.exports = { formatCredits, levelFor, orderPools, parseReport, shortNames };
 }

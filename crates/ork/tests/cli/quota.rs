@@ -1,6 +1,7 @@
 //! Quota collection with private homes and stand-in CLIs only.
 
 mod openrouter;
+mod parts;
 mod review;
 
 use std::fs;

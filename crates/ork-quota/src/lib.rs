@@ -11,7 +11,9 @@ use ork_harness::usage::Usage;
 use ork_home::{create_private, replace};
 use serde::{Deserialize, Serialize};
 
-pub use reading::{Exhausted, ForModel, ModelWindow, PaceNote, Pool, Reading, Window, pace};
+pub use reading::{
+    Exhausted, ForModel, ModelCredits, ModelWindow, PaceNote, Pool, Reading, Window, pace,
+};
 pub use refresh::SESSION_REFRESH_AGE;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -252,8 +254,52 @@ fn due(reading: &Saved, now: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Account, Saved, due};
+    use std::fs;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::{Account, Mode, Quota, Saved, due};
     use ork_harness::usage::{Pool, Usage, Window};
+
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
+    #[test]
+    fn readings_saved_before_parts_and_banked_resets_load_without_error() {
+        let home = std::env::temp_dir().join(format!(
+            "ork-quota-legacy-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let dir = home.join("quota");
+        fs::create_dir_all(&dir).unwrap();
+        let previous = r#"[{
+            "account":{"harness":"kiro","account":"/u/.kiro","name":"Kiro"},
+            "tried":1000,"read":1000,"problem":null,
+            "usage":{"plan":"Pro","pools":[],"credits":{"left":80.0,"currency":null,"unlimited":false,"resets":2000}}
+        }]"#;
+        fs::write(dir.join("readings.json"), previous).unwrap();
+
+        let account = Account {
+            harness: "kiro".into(),
+            account: "/u/.kiro".into(),
+            name: "Kiro".into(),
+        };
+        let report = Quota::new(&home).read(
+            &[account],
+            Mode::Cached,
+            || 1050,
+            |_| Err("not called".into()),
+        );
+        assert_eq!(report.accounts.len(), 1);
+        let reading = &report.accounts[0];
+        assert_eq!(reading.problem, None);
+        assert_eq!(reading.banked_resets, None);
+        let credits = reading.credits.as_ref().unwrap();
+        assert_eq!(credits.left, Some(80.0));
+        assert_eq!(credits.spent, None);
+        assert_eq!(credits.spent_month, None);
+        assert_eq!(credits.parts, Vec::new());
+        let _ = fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn attempts_and_resets_control_freshness() {

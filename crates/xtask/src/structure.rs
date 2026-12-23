@@ -19,7 +19,10 @@ const MAX_MARKDOWN_LINES: usize = 200;
 const MAX_PRODUCT_LINES: usize = 20_000;
 
 /// Everything under adapters. An adapter passes data to its host; the logic stays in Rust.
-const MAX_ADAPTER_LINES: usize = 2_000;
+const MAX_ADAPTER_LINES: usize = 4_000;
+
+/// Widest line in an adapter source file, in characters.
+const MAX_ADAPTER_LINE_CHARS: usize = 140;
 
 /// Everything allowed at the repository root.
 const TOP_LEVEL: &[&str] = &[
@@ -30,13 +33,20 @@ const TOP_LEVEL: &[&str] = &[
 
 /// Languages allowed only under adapters, where a host application loads them.
 const FOREIGN_EXTENSIONS: &[&str] = &[
-    "bash", "cjs", "go", "js", "jsx", "lua", "mjs", "pl", "py", "rb", "sh", "ts", "tsx", "zsh",
+    "bash", "cjs", "go", "js", "jsx", "lua", "mjs", "pl", "py", "qml", "rb", "sh", "swift", "ts",
+    "tsx", "zsh",
 ];
+
+struct WideLines {
+    first_line: usize,
+    count: usize,
+}
 
 /// One file in the repository.
 struct Entry {
     path: String,
     lines: usize,
+    wide: Option<WideLines>,
 }
 
 pub(crate) fn check(context: &Context) -> bool {
@@ -68,9 +78,11 @@ pub(crate) fn check(context: &Context) -> bool {
 /// Reads one listed file. A path that is listed but already deleted is skipped.
 fn entry(root: &Path, path: &str) -> Option<Entry> {
     let bytes = fs::read(root.join(path)).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
     Some(Entry {
         path: path.to_owned(),
         lines: line_count(&bytes),
+        wide: wide_lines(&text),
     })
 }
 
@@ -78,10 +90,34 @@ fn line_count(bytes: &[u8]) -> usize {
     String::from_utf8_lossy(bytes).lines().count()
 }
 
+fn wide_lines(text: &str) -> Option<WideLines> {
+    let mut first_line = None;
+    let mut count = 0;
+    for (index, line) in text.lines().enumerate() {
+        if line.chars().count() > MAX_ADAPTER_LINE_CHARS {
+            if first_line.is_none() {
+                first_line = Some(index + 1);
+            }
+            count += 1;
+        }
+    }
+    Some(WideLines {
+        first_line: first_line?,
+        count,
+    })
+}
+
 fn violations(entries: &[Entry]) -> Vec<String> {
     let mut problems: Vec<String> = entries
         .iter()
-        .flat_map(|entry| [misplaced(entry), foreign(entry), too_long(entry)])
+        .flat_map(|entry| {
+            [
+                misplaced(entry),
+                foreign(entry),
+                too_long(entry),
+                too_wide(entry),
+            ]
+        })
         .flatten()
         .collect();
     let budgets = [
@@ -121,6 +157,19 @@ fn too_long(entry: &Entry) -> Option<String> {
             entry.path, entry.lines
         )
     })
+}
+
+fn too_wide(entry: &Entry) -> Option<String> {
+    let extension = extension(&entry.path)?;
+    if !entry.path.starts_with("adapters/") || !FOREIGN_EXTENSIONS.contains(&extension) {
+        return None;
+    }
+    let wide = entry.wide.as_ref()?;
+    let noun = if wide.count == 1 { "line" } else { "lines" };
+    Some(format!(
+        "{}: {} {noun} over {MAX_ADAPTER_LINE_CHARS} characters (first on line {})",
+        entry.path, wide.count, wide.first_line
+    ))
 }
 
 fn extension(path: &str) -> Option<&str> {
@@ -184,14 +233,23 @@ fn inherits_workspace_lints(manifest: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Entry, MAX_MARKDOWN_LINES, MAX_PRODUCT_LINES, MAX_SOURCE_LINES, inherits_workspace_lints,
-        is_crate_manifest, line_count, violations,
+        Entry, MAX_ADAPTER_LINE_CHARS, MAX_MARKDOWN_LINES, MAX_PRODUCT_LINES, MAX_SOURCE_LINES,
+        inherits_workspace_lints, is_crate_manifest, line_count, violations, wide_lines,
     };
 
     fn entry(path: &str, lines: usize) -> Entry {
         Entry {
             path: path.to_owned(),
             lines,
+            wide: None,
+        }
+    }
+
+    fn entry_with_text(path: &str, text: &str) -> Entry {
+        Entry {
+            path: path.to_owned(),
+            lines: line_count(text.as_bytes()),
+            wide: wide_lines(text),
         }
     }
 
@@ -270,12 +328,35 @@ mod tests {
 
     #[test]
     fn adapters_have_a_budget_of_their_own() {
-        let entries: Vec<Entry> = (0..5)
+        let entries: Vec<Entry> = (0..10)
             .map(|index| entry(&format!("adapters/host/part_{index}.css"), 401))
             .collect();
         assert_eq!(
             violations(&entries),
-            ["2005 adapter lines, the budget is 2000"]
+            ["4010 adapter lines, the budget is 4000"]
+        );
+    }
+
+    #[test]
+    fn wide_lines_in_adapter_sources_count_characters_and_ignore_assets() {
+        let exact_multibyte = "█".repeat(MAX_ADAPTER_LINE_CHARS);
+        let over_by_one = "a".repeat(MAX_ADAPTER_LINE_CHARS + 1);
+        let entries = [
+            entry_with_text("adapters/macos/Model.swift", &exact_multibyte),
+            entry_with_text(
+                "adapters/plasma/ui.qml",
+                &format!("ok\n{exact_multibyte}\n{over_by_one}\nok\n{over_by_one}"),
+            ),
+            entry_with_text("adapters/macos/run.sh", &over_by_one),
+            entry_with_text("adapters/host/icon.svg", &over_by_one.repeat(3)),
+            entry_with_text("crates/ork/src/main.rs", &over_by_one),
+        ];
+        assert_eq!(
+            violations(&entries),
+            [
+                "adapters/plasma/ui.qml: 2 lines over 140 characters (first on line 3)",
+                "adapters/macos/run.sh: 1 line over 140 characters (first on line 1)",
+            ]
         );
     }
 

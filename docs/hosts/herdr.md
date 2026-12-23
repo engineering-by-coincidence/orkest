@@ -64,9 +64,9 @@ the shortest window to the longest, with the field names and units of `ork quota
 {"read":1798051628,"windows":[{"name":"5h","minutes":300,"left":15.0,"resets":1798060000},{"pool":"Fable","name":"weekly","minutes":10080,"left":37.0,"resets":1798200000}],"credits":null}
 ```
 
-Windows of an unnamed pool omit `"pool"`; `"credits"` holds the same object or `null` as
-`ork quota --json`. When no reading is on file (or no pool or credit balance applies), `ork.quota`
-is absent.
+Windows of an unnamed pool omit `"pool"`; `"credits"` holds `left`, `currency`, `unlimited` and
+`resets` (or `null`), omitting `parts`, spending totals and `banked_resets`. When no reading is on
+file (or no pool or credit balance applies), `ork.quota` is absent.
 
 While a session in Herdr is working and its account's reading is missing or at least ten minutes
 old, a hook starts at most one detached background process (`setsid`, no standard input or output,
