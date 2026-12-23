@@ -1,7 +1,7 @@
 # Antigravity
 
 What `ork` relies on in `agy`, the command line of Antigravity. Each statement was seen in a run of
-the real CLI, version 1.6.2 on macOS, unless it says otherwise. Test again before relying on
+the real CLI, version 1.6.2 or 1.6.3 on macOS, unless it says otherwise. Test again before relying on
 something not listed.
 
 ## Where hooks are
@@ -84,6 +84,44 @@ Seen in interactive sessions. The documentation calls a session a conversation.
 - The parent process of a hook is the `agy` process of its session. That needs `exec` in front of the
   command: a shell runs it, and some shells stay in between.
 
+## Telling the agent something
+
+A hook for `PreInvocation` can add a text to what the model reads next, at the start of a turn and in
+the middle of one:
+
+```json
+{ "injectSteps": [{ "systemMessage": { "systemMessage": "text" } }] }
+```
+
+After `Stop`, `{"decision": "continue", "reason": "text"}` makes the agent go on with the text. The
+next `Stop` has `continuationActive` set to `true`. `terminationReason` was `NO_TOOL_CALL` when the
+agent was done. The documentation lists others, for a turn that failed, reached a limit or was
+cancelled by the user.
+
+## Waking a session
+
+`agy agentapi send-message <conversationId> <text>` sends a text to an open conversation, from
+anywhere. That took 0.1 seconds.
+
+| The session | What happens                                     |
+| ----------- | ------------------------------------------------ |
+| Is idle     | It starts a turn with the text.                  |
+| Works       | The agent reads the text in the turn that runs.  |
+
+- **It needs `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`** of the process that has the
+  conversation open. The shell commands of the agent have both. Hooks and MCP servers have neither.
+- The token opens the whole session to whoever has it.
+- `PreInvocation` runs each time, so a hook can add more. Its `lastUserInput` is still the last text
+  that the user typed.
+
+## Which session calls
+
+- **A shell command** has the id in `ANTIGRAVITY_CONVERSATION_ID`.
+- **An MCP server** gets no variable of Antigravity. Each `tools/call` names the conversation, as
+  `antigravity.google/conversation_id` in `_meta`.
+- In the mode `auto` a harmless shell command ran without a question to the user. A tool of an MCP
+  server asked first.
+
 ## In the sandbox
 
 Antigravity can run an agent's commands in a sandbox, and did so in these runs. A command there:
@@ -103,6 +141,8 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
 - **A session is gone** when its lock is free or its process has ended. The lock counts only if it was
   held when a hook looked, so that `ork` still works when a later version drops it.
 - **After `Esc` a session looks as if it were working,** until its next event.
+- **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the address
+  and the token.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,
   `"decision": "allow"` also skips the question to the user.
 

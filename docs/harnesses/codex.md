@@ -74,6 +74,44 @@ Seen in interactive sessions, with a stand-in for the model.
 - A hook for `SessionEnd` or `Interrupt` has 1 second, or up to 3 with a `timeout`, according to the
   documentation. What it prints has to be JSON or nothing.
 
+## Telling the agent something
+
+After `UserPromptSubmit` and `PreToolUse`, a hook can add a text in the form that
+[Claude Code](claude-code.md) uses. The model gets it as a message of its own, with the role
+`developer`. After `PreToolUse` that is in the middle of the turn.
+
+`Stop` has another form, and the agent goes on with the reason. The next `Stop` has
+`stop_hook_active` set to `true`:
+
+```json
+{ "decision": "block", "reason": "text" }
+```
+
+According to the documentation, a text of more than about 2,500 tokens goes to a file, and the model
+gets its start and its end.
+
+## Waking a session
+
+`codex queue --thread <session_id> --message <text>`, with the `CODEX_HOME` of the session, puts a
+text into the queue of an open session. That took 0.04 seconds.
+
+| The session | What happens                                                      |
+| ----------- | ----------------------------------------------------------------- |
+| Is idle     | It starts a turn with the text.                                   |
+| Works       | The text waits until the turn is over, and starts another one.    |
+
+- `UserPromptSubmit` runs each time, with the text as the `prompt`, so a hook can add more.
+- Nothing tells the agent that the text is not from its user. The text itself has to.
+- For a session that it does not know, the command ends with code 1 and says so.
+
+## Which session calls
+
+- **A shell command** has the id in `CODEX_THREAD_ID`, and the same one in `CODEX_SESSION_ID`.
+- **An MCP server** gets no variable of Codex. The app server starts it, for all its windows. Each
+  `tools/call` names the session, as `threadId` and `sessionId` in `_meta`.
+- A tool whose annotations say that it is neither destructive nor open to the world ran without a
+  question to the user, also when they said that it is not read-only.
+
 ## In the sandbox
 
 This was seen with `codex sandbox`, which runs one command there and asks no model, in the mode
@@ -92,6 +130,8 @@ sandbox: with that mode set, one could write to a directory that a command could
   one out that others follow.
 - **A session is gone** after its `SessionEnd`, or when the app server has ended.
 - **After a failed request a session looks as if it were working,** until its next event.
+- **Only an idle session is woken.** One that works gets its mail from a hook, and a text in its queue
+  would start another turn for nothing.
 - `ork setup` reports a Codex hook that is installed but not trusted. It looks installed and does
   nothing. Trusting it is left to the user.
 
