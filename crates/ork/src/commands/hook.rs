@@ -7,7 +7,7 @@ use ork_gate::Gate;
 use ork_harness::{Event, Harness, Moment, Phase, SessionEvent};
 use ork_home::Home;
 use ork_mail::{Mail, Message};
-use ork_sessions::{Session, Sessions, Sighting, State};
+use ork_sessions::{Recorded, Session, Sessions, Sighting, State};
 use serde_json::Value;
 
 use crate::commands::{home, mail, note_route};
@@ -106,15 +106,7 @@ fn handle(
         }
         Phase::Prompt => {
             let recorded = record(State::Working)?;
-            mail::catch_up(&home, &mailbox, environment);
-            let newcomer = recorded.has_started.then_some(recorded.session);
-            let welcome = newcomer.map(|own| welcome(&own, &sessions, access));
-            let welcome = welcome.transpose()?.flatten();
-            let besides = welcome.as_ref().map_or(0, String::len);
-            let letters = letters(&home, &mailbox, access, besides, |_| true)?;
-            let texts: Vec<_> = [welcome, letters].into_iter().flatten().collect();
-            let text = (!texts.is_empty()).then(|| texts.join("\n\n"));
-            Ok((Moment::Prompt, text))
+            on_prompt(&recorded, &home, &sessions, access, environment)
         }
         Phase::Stop { has_sub_agent } => {
             // It is idle before it looks for mail. A sender does the reverse, so one of the two
@@ -135,7 +127,15 @@ fn handle(
             }
             Ok((Moment::Stop, letters))
         }
-        Phase::Opened | Phase::Failed => record(State::Idle).map(|_| nothing),
+        Phase::Opened => {
+            let recorded = record(State::Idle)?;
+            if recorded.is_new {
+                let files = populate(&recorded.session.directory, environment);
+                let _ = sessions.set_note(&recorded.session, files.as_deref());
+            }
+            Ok(nothing)
+        }
+        Phase::Failed => record(State::Idle).map(|_| nothing),
         Phase::Interrupted => record(State::Interrupted).map(|_| nothing),
         Phase::Ended => {
             let ended = sessions.end(name, id);
@@ -172,6 +172,52 @@ fn welcome(
     // The MCP server asks those that have its tools. The others cannot be woken before they run a
     // command of ork, and this is one.
     Ok(matches!(access, Access::Command(_)).then(|| texts::request(own, access)))
+}
+
+/// Copies missing worktree files on first sighting, or takes the note saved when the session opened.
+fn on_prompt(
+    recorded: &Recorded,
+    home: &Home,
+    sessions: &Sessions,
+    access: Access<'_>,
+    environment: &Environment,
+) -> Result<(Moment, Option<String>), Error> {
+    let mailbox = recorded.session.key();
+    mail::catch_up(home, &mailbox, environment);
+    let files = first_files(recorded, sessions, environment);
+    let newcomer = recorded.has_started.then_some(&recorded.session);
+    let welcome = newcomer
+        .map(|own| welcome(own, sessions, access))
+        .transpose()?
+        .flatten();
+    let start = join([files, welcome]);
+    let besides = start.as_ref().map_or(0, String::len);
+    let letters = letters(home, &mailbox, access, besides, |_| true)?;
+    Ok((Moment::Prompt, join([start, letters])))
+}
+
+fn first_files(
+    recorded: &Recorded,
+    sessions: &Sessions,
+    environment: &Environment,
+) -> Option<String> {
+    if recorded.is_new {
+        populate(&recorded.session.directory, environment)
+    } else if recorded.has_started {
+        sessions.take_note(&recorded.session)
+    } else {
+        None
+    }
+}
+
+fn populate(directory: &Path, environment: &Environment) -> Option<String> {
+    let git = environment.find("git");
+    texts::copied_files(&ork_worktree::populate(directory, git.as_deref()))
+}
+
+fn join<const N: usize>(parts: [Option<String>; N]) -> Option<String> {
+    let texts: Vec<String> = parts.into_iter().flatten().collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
 }
 
 /// The command may need the gate in a sandbox where it cannot create the lock. `ork setup` did, in

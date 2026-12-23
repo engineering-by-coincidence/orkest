@@ -4,6 +4,7 @@ use ork_delegation::Kind;
 use ork_harness::Harness;
 use ork_mail::Message;
 use ork_sessions::{Session, State};
+use ork_worktree::{LeftOut, Report as WorktreeReport};
 
 use crate::age::age;
 use crate::environment;
@@ -20,6 +21,9 @@ pub(crate) const OUTSIDE: &str = "If that is not so outside of a sandbox, run th
 /// How many others an agent is told about that begins to work. A harness shows only the start of a long
 /// text, and the end of this one says what to do.
 const MOST_OTHERS: usize = 20;
+
+/// How many copied or failed worktree files are named before summarizing the rest.
+const MOST_FILES: usize = 20;
 
 /// How an agent calls ork.
 #[derive(Clone, Copy)]
@@ -129,8 +133,59 @@ pub(crate) fn refusal(command: &str, program: &str) -> String {
     )
 }
 
+/// What was copied into a linked worktree from the main checkout, and what could not be.
+pub(crate) fn copied_files(report: &WorktreeReport) -> Option<String> {
+    if report.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if !report.copied.is_empty() {
+        parts.push(format!(
+            "Copied from the main checkout: {}.",
+            list_files(&report.copied)
+        ));
+    }
+    if let Some(left_out) = &report.left_out {
+        let why = match left_out {
+            LeftOut::TooManyFiles { limit } => format!("more than {limit} files"),
+            LeftOut::TooLarge { limit } => {
+                format!("more than {} MB together", limit / (1024 * 1024))
+            }
+            LeftOut::GitTimedOut => "git did not finish within 10 seconds".to_owned(),
+            LeftOut::GitFailed(reason) => format!("git failed ({reason})"),
+        };
+        let lead = if report.copied.is_empty() {
+            "Files from the main checkout were left out"
+        } else {
+            "The rest was left out"
+        };
+        parts.push(format!("{lead}: {why}."));
+    }
+    if !report.failed.is_empty() {
+        let names: Vec<String> = report.failed.iter().map(|it| it.path.clone()).collect();
+        let reason = report
+            .failed
+            .first()
+            .map_or("", |failure| failure.reason.as_str());
+        parts.push(format!(
+            "Could not copy from the main checkout: {} ({reason}).",
+            list_files(&names)
+        ));
+    }
+    Some(parts.join(" "))
+}
+
+fn list_files(names: &[String]) -> String {
+    let shown: Vec<&str> = names.iter().take(MOST_FILES).map(String::as_str).collect();
+    let shown = shown.join(", ");
+    match names.len().saturating_sub(MOST_FILES) {
+        0 => shown,
+        more => format!("{shown}, and {more} more"),
+    }
+}
+
 /// What a model reads that gets a question or a task, with the rules in front.
-pub(crate) fn order(kind: Kind, text: &str, program: &str) -> String {
+pub(crate) fn order(kind: Kind, files: Option<&str>, text: &str, program: &str) -> String {
     let rules = match kind {
         Kind::Consult => "\
             Another agent asks you the question below. Your last message goes back to it as the answer, \
@@ -148,7 +203,10 @@ pub(crate) fn order(kind: Kind, text: &str, program: &str) -> String {
              open."
         ),
     };
-    format!("{rules}\n\n{text}")
+    match files {
+        Some(files) => format!("{rules}\n\n{files}\n\n{text}"),
+        None => format!("{rules}\n\n{text}"),
+    }
 }
 
 /// What a worker reads whose CLI ended its turn because something was refused.

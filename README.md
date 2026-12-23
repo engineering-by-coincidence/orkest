@@ -73,6 +73,21 @@ Commands in a sandbox take turns too. If they may not write to `~/.cache/ork`, t
 name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWrite` in Claude Code's
 `settings.json`, or to `writable_roots` under `[sandbox_workspace_write]` in Codex's `config.toml`.
 
+## Files for a worktree
+
+A linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart` in Claude
+Code, or at the first prompt in Codex and Antigravity — and before `ork2 run` starts a worker there,
+`ork2` copies from the main worktree:
+
+- every regular file in the root of the main worktree whose name begins with `.env` and that Git ignores;
+- every other regular file that Git ignores and that `.worktreeinclude` in the root of the main worktree
+  matches. `.worktreeinclude` uses `.gitignore` syntax, with `!` for exceptions.
+
+Existing files and links are never overwritten, copies get mode `0600` (new directories `0700`), and the
+agent's environment is untouched. At most 200 files and 50 MB are copied; if there is more or Git fails,
+the `.env` files are still copied and the agent is told why the rest was left out. When files are copied,
+the agent is told their names once. `ork2 consult` copies nothing.
+
 ## Limit what may be used where
 
 `ork2 run` and `ork2 consult` use whatever they are asked for. To limit that in a directory and below it,

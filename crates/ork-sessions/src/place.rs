@@ -36,13 +36,19 @@ impl Place {
         same.map_or_else(|| self.project.clone(), |(main, below)| main.join(below))
     }
 
+    /// The linked worktree and its main worktree, when this is a linked one that has a main one.
+    pub(crate) fn linked_worktree(&self) -> Option<(PathBuf, PathBuf)> {
+        let main = fs::canonicalize(self.main_worktree()?).ok()?;
+        (self.worktree != main).then(|| (self.worktree.clone(), main))
+    }
+
     /// It is around the directory `.git`, unless git says that nothing is checked out there.
     fn main_worktree(&self) -> Option<&Path> {
         if !self.project.ends_with(".git") {
             return None;
         }
         let config = fs::read_to_string(self.project.join("config")).unwrap_or_default();
-        let is_bare = config.lines().any(|line| line.trim() == "bare = true");
+        let is_bare = config.lines().any(is_bare_setting);
         self.project.parent().filter(|_| !is_bare)
     }
 
@@ -71,11 +77,21 @@ fn shared(git: &Path) -> Option<PathBuf> {
     fs::canonicalize(shared.map_or_else(|_| own.clone(), |path| own.join(path.trim()))).ok()
 }
 
+fn is_bare_setting(line: &str) -> bool {
+    line.split_once('=').is_some_and(|(key, value)| {
+        key.trim().eq_ignore_ascii_case("bare") && value.trim().eq_ignore_ascii_case("true")
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::Place;
+
+    static NEXT: AtomicU32 = AtomicU32::new(0);
 
     #[test]
     fn a_project_is_called_what_people_call_it() {
@@ -94,5 +110,43 @@ mod tests {
             };
             assert_eq!(place.name(), name, "{project}");
         }
+    }
+
+    #[test]
+    fn only_a_linked_worktree_of_a_non_bare_repository_has_a_main_worktree() {
+        let root = std::env::temp_dir().join(format!(
+            "ork-place-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let main = root.join("main");
+        let linked = root.join("linked");
+        let sub = main.join("sub");
+        let bare = root.join("bare.git");
+        let own = main.join(".git/worktrees/linked");
+        let module = main.join(".git/modules/sub");
+        for dir in [&own, &module, &linked.join("src"), &sub, &bare] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(linked.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+        fs::write(own.join("commondir"), "../..\n").unwrap();
+        fs::write(sub.join(".git"), format!("gitdir: {}\n", module.display())).unwrap();
+
+        let (real_main, real_linked) = (
+            fs::canonicalize(&main).unwrap(),
+            fs::canonicalize(&linked).unwrap(),
+        );
+        assert_eq!(Place::of(&root).linked_worktree(), None);
+        assert_eq!(Place::of(&main).linked_worktree(), None);
+        assert_eq!(Place::of(&sub).linked_worktree(), None);
+        assert_eq!(Place::of(&bare).linked_worktree(), None);
+        assert_eq!(
+            Place::of(&linked.join("src")).linked_worktree(),
+            Some((real_linked, real_main))
+        );
+
+        fs::write(main.join(".git/config"), "[core]\n\tbare = true\n").unwrap();
+        assert_eq!(Place::of(&linked).linked_worktree(), None);
+        let _ = fs::remove_dir_all(&root);
     }
 }

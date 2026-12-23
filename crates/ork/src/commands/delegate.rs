@@ -42,17 +42,22 @@ pub(crate) fn run(
         Some(id) => resume(id, &runs, environment)?,
         None => begin(kind, request, environment)?,
     };
-    // One that goes on with the same kind of work knows the rules.
-    let text = if order.after.is_some() && order.kind == kind {
-        text
-    } else {
-        texts::order(kind, &text, &environment.program)
-    };
+    let continues_same = order.after.is_some() && order.kind == kind;
     order.kind = kind;
     order.caller = running(&Sessions::new(home.root()), environment).map(|own| own.name);
     order.directory = real_directory(&order.directory)
         .map_err(|error| Error::NoDirectory(order.directory.clone(), error))?;
     check(&order, environment)?;
+    let files = (kind == Kind::Run && !continues_same)
+        .then(|| ork_worktree::populate(&order.directory, environment.find("git").as_deref()))
+        .as_ref()
+        .and_then(texts::copied_files);
+    // One that goes on with the same kind of work knows the rules.
+    let text = if continues_same {
+        text
+    } else {
+        texts::order(kind, files.as_deref(), &text, &environment.program)
+    };
     let now = environment::now().as_secs();
     let program = &environment.program;
     let fail = |error| failure(error, &runs, program);

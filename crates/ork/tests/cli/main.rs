@@ -8,6 +8,7 @@
 )]
 
 mod consult;
+mod files;
 mod focus;
 mod gate;
 mod harness;

@@ -7,6 +7,7 @@
 mod focus;
 mod life;
 mod name;
+mod note;
 mod place;
 mod route;
 
@@ -28,12 +29,20 @@ const KEPT: u64 = 7 * 24 * 60 * 60;
 const SESSION: &str = "json";
 const FOCUS: &str = "focus";
 const ROUTE: &str = "route";
-const KINDS: [&str; 3] = [SESSION, FOCUS, ROUTE];
+const NOTE: &str = "note";
+const KINDS: [&str; 4] = [SESSION, FOCUS, ROUTE, NOTE];
 
 /// The same directory in the main worktree of its repository, for a real path. If there is no such
 /// worktree, what all worktrees share. Outside of a repository, the directory itself.
 pub fn in_main_worktree(directory: &Path) -> PathBuf {
     Place::of(directory).in_main_worktree(directory)
+}
+
+/// The linked worktree around a directory and the main worktree of its repository, when there is
+/// both. In the main worktree itself, in a bare repository, in a submodule and outside of a
+/// repository this is nothing.
+pub fn linked_worktree(directory: &Path) -> Option<(PathBuf, PathBuf)> {
+    Place::of(directory).linked_worktree()
 }
 
 /// The open sessions of one ork home.
@@ -112,6 +121,8 @@ pub struct Sighting<'a> {
 /// A session after one of its hooks has seen it.
 pub struct Recorded {
     pub session: Session,
+    /// True when ork sees this open session for the first time.
+    pub is_new: bool,
     /// True when its agent begins to work for the first time since the session was opened.
     pub has_started: bool,
 }
@@ -128,6 +139,7 @@ impl Sessions {
         let path = self.path(seen.harness, seen.id);
         // What a session left behind that was killed says nothing about the one that resumes it.
         let before = read(&path).filter(|before| before.is_open(now));
+        let is_new = before.is_none();
         let place = Place::of(&seen.directory);
         let stops = before.as_ref().map_or(0, |before| before.stops);
         let started = before.as_ref().and_then(|before| before.started);
@@ -178,6 +190,7 @@ impl Sessions {
         }
         Ok(Recorded {
             session,
+            is_new,
             has_started,
         })
     }
@@ -285,7 +298,7 @@ impl Sessions {
             }
             let _ = fs::remove_file(aside);
         }
-        let others = [FOCUS, ROUTE].map(|kind| self.files(kind).unwrap_or_default());
+        let others = [FOCUS, ROUTE, NOTE].map(|kind| self.files(kind).unwrap_or_default());
         for path in others.concat() {
             if !path.with_extension(SESSION).exists() {
                 let _ = fs::remove_file(path);
