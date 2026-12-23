@@ -2,6 +2,8 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::thread::sleep;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -28,6 +30,24 @@ fn each_harness_gets_a_task_in_its_own_way() {
         calls.push(call(&sandbox).show());
     }
     assert_snapshot("run.txt", &calls.join("\n"));
+}
+
+#[test]
+fn a_worker_starts_where_it_was_told_to() {
+    let sandbox = Sandbox::new();
+    let (other, places) = (sandbox.path("other"), sandbox.path("places"));
+    fs::create_dir(&other).unwrap();
+    let answer = print(WORKERS[1].2);
+    let note = format!("/bin/pwd -P >> '{}'\n{answer}", places.display());
+    install(&sandbox, "codex", &note);
+    let first = [&HAND[..], &["--in", "other"]].concat();
+    for arguments in [&first[..], &["run", "--after", "1", "Go on."]] {
+        let run = sandbox.ork(arguments);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+    }
+    let other = fs::canonicalize(other).unwrap().display().to_string();
+    let places = fs::read_to_string(places).unwrap();
+    assert_eq!(places, format!("{other}\n{other}\n"));
 }
 
 #[test]
@@ -155,6 +175,41 @@ fn nobody_else_goes_on_with_a_conversation_meanwhile() {
 }
 
 #[test]
+fn a_worker_that_hears_no_interrupt_does_not_outlive_its_run_either() {
+    let sandbox = Sandbox::new();
+    let (process, told) = (sandbox.path("process"), sandbox.path("told"));
+    let words = r#"{"type":"thread.started","thread_id":"s-1"}
+{"type":"item.completed","item":{"type":"agent_message","text":"I look."}}"#;
+    // This goes on for forty seconds, also when it is told to end.
+    let work = format!(
+        "echo $$ > '{}'\ntrap 'echo > \"{}\"' TERM\n{}\ni=0; while [ $((i += 1)) -le 200 ]; do /bin/sleep \
+         0.2; done",
+        process.display(),
+        told.display(),
+        print(words)
+    );
+    install(&sandbox, "codex", &work);
+    // A shell starts a command like this when it goes on without it, and a worker takes that over.
+    let start = "trap '' INT; exec \"$0\" \"$@\"";
+    let start = ["-c", start, env!("CARGO_BIN_EXE_ork")];
+    let run = sandbox.program("/bin/sh", &[&start[..], &HAND].concat());
+    let run = run.start();
+    wait_for_words(&sandbox);
+    drop(run);
+
+    // The second signal comes after ten seconds, and the last one after three more.
+    sleep(Duration::from_secs(5));
+    assert!(!told.exists(), "the worker had no time to end by itself");
+    wait_until("the second signal", || told.exists());
+    let id = fs::read_to_string(process).unwrap();
+    wait_until("the end of the worker", || {
+        sleep(Duration::from_millis(100));
+        let probe = sandbox.program("/bin/kill", &["-0", id.trim()]).run();
+        probe.code != Some(0)
+    });
+}
+
+#[test]
 fn of_several_at_the_same_time_only_one_goes_on_with_a_conversation() {
     let slow = format!("/bin/sleep 0.3\n{}", print(WORKERS[1].2));
     let sandbox = codex(&slow);
@@ -227,6 +282,24 @@ fn a_task_can_begin_like_a_command() {
     let follow = [&HAND[..5], &["follow", "1", "of", "them"]].concat();
     assert_eq!(sandbox.ork(&follow).code, Some(0));
     assert!(call(&sandbox).input.ends_with("\n\nfollow 1 of them"));
+}
+
+#[test]
+fn a_run_that_could_not_start_says_so_later_as_well() {
+    let sandbox = answering();
+    fs::write(sandbox.path("bin/codex"), "#!/nowhere\n").unwrap();
+    let reason = "could not start it: No such file or directory (os error 2)";
+    let run = sandbox.ork(&HAND);
+    let error = format!("\nerror: {reason}\n");
+    assert_eq!(run.code, Some(1));
+    assert!(run.stderr.ends_with(&error), "{}", run.stderr);
+
+    let run = sandbox.ork(&["run", "follow", "1", "--json"]);
+    let report: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!((run.code, &report["failure"]), (Some(1), &reason.into()));
+    let time = report["seconds"].as_u64().unwrap();
+    let outcome = format!("error: run 1 failed after {time}s: {reason}\n");
+    assert_eq!(run.stderr, outcome);
 }
 
 #[test]

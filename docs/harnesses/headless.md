@@ -3,7 +3,7 @@
 What `ork` relies on when it hands a task or a question to a harness and nobody is there to answer it.
 Each statement was seen in a run of the real CLI on macOS, unless it says otherwise: Claude Code
 2.1.357, Codex 0.179.0, Antigravity 1.6.3, OpenCode 2.6.7 and Kiro 3.11.0. Test again before relying on
-something not listed. Kiro has a section of its own, which says how it was tested without a model.
+something not listed. Kiro has a section of its own, which says how it was tested.
 
 ## Models
 
@@ -64,6 +64,8 @@ One JSON object per line. The fields `ork` reads:
 | OpenCode    | `sessionID`       | `tool_use` and `text` with `part`  | The process ends                |
 
 - In Codex and OpenCode the answer is what the agent said last.
+- After a step that ends with `length`, which was cut off, or after an empty one, OpenCode goes on by
+  itself, according to its program. It does so up to two times, and then reports an error.
 - OpenCode reports a tool only when that has ended. Its `step_start` comes before, when the model begins.
 - An error comes as `error` in Codex and OpenCode, and in `result` in the other two. Codex sends an
   item of the type `error` for mere warnings, and `error` also before it tries again.
@@ -143,19 +145,29 @@ in this order, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE
 `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; only `ANTHROPIC_API_KEY` was
 tried, the rest is from its documentation. In Codex it is `CODEX_API_KEY`.
 
+For OpenCode and Kiro `ork` always names the home of the login, also when a key in the environment pays.
+OpenCode keeps its data below `XDG_DATA_HOME` when that is set, according to its program. Kiro prefers its
+login to `KIRO_API_KEY`, according to its documentation.
+
 ## Kiro
 
-A run spends credits. So a server on the same machine stood in for the model and tried what a model might.
+A run spends credits. A short one used about 0.01, which the CLI reports in the event `metadata` as
+`meteringUsage`. With claude-haiku-5.5, a consultation answered, and wrote nothing when it was asked to
+write. A run changed a file and ran it, and `--after`, `run steer` and `run follow` worked.
+
+For the rest, a server on the same machine stood in for the model and tried what a model might.
 `KIRO_KAS_ENDPOINT` and `KIRO_KAS_CONTROL_PLANE_ENDPOINT` name it, and any `KIRO_API_KEY` will do. The CLI
 was the real one.
 
 - **Starting:** `kiro-cli chat --no-interactive --agent-engine v3 --output-format stream-json --model M`,
-  with `--effort E`. The prompt goes to standard input. A model or an effort that does not exist is not
-  refused at the start. An agent is.
+  with `--effort E`. The prompt goes to standard input. An agent that does not exist is refused at the
+  start. A model or an effort is not. The vendor then refuses the model, and the run ends with code 1 and
+  an error that names it.
 - **What comes back:** `sessionUpdate` with the `sessionId` and an `update` in `data`:
   `agent_message_chunk` for a part of a text, `tool_call`, and `tool_call_update` with the status
   `failed`. The end is `runFinished` with a `status`, or `runError` with a `message`, also when the
-  account has reached its limit.
+  account has reached its limit. An answer that was cut off is a `success` too, but its `stopReason` is
+  `max_tokens` instead of `end_turn`.
 - **Stopping and going on:** `SIGINT` ended it after three seconds. `--resume-id ID` goes on with the
   session, in the mode it had unless `--agent` names another.
 - **The no-write mode:** `--agent plan --trust-tools=fs_read,grep,glob --workspace-trust untrusted`. That
@@ -167,7 +179,7 @@ was the real one.
   only: `fs_write` wrote outside the project. A sub-agent and a web page were refused. `createHook` was not:
   it writes to `.kiro/hooks` in the project, and that hook ran in the next run there.
 - **The account:** the login is in `~/Library/Application Support/kiro-cli`, wherever `KIRO_HOME` is.
-  According to its documentation it wins over `KIRO_API_KEY`.
+  `ork` names `~/.kiro` for it.
 
 ## What follows for ork
 
@@ -176,10 +188,12 @@ was the real one.
   names an account.
 - **A worker is no session.** Its hooks only guard the gate, and its MCP server `ork` offers nothing.
   `ORK_RUN` tells them so.
-- **An empty answer is a failure,** whatever the exit code says.
-- **A small process watches over `ork`,** and interrupts the CLI when `ork` is gone. Otherwise nobody would
-  stop Claude Code when a harness ends the command that waits for it.
+- **An empty answer is a failure,** whatever the exit code says. So is one that was cut off.
+- **It shows what Claude Code writes to its standard error,** such as the warning about an effort. That was
+  empty in the runs without a mistake. Codex writes warnings there in most runs.
+- **A small process watches over `ork`,** and stops the CLI when `ork` is gone, with `SIGKILL` if nothing
+  else helps. Otherwise nobody would stop Claude Code when a harness ends the command that waits for it.
 
 ## Not tested
 
-A run in Kiro with one of its own models. A run that ends at the limit of an account.
+A run that ends at the limit of an account.

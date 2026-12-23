@@ -252,6 +252,16 @@ impl Run {
     }
 }
 
+/// The real path of a directory. A file is an error, like a path that leads nowhere.
+pub fn real_directory(path: &Path) -> io::Result<PathBuf> {
+    let real = fs::canonicalize(path)?;
+    if real.is_dir() {
+        Ok(real)
+    } else {
+        Err(io::ErrorKind::NotADirectory.into())
+    }
+}
+
 /// Takes the lock in a directory, when nobody else has it.
 fn hold(directory: &Path) -> io::Result<File> {
     let lock = File::create(directory.join(LOCK))?;

@@ -30,9 +30,10 @@ const FOCUS: &str = "focus";
 const ROUTE: &str = "route";
 const KINDS: [&str; 3] = [SESSION, FOCUS, ROUTE];
 
-/// What all worktrees of the repository around a directory share. Outside of one, the directory.
-pub fn project(directory: &Path) -> PathBuf {
-    Place::of(directory).project
+/// The same directory in the main worktree of its repository, for a real path. If there is no such
+/// worktree, what all worktrees share. Outside of a repository, the directory itself.
+pub fn in_main_worktree(directory: &Path) -> PathBuf {
+    Place::of(directory).in_main_worktree(directory)
 }
 
 /// The open sessions of one ork home.

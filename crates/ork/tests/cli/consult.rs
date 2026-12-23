@@ -146,6 +146,57 @@ fn no_answer_is_a_failure_with_a_reason() {
 }
 
 #[test]
+fn a_part_of_an_answer_does_not_pass_for_all_of_it() {
+    let ask = |harness: &str, program: &str, output: &str| {
+        let sandbox = Sandbox::new();
+        install(&sandbox, program, &print(output));
+        let run = sandbox.ork(&["consult", "--harness", harness, "--model", "m-1", "Why?"]);
+        (sandbox, run)
+    };
+
+    // OpenCode goes on by itself. If something stops it there, there is no answer.
+    let half = r#"{"type":"text","sessionID":"s-1","part":{"text":"The first half."}}
+{"type":"step_finish","sessionID":"s-1","part":{"reason":"length"}}"#;
+    let rest = r#"{"type":"text","sessionID":"s-1","part":{"text":"The second half."}}
+{"type":"step_finish","sessionID":"s-1","part":{"reason":"stop"}}"#;
+    let (_, run) = ask("opencode", "opencode", half);
+    assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""));
+    let (_, run) = ask("opencode", "opencode", &[half, rest].join("\n"));
+    let whole = "The first half.\n\nThe second half.\n";
+    assert_eq!((run.code, run.stdout.as_str()), (Some(0), whole));
+
+    // Kiro does not, and calls it a success.
+    let (sandbox, run) = ask(
+        "kiro",
+        "kiro-cli",
+        r#"{"type":"sessionUpdate","data":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The first half of the ans"}}}}
+{"type":"runFinished","data":{"sessionId":"s-1","status":"success","stopReason":"max_tokens","finalText":"The first half of the ans","finalTextTruncated":false}}"#,
+    );
+    assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""));
+    let notes = notes(&run);
+    let reason = ": its answer was cut off: max_tokens";
+    assert!(notes[1].ends_with(reason), "{notes:?}");
+    assert_eq!(notes[2], "to go on with it: ork consult --after 1 '...'");
+    let log = sandbox.ork(&["run", "follow", "1"]).stdout;
+    assert!(log.ends_with(" The first half of the ans\n"), "{log}");
+}
+
+#[test]
+fn a_warning_of_claude_code_comes_with_its_answer() {
+    let warning = "Warning: Unknown --effort value 'extreme'";
+    for ((harness, program, output), is_shown) in [(WORKERS[0], true), (WORKERS[1], false)] {
+        let sandbox = Sandbox::new();
+        let warn = format!("echo \"{warning}\" >&2\n{}", print(output));
+        install(&sandbox, program, &warn);
+        let run = sandbox.ork(&[
+            "consult", "--harness", harness, "--model", "m-1", "--effort", "extreme", "Why?",
+        ]);
+        assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ANSWER\n"));
+        assert_eq!(notes(&run).contains(&warning), is_shown, "{harness}");
+    }
+}
+
+#[test]
 fn a_worker_stops_when_its_time_is_up() {
     let sandbox = busy();
     // Long enough for its first words, also when much else goes on.
@@ -159,6 +210,20 @@ fn a_worker_stops_when_its_time_is_up() {
     assert!(notes[1].ends_with(": its time was up"), "{notes:?}");
     assert_eq!(notes[2], "to go on with it: ork consult --after 1 '...'");
     assert!(sandbox.path("stopped").exists());
+}
+
+#[test]
+fn an_answer_counts_when_the_worker_stays_after_it() {
+    let complaint = print(r#"{"type":"error","message":"interrupted"}"#);
+    let answer = print(WORKERS[1].2);
+    let sandbox = codex(&format!(
+        "leave() {{\n{complaint}\nexit 1\n}}\ntrap leave INT\n{answer}\nwhile :; do /bin/sleep 0.05; \
+         done"
+    ));
+    let run = sandbox.ork(&[&ASK[..], &["--limit", "3s"]].concat());
+    assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ANSWER\n"));
+    let notes = notes(&run);
+    assert!(notes[1].starts_with("run 1 ended after "), "{notes:?}");
 }
 
 #[test]
@@ -278,11 +343,16 @@ fn a_request_that_cannot_work_is_refused() {
             (Some(1), expected.as_str())
         );
     }
-    let run = sandbox.ork(&[&ASK[..], &["--in", "nowhere"]].concat());
-    assert!(
-        run.stderr.starts_with("error: cannot work in "),
-        "{}",
-        run.stderr
-    );
+    fs::write(sandbox.path("file"), "").unwrap();
+    let root = fs::canonicalize(sandbox.path("")).unwrap();
+    for (directory, reason) in [
+        ("nowhere", "No such file or directory (os error 2)"),
+        ("file", "not a directory"),
+    ] {
+        let run = sandbox.ork(&[&ASK[..], &["--in", directory]].concat());
+        let place = root.join(directory);
+        let refusal = format!("error: cannot work in {}: {reason}\n", place.display());
+        assert_eq!((run.code, run.stderr), (Some(1), refusal));
+    }
     assert!(!Path::new(&sandbox.ork_home()).join("runs").exists());
 }

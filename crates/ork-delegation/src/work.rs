@@ -28,8 +28,20 @@ const SIGNALS: [(Signal, Duration); 3] = [
 ];
 
 /// What ends a worker when this process is killed, because not every CLI notices that. Only this
-/// process holds the input of it open.
-const WATCH: &str = r#"read -r _; kill -INT "$0""#;
+/// process holds the input of it open. The signals and their times are those above, because a worker
+/// ignores the first one if a shell started this process in the background.
+const WATCH: &str = r#"
+read -r _
+seconds=0
+while kill -0 "$0"; do
+    case $seconds in
+        0) kill -INT "$0" ;;
+        10) kill -TERM "$0" ;;
+        13) kill -KILL "$0"; exit ;;
+    esac
+    /bin/sleep 1
+    seconds=$((seconds + 1))
+done"#;
 
 /// How many lines a worker's complaint can have.
 const LINES: usize = 5;
@@ -46,7 +58,10 @@ impl Run {
         let mut text = text.to_owned();
         loop {
             let turn = self.turn(launcher, &text, limit);
-            let (outcome, addition) = turn.map_err(RunError::Start)?;
+            let turn = turn.map_err(RunError::Start).inspect_err(|error| {
+                self.end(Err(error.to_string()));
+            });
+            let (outcome, addition) = turn?;
             match addition {
                 Some(addition) => text = addition,
                 None => return Ok(self.end(outcome)),
@@ -84,12 +99,15 @@ impl Run {
         let mut stream = Stream::new(launcher.worker);
         let is_late = self.listen(&mut child, &lines, &mut stream, limit)?;
         let _ = watch.kill().and_then(|()| watch.wait());
-        if is_late {
-            return Ok((Err("its time was up".to_owned()), None));
-        }
-        let addition = stream.session().is_some().then(|| self.addition());
-        let outcome = stream.finish();
-        let outcome = outcome.map_err(|reason| reason.unwrap_or_else(|| self.complaint()));
+        let can_go_on = !is_late && stream.session().is_some();
+        let addition = can_go_on.then(|| self.addition());
+        let outcome = stream.finish().map_err(|reason| {
+            if is_late {
+                return "its time was up".to_owned();
+            }
+            let reason = reason.or_else(|| self.complaint());
+            reason.unwrap_or_else(|| "it ended without a word".to_owned())
+        });
         Ok((outcome, addition.flatten()))
     }
 
@@ -105,6 +123,10 @@ impl Run {
         let mut is_late = false;
         let mut end: Option<Instant> = None;
         while end.is_none_or(|end| end.elapsed() < REST) {
+            if is_late && stream.has_answer() {
+                // It can report an error because it was stopped. That does not take its answer back.
+                break;
+            }
             match lines.recv_timeout(PAUSE) {
                 Ok(line) => self.note(&line, stream),
                 Err(RecvTimeoutError::Timeout) if end.is_none() => {}
@@ -159,15 +181,12 @@ impl Run {
     }
 
     /// What the CLI wrote to its standard error, as far as it is of use.
-    fn complaint(&self) -> String {
+    pub fn complaint(&self) -> Option<String> {
         let text = fs::read(self.directory.join(COMPLAINTS)).unwrap_or_default();
         let text = String::from_utf8_lossy(&text);
         let mut lines: Vec<&str> = text.trim().lines().rev().take(LINES).collect();
         lines.reverse();
-        match lines[..] {
-            [] => "it ended without a word".to_owned(),
-            _ => lines.join("\n"),
-        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// Notes how it went. The answer matters more than the note, so a failure here is not reported.

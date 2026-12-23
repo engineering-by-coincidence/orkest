@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -61,12 +62,58 @@ fn a_directory_allows_only_what_is_listed_for_it() {
 fn a_worktree_allows_no_more_than_its_repository() {
     let sandbox = answering();
     let (main, second) = sandbox.repository();
-    allow(&sandbox, &json!({ main.to_str().unwrap(): [] }).to_string());
-    for directory in [&main, &second] {
-        let run = hand(&sandbox, directory);
-        let refusal = "\nallowed there: nothing\n";
-        assert!(run.stderr.contains(refusal), "{}", run.stderr);
+    let [all, open, secret] = ["", "open", "secret"].map(|name| {
+        for worktree in [&main, &second] {
+            fs::create_dir_all(worktree.join(name)).unwrap();
+        }
+        main.join(name).display().to_string()
+    });
+    let codex = json!([{ "harness": "codex" }]);
+    for (policy, name, is_allowed) in [
+        (json!({ &all: [] }), "", false),
+        (json!({ &all: [] }), "open", false),
+        (json!({ &secret: [] }), "secret", false),
+        (json!({ &secret: [] }), "open", true),
+        // Here as well, the closest directory counts.
+        (json!({ &all: [], &open: codex }), "open", true),
+        (json!({ &all: [], &open: codex }), "secret", false),
+    ] {
+        allow(&sandbox, &policy.to_string());
+        for worktree in [&main, &second] {
+            let run = hand(&sandbox, &worktree.join(name));
+            assert_eq!(run.code == Some(0), is_allowed, "{policy} {name}");
+            let is_refused = run.stderr.contains("\nallowed there: nothing\n");
+            assert_eq!(is_refused, !is_allowed, "{}", run.stderr);
+        }
     }
+}
+
+#[test]
+fn a_repository_can_do_without_a_main_worktree() {
+    let sandbox = answering();
+    let (main, second) = sandbox.repository();
+    let config = main.join(".git/config");
+    fs::write(config, "[core]\n\tbare = true\n").unwrap();
+    // Nothing is checked out beside a bare repository, so this directory is no part of it.
+    let secret = main.join("secret");
+    fs::create_dir(&secret).unwrap();
+    fs::create_dir(second.join("secret")).unwrap();
+    for (listed, code) in [(secret, 0), (main, 1)] {
+        let policy = json!({ listed.to_str().unwrap(): [] });
+        allow(&sandbox, &policy.to_string());
+        let run = hand(&sandbox, &second.join("secret"));
+        assert_eq!(run.code, Some(code), "{}", run.stderr);
+    }
+}
+
+#[test]
+fn outside_of_a_repository_no_file_called_config_is_read() {
+    let sandbox = answering();
+    // Whoever reads a pipe waits until somebody writes into it.
+    let pipe = sandbox.path("config").display().to_string();
+    let made = sandbox.program("/usr/bin/mkfifo", &[&pipe]).run();
+    assert_eq!(made.code, Some(0), "{}", made.stderr);
+    assert_eq!(hand(&sandbox, &sandbox.path("")).code, Some(0));
 }
 
 #[test]
@@ -104,10 +151,40 @@ fn whoever_goes_on_with_a_run_needs_the_permission_too() {
 }
 
 #[test]
+fn a_file_behind_a_link_that_leads_nowhere_is_a_mistake() {
+    let sandbox = answering();
+    let file = allow(&sandbox, "{}");
+    let directory = file.parent().unwrap();
+    // This link leads to a directory without the file, so there are no limits.
+    fs::remove_file(&file).unwrap();
+    fs::remove_dir(directory).unwrap();
+    symlink(sandbox.path("bin"), directory).unwrap();
+    assert_eq!(hand(&sandbox, &sandbox.path("")).code, Some(0));
+
+    let refuses = |link: &Path| {
+        let run = hand(&sandbox, &sandbox.path(""));
+        let reason = format!(
+            "error: could not read what the user allows: {}: {}: this link leads nowhere\n",
+            file.display(),
+            link.display()
+        );
+        assert_eq!((run.code, run.stderr), (Some(1), reason));
+    };
+    fs::remove_file(directory).unwrap();
+    symlink(sandbox.path("gone"), directory).unwrap();
+    refuses(directory);
+    fs::remove_file(directory).unwrap();
+    fs::create_dir(directory).unwrap();
+    symlink(sandbox.path("gone"), &file).unwrap();
+    refuses(&file);
+}
+
+#[test]
 fn with_a_mistake_in_the_file_nothing_is_allowed() {
     let sandbox = answering();
     for (policy, reason) in [
         ("{", "EOF while parsing"),
+        ("{} {}", "trailing characters"),
         (
             r#"{ "~": [{ "harness": "codex", "modell": "m" }] }"#,
             "unknown field `modell`",
@@ -119,6 +196,22 @@ fn with_a_mistake_in_the_file_nothing_is_allowed() {
         (
             r#"{ "~/nowhere": [{ "harness": "codex" }] }"#,
             "/user/nowhere: No such file",
+        ),
+        (
+            r#"{ "~/.config/ork/policy.json": [] }"#,
+            "/user/.config/ork/policy.json: not a directory",
+        ),
+        (
+            r#"{ "~": [{ "harness": "claude" }] }"#,
+            "claude: the harnesses are claude-code, codex, antigravity, opencode, kiro",
+        ),
+        (
+            r#"{ "~": [], "~": [{ "harness": "codex" }] }"#,
+            "~: another entry is about the same directory",
+        ),
+        (
+            r#"{ "~": [], "~/../user": [{ "harness": "codex" }] }"#,
+            "~/../user: another entry is about the same directory",
         ),
     ] {
         let file = allow(&sandbox, policy);

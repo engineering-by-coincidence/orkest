@@ -29,6 +29,23 @@ impl Place {
         })
     }
 
+    /// The same directory in the main worktree, for a real path. Without one, what the worktrees share.
+    pub(crate) fn in_main_worktree(&self, directory: &Path) -> PathBuf {
+        let below = directory.strip_prefix(&self.worktree).ok();
+        let same = self.main_worktree().zip(below);
+        same.map_or_else(|| self.project.clone(), |(main, below)| main.join(below))
+    }
+
+    /// It is around the directory `.git`, unless git says that nothing is checked out there.
+    fn main_worktree(&self) -> Option<&Path> {
+        if !self.project.ends_with(".git") {
+            return None;
+        }
+        let config = fs::read_to_string(self.project.join("config")).unwrap_or_default();
+        let is_bare = config.lines().any(|line| line.trim() == "bare = true");
+        self.project.parent().filter(|_| !is_bare)
+    }
+
     /// What people call the project: `website` for `/work/website/.git` and `/work/website.git`.
     pub(crate) fn name(&self) -> String {
         let names = self.project.ancestors().filter_map(Path::file_name);
