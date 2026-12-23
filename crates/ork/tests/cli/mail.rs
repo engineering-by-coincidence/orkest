@@ -1,5 +1,6 @@
 //! ork mail, and the hooks that hand messages over.
 
+mod clear;
 mod limits;
 
 use std::fs;

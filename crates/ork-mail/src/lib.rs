@@ -175,6 +175,26 @@ impl Mail {
         })
     }
 
+    /// Hands over a mailbox, and what waits to wake its owner, to a new session that takes its place.
+    pub fn hand_over(&self, from: &str, to: &str) -> io::Result<()> {
+        if from == to {
+            return Ok(());
+        }
+        let (from_dir, to_dir) = (self.directory.join(from), self.directory.join(to));
+        move_messages(&from_dir.join(READ), &to_dir.join(READ))?;
+        move_messages(&from_dir, &to_dir)?;
+        let untold = self.directory.join(UNTOLD);
+        let prefix = format!("{from}.");
+        for path in entries(&untold)? {
+            let name = path.file_name().and_then(|it| it.to_str());
+            let Some(id) = name.and_then(|name| name.strip_prefix(&prefix)) else {
+                continue;
+            };
+            move_one(&path, &untold.join(format!("{to}.{id}")))?;
+        }
+        Ok(())
+    }
+
     /// Moves a message to those that were read. False when it was not there.
     fn mark(&self, mailbox: &str, id: &str) -> io::Result<bool> {
         let name = file(id);
@@ -264,6 +284,30 @@ fn files(directory: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
     let mut files: Vec<_> = entries(directory)?.into_iter().filter_map(number).collect();
     files.sort();
     Ok(files)
+}
+
+/// Moves every message file in one directory into another, and removes the first if it is empty then.
+fn move_messages(from: &Path, to: &Path) -> io::Result<()> {
+    let files = files(from)?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    ork_home::create_private(to)?;
+    for (_, path) in files {
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        move_one(&path, &to.join(name))?;
+    }
+    let _ = fs::remove_dir(from);
+    Ok(())
+}
+
+fn move_one(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(|error| ork_home::at(from, &error)),
+    }
 }
 
 /// Removes the messages before this number, and the directory if nothing is left in it.

@@ -108,6 +108,10 @@ pub(crate) fn send(sandbox: &Sandbox, harness: &str, event: &Value) -> Option<St
         }
     };
     let text = answer.pointer(text).and_then(Value::as_str);
+    if name == Some(&json!("SessionStart")) && text.is_none() {
+        assert!(answer.pointer("/hookSpecificOutput/sessionTitle").is_some());
+        return None;
+    }
     Some(text.expect("the agent reads a text").to_owned())
 }
 

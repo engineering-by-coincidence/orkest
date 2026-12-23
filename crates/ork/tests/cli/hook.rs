@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::harness::{event, name, session};
 use crate::support::{Run, Sandbox};
 
 fn before_shell(command: &str) -> String {
@@ -129,6 +130,52 @@ fn the_gate_is_ready_again_after_its_directory_was_cleared() {
     assert_eq!(code, Some(1));
     let start = "error: could not open the mailbox: ";
     assert!(text.starts_with(start), "{text}");
+}
+
+#[test]
+fn claude_code_gets_the_name_of_a_session_without_a_title() {
+    let sandbox = Sandbox::new();
+    let call = |harness: &str, input: &Value| {
+        sandbox
+            .prepare(&["hook", harness])
+            .input(&input.to_string())
+            .run()
+            .stdout
+    };
+    let start = event("SessionStart", "first", json!({ "source": "startup" }));
+    let answer: Value = serde_json::from_str(&call("claude-code", &start)).unwrap();
+    let first = name(&sandbox, "first");
+    assert_eq!(
+        answer,
+        json!({
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "sessionTitle": first,
+            }
+        })
+    );
+
+    // One that the user has chosen stays as it is.
+    let titled = event(
+        "SessionStart",
+        "first",
+        json!({ "source": "resume", "session_title": "parser rewrite" }),
+    );
+    assert_eq!(call("claude-code", &titled), "");
+
+    // After /clear the new session has no title yet, and gets the kept name.
+    call(
+        "claude-code",
+        &event("SessionEnd", "first", json!({ "reason": "clear" })),
+    );
+    let cleared = event("SessionStart", "second", json!({ "source": "clear" }));
+    let answer: Value = serde_json::from_str(&call("claude-code", &cleared)).unwrap();
+    assert_eq!(answer["hookSpecificOutput"]["sessionTitle"], first);
+    assert_eq!(session(&sandbox)["id"], "second");
+
+    // Codex has nothing like it.
+    let codex = event("SessionStart", "third", json!({ "source": "startup" }));
+    assert_eq!(call("codex", &codex), "");
 }
 
 #[test]

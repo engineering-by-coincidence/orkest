@@ -14,6 +14,7 @@ mod models;
 mod process;
 mod servers;
 mod stream;
+mod transcript;
 mod trust;
 mod turn;
 pub mod usage;
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-pub use crate::event::{Command, Event, Moment, Phase, SessionEvent};
+pub use crate::event::{Command, Effort, Event, Moment, Phase, SessionEvent};
 pub use crate::file::FileError;
 pub use crate::installation::{
     Installation, Obstacle, Outcome, Part, Places, Programs, SetupError, State, Task,
