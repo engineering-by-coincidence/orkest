@@ -1,62 +1,41 @@
-//! What makes a run of each known tool heavy, judged by its arguments.
+//! What makes a run of each known tool heavy, judged by its arguments, and what a script or a task
+//! says by its name.
+
+mod options;
 
 use std::path::Path;
 
-use crate::kind::Kind;
+use crate::kind::{Kind, PACKAGE_VALUES, after_options};
+use options::{
+    CARGO_PARTS, CARGO_TEST_VALUES, CARGO_VALUES, ESLINT_VALUES, INFORMATION, MOCHA_VALUES,
+    NARROWING, PYTEST_VALUES, TEST_VALUES, TSC_VALUES,
+};
 
 /// With more files than this, a run that names its files is as heavy as a whole one.
 const MANY_FILES: usize = 10;
 
-/// Programs that can be started by name through a package manager.
-pub(crate) const TOOLS: &[&str] = &[
-    "eslint", "jest", "next", "playwright", "rollup", "storybook", "tsc", "tsup", "vite", "vitest",
-    "webpack",
+/// Programs that only ever check, whatever they are told.
+const CHECKERS: &[&str] = &[
+    "mypy", "nox", "oxlint", "prettier", "pyright", "rspec", "ruff", "tox", "vue-tsc",
+];
+/// Build tools that ork judges by the names of their tasks, and no further.
+const BUILD_TOOLS: &[&str] = &[
+    "bazel", "deno", "dotnet", "go", "gradle", "gradlew", "just", "lerna", "make", "mvn", "mvnw",
+    "nx", "swift", "turbo", "xcodebuild",
 ];
 
-/// Programs that only ever check, and quickly.
-pub(crate) const QUICK_TOOLS: &[&str] = &["mypy", "oxlint", "prettier", "pyright", "ruff"];
+/// Words that say, in the name of a script, that it is a test, a build or a check.
+const CHECKS: &[&str] = &[
+    "build", "check", "checks", "e2e", "eslint", "lint", "test", "tests", "tsc", "typecheck",
+    "types",
+];
+/// More of them, for the tasks of build tools.
+const STEPS: &[&str] = &["assemble", "compile", "package", "verify", "vet"];
+/// Words that say that it keeps running.
+const ENDLESS: &[&str] = &["dev", "serve", "start", "watch"];
 
-/// Options that only ask for information.
-const INFORMATION: &[&str] = &[
-    "--collect-only", "--help", "--init", "--list", "--listTests", "--print-config",
-    "--showConfig", "--version", "-V", "-h",
-];
-/// Options that narrow a test run to what changed or to a pattern.
-const NARROWING: &[&str] = &[
-    "--changed", "--changedSince", "--findRelatedTests", "--lastCommit", "--onlyChanged",
-    "--testPathPattern", "--testPathPatterns", "-o",
-];
-
-/// Options followed by a value, which must not be taken for a file.
-const TEST_VALUES: &[&str] = &[
-    "--config", "--configLoader", "--coverageDirectory", "--environment", "--exclude",
-    "--maxWorkers", "--mode", "--outputFile", "--pool", "--project", "--reporter", "--root",
-    "--selectProjects", "--shard", "--testNamePattern", "--testPathIgnorePatterns",
-    "--testTimeout", "-c", "-r", "-t", "-w",
-];
-const PLAYWRIGHT_VALUES: &[&str] = &[
-    "--config", "--grep", "--project", "--reporter", "--retries", "--shard", "--workers", "-c",
-    "-g", "-j",
-];
-const ESLINT_VALUES: &[&str] = &[
-    "--cache-location", "--config", "--ext", "--format", "--global", "--ignore-pattern",
-    "--max-warnings", "--output-file", "--parser", "--parser-options", "--plugin", "--rule",
-    "--stdin-filename", "--suppressions-location", "-c", "-f", "-o",
-];
-const TSC_VALUES: &[&str] = &[
-    "--jsx", "--lib", "--module", "--outDir", "--project", "--target", "-p",
-];
-const PYTEST_VALUES: &[&str] = &[
-    "--durations", "--junitxml", "--maxfail", "--rootdir", "--tb", "-c", "-k", "-m", "-n", "-o",
-    "-p",
-];
-const CARGO_VALUES: &[&str] = &[
-    "--features", "--jobs", "--manifest-path", "--profile", "--target", "--target-dir", "-F", "-j",
-];
-/// Options that pick a part of a Cargo workspace.
-const CARGO_PARTS: &[&str] = &[
-    "--bin", "--doc", "--example", "--lib", "--package", "--test", "-p",
-];
+/// A project itself, and the directories in it that hold all tests, alone or beside the code.
+const SUITES: &[&str] = &["", ".", "__tests__", "e2e", "spec", "src", "test", "tests"];
 
 /// Heavy or light, for a check that runs to its end.
 pub(crate) fn judge(arguments: &[String], is_check: bool, is_whole: bool) -> Kind {
@@ -69,47 +48,63 @@ pub(crate) fn judge(arguments: &[String], is_check: bool, is_whole: bool) -> Kin
     }
 }
 
-pub(crate) fn python(module: &str, arguments: &[String]) -> Kind {
-    let is_whole = match module {
-        "pytest" => is_whole(arguments, PYTEST_VALUES),
+/// What a run of a known tool is, and nothing for any other program.
+pub(crate) fn tool(name: &str, arguments: &[String]) -> Option<Kind> {
+    // A package manager keeps this one for itself, as in `npm run webpack -- serve`.
+    let arguments = match arguments {
+        [separator, rest @ ..] if separator == "--" => rest,
+        all => all,
+    };
+    let kind = match name {
+        "cargo" => cargo(arguments),
+        "pytest" => judge(arguments, true, is_whole(arguments, PYTEST_VALUES)),
         "unittest" => {
             let discovers =
                 arguments.is_empty() || arguments.iter().any(|argument| argument == "discover");
-            discovers && !has(arguments, &["--pattern", "-k", "-p"])
+            let is_whole = discovers && !has(arguments, &["--pattern", "-k", "-p"]);
+            judge(arguments, true, is_whole)
         }
-        _ => return Kind::Other,
+        name if CHECKERS.contains(&name) => judge(arguments, true, false),
+        name if BUILD_TOOLS.contains(&name) => {
+            // Gradle leaves out the task behind `-x`.
+            let tasks = targets(arguments, &["-x"]);
+            judge(arguments, is_told_to_check(tasks), false)
+        }
+        name => return javascript(name, arguments),
     };
-    judge(arguments, true, is_whole)
+    Some(kind)
 }
 
-pub(crate) fn cargo(arguments: &[String]) -> Kind {
+fn cargo(arguments: &[String]) -> Kind {
     let arguments = match arguments {
         [toolchain, rest @ ..] if toolchain.starts_with('+') => rest,
         all => all,
     };
-    let Some((command, arguments)) = arguments.split_first() else {
-        return Kind::Other;
+    let (command, arguments) = match after_options(arguments, CARGO_VALUES) {
+        [nextest, run, rest @ ..] if nextest == "nextest" && run == "run" => ("test", rest),
+        [command, rest @ ..] => (command.as_str(), rest),
+        [] => return Kind::Other,
     };
-    let is_whole = !has(arguments, CARGO_PARTS);
-    match command.as_str() {
-        "t" | "test" => judge(
-            arguments,
-            true,
-            is_whole && self::is_whole(arguments, CARGO_VALUES),
-        ),
-        "b" | "build" => judge(
-            arguments,
-            true,
-            is_whole && has(arguments, &["--release", "-r"]),
-        ),
-        "bench" | "c" | "check" | "clippy" | "doc" | "fmt" | "nextest" | "xtask" => Kind::Light,
-        _ => Kind::Other,
-    }
+    // Cargo's own arguments end at "--". Behind it, a name picks some of the tests as well.
+    let mut halves = arguments.splitn(2, |argument| argument == "--");
+    let own = halves.next().unwrap_or_default();
+    let for_tests = halves.next().unwrap_or_default();
+    let mut names = targets(own, CARGO_VALUES).chain(targets(for_tests, CARGO_TEST_VALUES));
+    let is_whole = !has(own, CARGO_PARTS);
+    let (is_check, is_whole) = match command {
+        "t" | "test" => (true, is_whole && names.next().is_none()),
+        "b" | "build" => (true, is_whole && has(own, &["--release", "-r"])),
+        "xtask" => (is_told_to_check(targets(own, &[]).next()), false),
+        "bench" | "c" | "check" | "clippy" | "doc" | "fmt" | "nextest" => (true, false),
+        _ => (false, false),
+    };
+    judge(arguments, is_check, is_whole)
 }
 
-pub(crate) fn tool(name: &str, arguments: &[String]) -> Kind {
+fn javascript(name: &str, arguments: &[String]) -> Option<Kind> {
     let subcommand = arguments.first().map_or("", String::as_str);
     let after = arguments.get(1..).unwrap_or_default();
+    let tests = |arguments: &[String]| is_whole(arguments, TEST_VALUES) && !has(arguments, &["-o"]);
     let (is_check, is_whole) = match name {
         // Type checking a few named files is quick; a project is not.
         "tsc" => {
@@ -125,58 +120,128 @@ pub(crate) fn tool(name: &str, arguments: &[String]) -> Kind {
             (true, is_whole && !has(arguments, &["--stdin"]))
         }
         "jest" => (true, tests(arguments)),
+        "mocha" => (true, is_whole(arguments, MOCHA_VALUES)),
         "vitest" => match subcommand {
             "dev" | "init" | "watch" => (false, false),
             "list" => (true, false),
             "bench" | "related" | "run" => (true, tests(after)),
             _ => (true, tests(arguments)),
         },
-        "playwright" => (subcommand == "test", is_whole(after, PLAYWRIGHT_VALUES)),
+        // Somebody has to step through the test then.
+        "playwright" if has(after, &["--debug"]) => (false, false),
+        "playwright" => (subcommand == "test", tests(after)),
+        "cypress" => (subcommand == "run", false),
         "next" | "storybook" | "vite" => (subcommand == "build", true),
         // The bundlers build unless told otherwise.
-        _ => (subcommand != "serve", true),
+        "webpack" if ["s", "serve", "server", "w", "watch"].contains(&subcommand) => (false, false),
+        "rollup" | "tsup" | "webpack" => (true, true),
+        _ => return None,
     };
-    // Jest takes a number of workers there. The others watch, whatever comes after it.
-    let watches = name != "jest" && has(arguments, &["-w"]);
-    judge(
-        arguments,
-        is_check && !watches,
-        is_whole && !has(arguments, &["-v"]),
-    )
+    let watches = |argument: &String| {
+        let letters = argument.strip_prefix('-').unwrap_or_default();
+        match name {
+            // Jest takes a number of workers there. The others watch, whatever comes after it.
+            "jest" => false,
+            // These take several options in one, as in `rollup -cw`.
+            "rollup" | "tsc" | "tsup" => {
+                letters.contains('w') && letters.chars().all(|letter| letter.is_ascii_lowercase())
+            }
+            _ => letters == "w",
+        }
+    };
+    let is_check = is_check && !arguments.iter().any(watches);
+    let is_whole = is_whole && !has(arguments, &["-v"]);
+    Some(judge(arguments, is_check, is_whole))
 }
 
-fn tests(arguments: &[String]) -> bool {
-    let narrowed =
-        has(arguments, NARROWING) && targets(arguments, TEST_VALUES).count() <= MANY_FILES;
-    !narrowed && is_whole(arguments, TEST_VALUES)
+/// A package script says what it does in its name: `test`, `build:prod`, `lint`. One that is
+/// named after something else first, as in `docs:build`, may be small.
+pub(crate) fn package_script(name: &str, arguments: &[String]) -> Kind {
+    // A test with one of these behind it waits for somebody to look, while `build:ui` just ends.
+    let mut test = parts(name).skip_while(|part| !["e2e", "test", "tests"].contains(part));
+    let waits = test.any(|part| ["debug", "open", "ui"].contains(&part));
+    let is_check = says(name, CHECKS) && !says(name, ENDLESS) && !waits;
+    let first = parts(name).next().unwrap_or_default();
+    let is_named_after_it = name == "type-check" || CHECKS.contains(&first);
+    let is_narrow = says(name, &["affected", "changed", "file", "related", "staged"]);
+    let values = [PACKAGE_VALUES, TEST_VALUES].concat();
+    let is_whole = is_named_after_it && !is_narrow && is_whole(arguments, &values);
+    judge(arguments, is_check, is_whole && !has(arguments, &["-v"]))
+}
+
+/// A script of the repository's own that says it checks something, as in `scripts/check.sh` or
+/// `scripts/site.mjs build`.
+pub(crate) fn own_script(path: &str, arguments: &[String]) -> Kind {
+    let path = Path::new(path);
+    let is_code = path.extension().is_some();
+    let name = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let mut parts = name.split(['-', '.', '_']);
+    let is_named_so = parts.any(|part| CHECKS.contains(&part));
+    let is_told_to = arguments
+        .first()
+        .is_some_and(|word| CHECKS.contains(&word.as_str()));
+    let is_file = is_code || path.components().count() > 1;
+    let is_check = is_file && is_named_so || is_code && is_told_to;
+    judge(arguments, is_check, false)
+}
+
+/// True when a task says that it tests, builds or checks, and none that it serves, runs or deploys
+/// something.
+pub(crate) fn is_told_to_check<'words>(tasks: impl IntoIterator<Item = &'words str>) -> bool {
+    let mut is_check = false;
+    for task in tasks {
+        let says_so = says(task, CHECKS) || says(task, STEPS);
+        // `make build run` starts the program, unlike `turbo run build` and `run-tests`.
+        let runs = is_check && !says_so && says(task, &["run"]);
+        if runs || says(task, ENDLESS) || says(task, &["deploy", "publish", "push"]) {
+            return false;
+        }
+        is_check |= says_so;
+    }
+    is_check
+}
+
+/// True when a part of a name is one of the words.
+fn says(name: &str, words: &[&str]) -> bool {
+    parts(name).any(|part| words.contains(&part))
+}
+
+fn parts(name: &str) -> impl Iterator<Item = &str> {
+    name.split([':', '-', '_'])
 }
 
 /// True for a command that keeps running.
 fn is_endless(arguments: &[String]) -> bool {
-    let mut arguments = arguments.iter().map(String::as_str).peekable();
-    while let Some(argument) = arguments.next() {
-        let watches = match argument {
-            "--ui" | "--watch" | "--watchAll" => true,
+    arguments.iter().enumerate().any(|(position, argument)| {
+        let next = arguments.get(position + 1).map_or("", String::as_str);
+        match argument.split_once('=').unwrap_or((argument, next)) {
+            // Mocha has styles of tests there, and Turborepo styles of output.
+            ("--ui", "bdd" | "exports" | "qunit" | "stream" | "tdd" | "tui") => false,
+            ("--continuous" | "--ui" | "--watch" | "--watchAll", value) => value != "false",
             // With a value it is the number of workers, or a workspace.
-            "-w" => arguments.peek().is_none_or(|next| next.starts_with('-')),
+            ("-w", value) => value.is_empty() || value.starts_with('-'),
             _ => false,
-        };
-        if watches {
-            return true;
         }
-    }
-    false
+    })
 }
 
 /// True when a run names no files, or so many that it hardly matters.
-pub(crate) fn is_whole(arguments: &[String], values: &[&str]) -> bool {
-    let named = targets(arguments, values)
-        .filter(|target| !matches!(*target, "." | "./"))
-        .count();
-    named == 0 || named > MANY_FILES
+fn is_whole(arguments: &[String], values: &[&str]) -> bool {
+    let is_part = |target: &&str| {
+        let path = target.trim_start_matches("./").trim_end_matches('/');
+        !SUITES.contains(&path)
+    };
+    match targets(arguments, values).filter(is_part).count() {
+        0 => !has(arguments, NARROWING),
+        named => named > MANY_FILES,
+    }
 }
 
-/// Files, directories and filters: every argument that is neither an option nor its value.
+/// Files, directories and filters: every argument that is neither an option nor its value, nor a
+/// number.
 fn targets<'words>(
     arguments: &'words [String],
     values: &[&str],
@@ -186,10 +251,16 @@ fn targets<'words>(
         .iter()
         .map(String::as_str)
         .filter(move |argument| {
-            let skipped = is_value || argument.starts_with('-');
-            is_value = !is_value && values.contains(argument);
+            let skipped = is_value || argument.starts_with('-') || is_number(argument);
+            is_value = values.contains(argument);
             !skipped
         })
+}
+
+/// A number or a percentage.
+fn is_number(word: &str) -> bool {
+    let mut parts = word.trim_end_matches('%').split('.');
+    parts.all(|digits| digits.parse::<u64>().is_ok())
 }
 
 /// True when one of the options is present, alone or as `--option=value`.
@@ -205,4 +276,188 @@ pub(crate) fn has(arguments: &[String], options: &[&str]) -> bool {
 /// A single file, not a directory or a pattern.
 fn is_file(target: &str) -> bool {
     Path::new(target).extension().is_some() && !target.contains(['*', '?', '{'])
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::kind::{Kind, kind};
+    use crate::shell::commands;
+
+    fn assert_kind(expected: Kind, lines: &[&str]) {
+        for line in lines {
+            assert_eq!(kind(&commands(line)[0].words), expected, "{line}");
+        }
+    }
+
+    fn heavy(lines: &[&str]) {
+        assert_kind(Kind::Heavy, lines);
+    }
+
+    fn light(lines: &[&str]) {
+        assert_kind(Kind::Light, lines);
+    }
+
+    fn other(lines: &[&str]) {
+        assert_kind(Kind::Other, lines);
+    }
+
+    #[test]
+    fn programs_that_only_run_another_one_are_looked_through() {
+        heavy(&[
+            "uv run pytest", "uv run python -m pytest", "uv run -m pytest",
+            "uv run --with x pytest", "uv run --python 3.12 pytest", "uv run -p 3.12 pytest",
+            "uv --project a run pytest", "poetry run pytest", "pipenv run pytest",
+            "hatch -e a run pytest", "coverage run -m pytest", "coverage run -m unittest",
+        ]);
+        heavy(&[
+            "coverage run -p --source app -m pytest",
+            "python3 -m coverage run -m pytest",
+        ]);
+        light(&[
+            "uv run pytest tests/a.py", "uv run make test", "bundle exec rspec", "hatch run test",
+            "pipenv run lint",
+        ]);
+        other(&[
+            "uv add pytest", "uv run serve.py", "hatch run docs:serve", "coverage report", "uv run",
+        ]);
+    }
+
+    #[test]
+    fn a_package_is_known_by_its_name_whatever_its_version() {
+        heavy(&[
+            "npx vitest@latest run", "bunx vitest@4 run", "pnpm dlx vitest@4 run",
+            "yarn dlx vitest@4.1 run", "npm exec jest@30", "npx @scope/vitest@1 run",
+            "npx -p typescript tsc", "npx --package a@1 tsc -b", "npm exec vitest@4 -- run",
+        ]);
+        light(&[
+            "npx eslint@9 src/a.ts", "npx @scope/build-web@1.2", "npx lib/@a/b.js test",
+        ]);
+        other(&["npx vite@7", "npx tool@1.2 build"]);
+    }
+
+    #[test]
+    fn a_package_script_is_found_however_it_is_run() {
+        heavy(&[
+            "npm t", "npm tst", "yarn workspaces run test", "yarn run jest",
+            "npm run vitest -- run", "npm --loglevel error test",
+        ]);
+        heavy(&[
+            "yarn workspaces foreach -A run test",
+            "yarn workspaces foreach -Ap --include 'web-*' run build",
+        ]);
+        light(&["npm t -- src/a.test.ts", "yarn workspaces run docs:build"]);
+        other(&[
+            "yarn workspaces focus", "yarn workspaces list", "npm run webpack -- serve",
+        ]);
+    }
+
+    #[test]
+    fn a_build_tool_is_judged_by_its_task() {
+        light(&[
+            "make test", "make -j 4 build", "just check", "./gradlew test", "gradle :app:test",
+            "gradle clean assemble", "mvn clean package", "./mvnw verify", "go test ./...",
+            "go build ./...", "go vet ./...", "swift test", "dotnet test", "deno task lint",
+            "bazel test //...", "npx turbo run build", "yarn turbo test:unit",
+            "npx nx run-many -t test", "nx test ui", "nx run tools:test", "npx lerna run build",
+            "xcodebuild test", "tox", "nox", "npx vue-tsc --noEmit", "npx cypress run",
+            "turbo run build --ui stream", "make build run-tests", "gradle build -x test",
+            "mvn compile",
+        ]);
+        other(&[
+            "make", "make deploy", "just deploy test", "nx run test-app:deploy", "mvn deploy",
+            "gradle --build-cache run", "go run .", "go get x", "nx serve test-app",
+            "turbo run dev", "turbo run build:watch", "gradle test --continuous",
+            "npx cypress open", "docker build .",
+        ]);
+        other(&[
+            "make build serve", "make build run", "make test deploy-site", "gradle build publish",
+            "mvn compile quarkus:dev", "mvn package spring-boot:run", "nx run web:serve:test",
+            "turbo run start:test", "gradle bootRun -x test", "make build docker-push",
+        ]);
+    }
+
+    #[test]
+    fn cargo_is_judged_by_its_subcommand() {
+        heavy(&[
+            "cargo nextest run", "cargo nextest run -P ci", "cargo -q test", "cargo --locked test",
+            "cargo --color never test", "cargo -q build --release", "cargo test --exclude a",
+            "cargo test --color always", "cargo t -- --test-threads 1", "cargo test -- --skip a",
+        ]);
+        light(&[
+            "cargo nextest run -p a", "cargo nextest run -E a", "cargo nextest run a",
+            "cargo nextest list", "cargo test tests", "cargo test -- --exact a",
+            "cargo xtask check --full", "cargo xtask build-docs",
+        ]);
+        light(&["cargo nextest run --filterset=a"]);
+        other(&[
+            "cargo xtask", "cargo xtask deploy", "cargo xtask release test", "cargo -q run",
+        ]);
+    }
+
+    #[test]
+    fn one_of_the_usual_directories_is_no_single_file() {
+        heavy(&[
+            "pytest tests/", "pytest ./tests -v", "python3 -m pytest tests", "pytest src",
+            "pytest ./", "vitest run src", "jest __tests__", "playwright test e2e/", "mocha spec",
+            "npm test -- src", "yarn test ./test/",
+        ]);
+        light(&[
+            "pytest tests/unit/api", "vitest run src/button", "jest button", "mocha test/a.js",
+            "npm test -- src/button",
+        ]);
+    }
+
+    #[test]
+    fn the_value_of_an_option_is_no_file() {
+        heavy(&[
+            "vitest run --bail 1", "vitest run --retry 2", "jest --bail 1",
+            "npm test -- --load 50%", "npm test -- --maxWorkers 2", "yarn test --reporter verbose",
+            "npm test -- -t 'a name'", "npm test --prefix a", "pytest --timeout 60",
+            "pytest --cov app", "pytest --cov -k name", "pytest --log-format a",
+            "jest --modulePaths a", "mocha --ui tdd", "mocha -u tdd", "mocha --file a.js",
+            "playwright test --timeout 99", "tsc --outFile dist/a.js", "tsc --jsxFactory a.b",
+        ]);
+        light(&[
+            "jest --bail src/a.test.ts", "eslint a.ts --concurrency 2",
+            "eslint --env browser a.ts", "eslint a.ts --rulesdir rules",
+            "eslint --ignore-path b a.ts", "mocha -c test/a.js", "mocha -p test/a.js",
+        ]);
+        light(&[
+            "eslint a.ts --cache-strategy content",
+            "eslint a.ts --report-unused-disable-directives-severity error",
+            "eslint a.ts --report-unused-inline-configs error",
+            "eslint a.ts --resolve-plugins-relative-to b",
+        ]);
+    }
+
+    #[test]
+    fn a_narrowed_run_is_light() {
+        light(&[
+            "pytest --lf", "pytest --last-failed -x", "jest --onlyFailures", "jest -o",
+            "npm t -- --testPathPattern=a", "yarn test --changed", "npm test -- --onlyChanged",
+            "yarn test --lastCommit", "npm test -- --include a.ts", "pytest --co -q",
+            "pytest --fixtures", "pytest --markers", "jest --clearCache",
+        ]);
+        light(&[
+            "playwright test --last-failed",
+            "playwright test --only-changed=main",
+        ]);
+        heavy(&[
+            "pytest --ff", "pytest -o a=b", "npm test -- -o", "eslint . -o a.txt",
+        ]);
+    }
+
+    #[test]
+    fn what_keeps_running_is_something_else() {
+        other(&[
+            "webpack watch", "webpack w", "webpack s", "rollup -cw", "tsc -bw", "mocha -w",
+            "vitest --watch=true", "jest --watchAll=true", "playwright test --debug",
+            "playwright test --ui", "npm run test:ui", "npm run test:debug", "yarn e2e:open",
+            "yarn web:test:ui", "yarn build:serve", "yarn start:test",
+        ]);
+        heavy(&[
+            "jest --watch=false", "npm run test:server", "npm run build:ui", "tsc -allowJs",
+        ]);
+        light(&["yarn ui:test"]);
+    }
 }
