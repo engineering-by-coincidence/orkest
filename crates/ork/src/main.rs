@@ -3,6 +3,7 @@
 //! This crate holds no logic of its own. Commands call library crates and return
 //! typed reports; the output module is the only code that writes to the terminal.
 
+mod age;
 mod cli;
 mod commands;
 mod environment;

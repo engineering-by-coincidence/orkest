@@ -41,6 +41,11 @@ pub(crate) enum Command {
         #[arg(value_parser = harness)]
         harness: Harness,
     },
+    /// Send mail to other sessions, and read theirs.
+    Mail {
+        #[command(subcommand)]
+        action: MailAction,
+    },
     /// Show where ork keeps its state.
     Paths,
     /// Install the hooks in every harness on this machine.
@@ -54,6 +59,35 @@ pub(crate) enum Command {
     },
     /// Show which sessions are open and who is inside the gate.
     Status,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum MailAction {
+    /// Mark messages as read, so that no hook shows them again.
+    Ack {
+        /// The ids that the messages came with.
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+    /// Show the messages that this session has not read.
+    Read,
+    /// Send a message.
+    Send {
+        /// Let it wait until the other agent reads something anyway.
+        #[arg(long)]
+        quiet: bool,
+        /// The name of a session, or "project" for every other one in this project.
+        to: String,
+        /// The message, or "-" to take it from standard input.
+        #[arg(required = true, allow_hyphen_values = true)]
+        text: Vec<String>,
+    },
+    /// Wait until there is a message, and show it.
+    Wait {
+        /// How long to wait at most.
+        #[arg(long = "for", value_name = "SECONDS", default_value_t = 60)]
+        seconds: u64,
+    },
 }
 
 fn harness(name: &str) -> Result<Harness, String> {

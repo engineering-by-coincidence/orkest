@@ -3,6 +3,7 @@
 mod focus;
 mod gate;
 mod hook;
+mod mail;
 mod paths;
 mod setup;
 mod status;
@@ -13,7 +14,7 @@ use ork_home::Home;
 use ork_sessions::{Session, Sessions};
 
 use crate::cli::{Cli, Command};
-use crate::environment::Environment;
+use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::output::{self, Format};
 
@@ -29,6 +30,10 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             if let Some(answer) = hook::run(*harness, environment)? {
                 output::json(&answer)?;
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Mail { action } => {
+            output::emit(&mail::run(action, environment)?, format)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Paths => {
@@ -69,7 +74,7 @@ fn own(sessions: &Sessions, environment: &Environment) -> Result<Session, Error>
 fn running(sessions: &Sessions, environment: &Environment) -> Option<Session> {
     let ids = environment.sessions.iter();
     let ids: Vec<_> = ids.map(|(it, id)| (it.name(), id.as_str())).collect();
-    sessions.innermost(&ids, environment.now)
+    sessions.innermost(&ids, environment::now().as_secs())
 }
 
 fn home(environment: &Environment) -> Result<Home, Error> {

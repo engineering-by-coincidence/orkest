@@ -12,6 +12,7 @@ mod gate;
 mod harness;
 mod help;
 mod hook;
+mod mail;
 mod paths;
 mod sandbox;
 mod setup;

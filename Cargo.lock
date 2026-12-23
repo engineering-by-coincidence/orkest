@@ -164,6 +164,7 @@ dependencies = [
  "ork-gate",
  "ork-harness",
  "ork-home",
+ "ork-mail",
  "ork-sessions",
  "serde",
  "serde_json",
@@ -189,6 +190,15 @@ dependencies = [
 [[package]]
 name = "ork-home"
 version = "0.1.0"
+
+[[package]]
+name = "ork-mail"
+version = "0.1.0"
+dependencies = [
+ "ork-home",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "ork-sessions"

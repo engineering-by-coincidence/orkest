@@ -4,6 +4,7 @@ use std::fmt;
 use std::io;
 
 use ork_home::HomeError;
+use ork_mail::MailError;
 use ork_sessions::FocusError;
 
 #[derive(Debug)]
@@ -11,6 +12,7 @@ pub(crate) enum Error {
     Home(HomeError),
     Encode(serde_json::Error),
     Write(io::Error),
+    Input(io::Error),
     Run(String, io::Error),
     Event(serde_json::Error),
     NotACheck(String),
@@ -22,6 +24,10 @@ pub(crate) enum Error {
     NoSession,
     UnknownSession(String),
     Focus(FocusError),
+    Send(MailError),
+    Mailbox(io::Error),
+    NoRecipient { to: String, others: Vec<String> },
+    NoMessage(String),
 }
 
 impl Error {
@@ -42,6 +48,7 @@ impl fmt::Display for Error {
             Self::Home(error) => error.fmt(formatter),
             Self::Encode(error) => write!(formatter, "could not encode the report: {error}"),
             Self::Write(error) => write!(formatter, "could not write the report: {error}"),
+            Self::Input(error) => write!(formatter, "could not read standard input: {error}"),
             Self::Event(error) => write!(formatter, "could not read the hook event: {error}"),
             Self::Run(command, error) => write!(formatter, "could not run {command}: {error}"),
             Self::NotOnPath(program) => write!(
@@ -63,6 +70,23 @@ impl fmt::Display for Error {
                  `{program} setup --check` finds something wrong"
             ),
             Self::Focus(error) => write!(formatter, "could not set the text: {error}"),
+            Self::Send(error) => write!(formatter, "could not send the message: {error}"),
+            Self::Mailbox(error) => write!(formatter, "could not open the mailbox: {error}"),
+            Self::NoRecipient { to, others } => {
+                write!(formatter, "`{to}` is no other open session")?;
+                let introduction = if others.is_empty() {
+                    ", and there is none"
+                } else {
+                    "; these are:"
+                };
+                write!(formatter, "{introduction}")?;
+                others
+                    .iter()
+                    .try_for_each(|it| write!(formatter, "\n  {it}"))
+            }
+            Self::NoMessage(id) => {
+                write!(formatter, "this session has no message with the id `{id}`")
+            }
             Self::NotACheck(command) => write!(
                 formatter,
                 "the gate only runs a test, a build or a check that ends by itself, and this does \

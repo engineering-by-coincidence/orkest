@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::support::Sandbox;
+use crate::support::{Invocation, Sandbox};
 
 /// The variable that tells a shell command its session, for each harness.
 pub(crate) const HARNESSES: [(&str, &str); 3] = [
@@ -43,6 +43,34 @@ pub(crate) fn prompt(harness: &str, id: &str, directory: &str) -> Value {
     prompt
 }
 
+/// The agent has nothing more to say.
+pub(crate) fn stop(harness: &str, id: &str) -> Value {
+    match harness {
+        "antigravity" => agy_event("Stop", id, id),
+        _ => event("Stop", id, Value::Null),
+    }
+}
+
+/// The agent is about to run a shell command.
+pub(crate) fn command(harness: &str, id: &str, line: &str) -> Value {
+    if harness == "antigravity" {
+        let mut event = agy_event("PreToolUse", id, id);
+        let call = json!({ "name": "run_command", "args": { "CommandLine": line } });
+        let fields = event.as_object_mut().expect("the event is an object");
+        fields.insert("toolCall".to_owned(), call);
+        return event;
+    }
+    let call = json!({ "tool_name": "Bash", "tool_input": { "command": line } });
+    event("PreToolUse", id, call)
+}
+
+/// The binary as the agent of a session starts it.
+pub(crate) fn agent(sandbox: &Sandbox, harness: &str, id: &str, arguments: &[&str]) -> Invocation {
+    let variable = HARNESSES.iter().find(|(name, _)| *name == harness);
+    let (_, variable) = variable.expect("the harness is known");
+    sandbox.prepare(arguments).env(variable, id)
+}
+
 /// Reports an event, and returns what the agent reads because of it. The test itself is the harness
 /// that calls the hook, so it is still there after.
 pub(crate) fn send(sandbox: &Sandbox, harness: &str, event: &Value) -> Option<String> {
@@ -53,12 +81,23 @@ pub(crate) fn send(sandbox: &Sandbox, harness: &str, event: &Value) -> Option<St
         return None;
     }
     let answer: Value = serde_json::from_str(&run.stdout).expect("the answer is JSON");
-    let text = if harness == "antigravity" {
-        "/injectSteps/0/systemMessage/systemMessage"
-    } else {
-        let name = answer.pointer("/hookSpecificOutput/hookEventName");
-        assert_eq!(name, event.get("hook_event_name"));
-        "/hookSpecificOutput/additionalContext"
+    let name = event.get("hook_event_name");
+    let is_stop = name.or(event.get("hookEventName")) == Some(&json!("Stop"));
+    let decision = answer.get("decision").and_then(Value::as_str);
+    let text = match (harness, is_stop) {
+        ("codex", true) => {
+            assert_eq!(decision, Some("block"));
+            "/reason"
+        }
+        ("antigravity", true) => {
+            assert_eq!(decision, Some("continue"));
+            "/reason"
+        }
+        ("antigravity", false) => "/injectSteps/0/systemMessage/systemMessage",
+        _ => {
+            assert_eq!(answer.pointer("/hookSpecificOutput/hookEventName"), name);
+            "/hookSpecificOutput/additionalContext"
+        }
     };
     let text = answer.pointer(text).and_then(Value::as_str);
     Some(text.expect("the agent reads a text").to_owned())

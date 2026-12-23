@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::parent_id;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ork_harness::{Harness, Places};
 
@@ -33,8 +33,12 @@ pub(crate) struct Environment {
     pub(crate) sessions: Vec<(Harness, String)>,
     /// The process that started this one. For a hook, that is the harness.
     pub(crate) parent: u32,
-    /// Seconds since 1970.
-    pub(crate) now: u64,
+}
+
+/// The time since 1970.
+pub(crate) fn now() -> Duration {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default()
 }
 
 impl Environment {
@@ -68,9 +72,6 @@ impl Environment {
             directory: std::env::current_dir().ok(),
             gate_held: std::env::var_os(GATE_HELD).is_some(),
             parent: parent_id(),
-            now: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs()),
         }
     }
 

@@ -150,7 +150,7 @@ fn a_session_that_starts_beside_others_is_told_so_once() {
         assert!(!text.contains(&name(&sandbox, "elsewhere")), "{text}");
         let own = format!("This session is called {}.", name(&sandbox, "second"));
         assert!(text.contains(&own), "{text}");
-        assert!(text.contains("`ork focus \"...\"`"), "{text}");
+        assert!(text.contains("`ork focus '...'`"), "{text}");
         assert_eq!(start("second", "/"), None);
         assert_eq!(start("first", "/"), None);
     }
