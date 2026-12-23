@@ -5,6 +5,7 @@
 //! was stopped from outside.
 
 mod look;
+mod policy;
 mod work;
 
 use std::error::Error;
@@ -15,6 +16,8 @@ use std::{fmt, io};
 
 use ork_home::{at, create_private, replace};
 use serde::{Deserialize, Serialize};
+
+pub use crate::policy::{Policy, Refusal};
 
 /// Set for a worker, and for everything it starts. It holds the number of the run.
 pub const VARIABLE: &str = "ORK_RUN";

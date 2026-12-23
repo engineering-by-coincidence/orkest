@@ -17,6 +17,7 @@ mod mail;
 mod mcp;
 mod models;
 mod paths;
+mod policy;
 mod run;
 mod sandbox;
 mod setup;

@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use ork_delegation::RunError;
+use ork_delegation::{Refusal, RunError};
 use ork_home::HomeError;
 use ork_mail::MailError;
 use ork_sessions::FocusError;
@@ -25,6 +25,9 @@ pub(crate) enum Error {
     IsWorker,
     NoText,
     NoDirectory(PathBuf, io::Error),
+    /// The file with what the user allows makes no sense.
+    Policy(io::Error),
+    NotAllowed(Refusal),
     /// What helps instead, if anything does.
     Delegation(RunError, Option<String>),
     Gate(io::Error),
@@ -104,6 +107,10 @@ impl Error {
             Self::NoDirectory(path, error) => {
                 write!(formatter, "cannot work in {}: {error}", path.display())
             }
+            Self::Policy(error) => {
+                write!(formatter, "could not read what the user allows: {error}")
+            }
+            Self::NotAllowed(refusal) => write!(formatter, "{refusal}"),
             Self::Delegation(error, way_out) => {
                 write!(formatter, "{error}")?;
                 let mut way_out = way_out.iter();

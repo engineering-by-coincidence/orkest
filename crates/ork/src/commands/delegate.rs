@@ -2,9 +2,10 @@
 
 use std::{fmt, fs};
 
-use ork_delegation::{Kind, Order, Record, RunError, Runs};
+use ork_delegation::{Kind, Order, Policy, Record, RunError, Runs};
 use ork_harness::{Launcher, Worker};
-use ork_sessions::Sessions;
+use ork_home::HomeError;
+use ork_sessions::{Sessions, project};
 use serde::Serialize;
 
 use crate::age::age;
@@ -52,6 +53,7 @@ pub(crate) fn run(
     order.caller = running(&Sessions::new(home.root()), environment).map(|own| own.name);
     order.directory = fs::canonicalize(&order.directory)
         .map_err(|error| Error::NoDirectory(order.directory.clone(), error))?;
+    check(&order, environment)?;
     let now = environment::now().as_secs();
     let program = &environment.program;
     let fail = |error| failure(error, &runs, program);
@@ -104,6 +106,15 @@ pub(crate) fn steer(id: u32, words: &[String], environment: &Environment) -> Res
     told.map_err(|error| failure(error, &runs, &environment.program))?;
     output::note(&format!("run {id} was interrupted, and goes on with that"));
     Ok(())
+}
+
+/// Refuses what the user does not allow to be used there.
+fn check(order: &Order, environment: &Environment) -> Result<(), Error> {
+    let user_home = environment.user_home.as_deref();
+    let policy = Policy::read(user_home.ok_or(HomeError::NoUserHome)?).map_err(Error::Policy)?;
+    // A worktree can be anywhere, and still belongs to its repository.
+    let places = [&*order.directory, &project(&order.directory)];
+    policy.check(order, &places).map_err(Error::NotAllowed)
 }
 
 /// What went wrong with a run, and what helps instead.

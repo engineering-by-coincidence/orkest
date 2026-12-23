@@ -61,6 +61,22 @@ Commands in a sandbox take turns too. If they may not write to `~/.cache/ork`, t
 name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWrite` in Claude Code's
 `settings.json`, or to `writable_roots` under `[sandbox_workspace_write]` in Codex's `config.toml`.
 
+## Limit what may be used where
+
+`ork2 run` and `ork2 consult` use whatever they are asked for. To limit that in a directory and below it,
+list in `~/.config/ork/policy.json` what may be used there:
+
+```json
+{
+  "~/work": [{ "harness": "claude-code" }, { "harness": "codex", "model": "gpt-*" }],
+  "~/hobby": [{ "harness": "claude-code", "account": "~/.claude-private" }]
+}
+```
+
+The closest directory counts. A worktree has to obey what its repository says as well. An account is what
+`ork2 run` calls it: the home with the login, or the name of the variable with a key. A mistake in this
+file, such as a directory that does not exist, stops both commands everywhere.
+
 ## Develop
 
 ```sh

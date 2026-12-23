@@ -56,8 +56,8 @@ they offer nothing a command lacks.
 - **Stores prune themselves.** Each store drops what has expired when it writes. There is no
   cleanup command.
 - **One machine.** Nothing is synchronised between hosts.
-- **Policy is a file.** Which harnesses and models a repository allows is configuration that
-  `ork run` and `ork consult` read. It has no command of its own.
+- **Policy is a file.** Which harnesses, models and accounts a repository allows is configuration
+  that `ork run` and `ork consult` read. It has no command of its own.
 - **No terminal interface.** A host application draws what `ork status --json` reports, through a
   file under `adapters/`.
 

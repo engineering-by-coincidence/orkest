@@ -1,7 +1,7 @@
 //! ork status, with sessions that harnesses report through ork hook.
 
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -197,24 +197,10 @@ fn a_session_has_the_same_name_when_it_is_resumed() {
     assert_ne!(named(ID), named("23718343-d197-4a8d-963a-859400756822"));
 }
 
-/// A repository with a second worktree, as git lays them out.
-fn repository(sandbox: &Sandbox) -> (PathBuf, PathBuf) {
-    let (main, second) = (sandbox.path("website"), sandbox.path("fix"));
-    let own = main.join(".git/worktrees/fix");
-    for directory in [&own, &main.join("src"), &second] {
-        fs::create_dir_all(directory).expect("the directory can be created");
-    }
-    let link = format!("gitdir: {}\n", own.display());
-    fs::write(second.join(".git"), link).expect("the link can be written");
-    fs::write(own.join("commondir"), "../..\n").expect("the file can be written");
-    let real = |path: &Path| fs::canonicalize(path).expect("the directory exists");
-    (real(&main), real(&second))
-}
-
 #[test]
 fn worktrees_of_a_repository_are_one_project() {
     let sandbox = Sandbox::new();
-    let (main, second) = repository(&sandbox);
+    let (main, second) = sandbox.repository();
     for (id, directory) in [
         ("a", main.join("src")),
         ("b", second.clone()),
@@ -238,7 +224,7 @@ fn worktrees_of_a_repository_are_one_project() {
 #[test]
 fn a_session_that_moves_keeps_its_name() {
     let sandbox = Sandbox::new();
-    let (main, second) = repository(&sandbox);
+    let (main, second) = sandbox.repository();
     let work_in = |directory: &Path| {
         let place = json!({ "cwd": directory });
         send(&sandbox, "claude-code", &event("Stop", ID, place));
