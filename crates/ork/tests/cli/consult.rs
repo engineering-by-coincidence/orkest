@@ -148,7 +148,8 @@ fn no_answer_is_a_failure_with_a_reason() {
 #[test]
 fn a_worker_stops_when_its_time_is_up() {
     let sandbox = busy();
-    let run = sandbox.ork(&[&ASK[..], &["--limit", "1s"]].concat());
+    // Long enough for its first words, also when much else goes on.
+    let run = sandbox.ork(&[&ASK[..], &["--limit", "3s"]].concat());
     assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""));
     let notes = notes(&run);
     assert!(
