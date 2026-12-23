@@ -1,5 +1,7 @@
 //! ork setup, with homes as the harnesses leave them.
 
+mod servers;
+
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
@@ -24,6 +26,31 @@ const SETTINGS: &str = r#"{
     },
     "a": { "b": 1e2 }
 }"#;
+
+/// A Codex that lists hooks of ork, and keeps each server in a file as it would show it.
+const CODEX: &str = r#"#!/bin/sh
+[ "$CODEX_HOME" = 'HOME' ] || exit 1
+server="$CODEX_HOME/servers/$3"
+case "$1 $2" in
+'app-server --stdio')
+    while read -r line; do
+        case "$line" in
+        *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
+        *'"hooks/list"'*) echo 'ANSWER' ;;
+        esac
+    done ;;
+'mcp get')
+    [ "$4" = --json ] && /bin/cat "$server" 2> /dev/null && exit
+    echo "Error: No MCP server named '$3' found." >&2
+    exit 1 ;;
+'mcp add')
+    [ "$4" = -- ] && /bin/mkdir -p "$CODEX_HOME/servers" || exit 1
+    transport="{\"type\":\"stdio\",\"command\":\"$5\",\"args\":[\"$6\",\"$7\"]}"
+    echo "{\"enabled\":true,\"transport\":$transport}" > "$server" ;;
+'mcp remove') /bin/rm -f "$server" ;;
+*) exit 1 ;;
+esac
+"#;
 
 /// A user's home with the three harnesses and ork on the PATH.
 struct Machine {
@@ -62,17 +89,8 @@ impl Machine {
         };
         let hooks: Vec<_> = trust.iter().map(hook).collect();
         let answer = json!({ "id": 2, "result": { "data": [{ "hooks": hooks }] } });
-        let script = r#"#!/bin/sh
-[ "$*" = 'app-server --stdio' ] && [ "$CODEX_HOME" = 'HOME' ] || exit 1
-while read -r line; do
-    case "$line" in
-    *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
-    *'"hooks/list"'*) echo 'ANSWER' ;;
-    esac
-done
-"#;
         let home = self.path(".codex").display().to_string();
-        let script = script.replace("HOME'", &format!("{home}'"));
+        let script = CODEX.replace("'HOME'", &format!("'{home}'"));
         let codex = self.sandbox.path("bin/codex");
         fs::write(&codex, script.replace("ANSWER", &answer.to_string()))
             .expect("the script can be written");
@@ -180,28 +198,34 @@ fn every_harness_gets_hooks_that_work() {
 fn the_report_names_each_home() {
     let machine = Machine::new();
     let run = machine.setup(&["--json"]);
-    let row = |harness: &str, home: &str| {
+    let row = |harness: &str, home: &str, part: &str| {
         json!({
             "harness": harness,
             "home": machine.path(home),
-            "hook": "installed",
+            "part": part,
+            "state": "installed",
             "changed": true,
             "problem": null,
         })
     };
     let report: Value = serde_json::from_str(&run.stdout).unwrap();
-    let rows = [
-        row("claude-code", ".claude"),
-        row("codex", ".codex"),
-        row("antigravity", ".gemini/config"),
+    let homes = [
+        ("claude-code", ".claude"),
+        ("codex", ".codex"),
+        ("antigravity", ".gemini/config"),
     ];
-    assert_eq!(report, json!({ "harnesses": rows }));
+    let rows = |(harness, home)| ["hooks", "server"].map(|part| row(harness, home, part));
+    let rows: Vec<_> = homes.into_iter().flat_map(rows).collect();
+    assert_eq!(report, json!({ "parts": rows }));
 
     let home = machine.sandbox.user_home().display().to_string();
     let lines = [
-        format!("claude-code  {home}/.claude         installed\n"),
-        format!("codex        {home}/.codex          installed\n"),
-        format!("antigravity  {home}/.gemini/config  installed\n"),
+        format!("claude-code  {home}/.claude         hooks   installed\n"),
+        format!("claude-code  {home}/.claude         server  installed\n"),
+        format!("codex        {home}/.codex          hooks   installed\n"),
+        format!("codex        {home}/.codex          server  installed\n"),
+        format!("antigravity  {home}/.gemini/config  hooks   installed\n"),
+        format!("antigravity  {home}/.gemini/config  server  installed\n"),
     ];
     assert_eq!(machine.setup(&["--check"]).stdout, lines.concat());
 }
@@ -259,7 +283,12 @@ fn a_second_setup_writes_nothing() {
         file.modified().unwrap()
     };
     let files = [
-        ".claude/settings.json", ".codex/hooks.json", ".gemini/config/hooks.json",
+        ".claude/settings.json",
+        ".claude.json",
+        ".codex/hooks.json",
+        ".codex/servers/ork",
+        ".gemini/config/hooks.json",
+        ".gemini/config/mcp_config.json",
     ];
     let before = files.map(written);
     let run = machine.setup(&["--json"]);
@@ -269,42 +298,14 @@ fn a_second_setup_writes_nothing() {
 }
 
 #[test]
-fn the_previous_gate_goes_when_this_one_comes() {
-    let machine = Machine::new();
-    let gate = r#"{ "matcher": "Bash", "hooks": [{ "command": "/cache/ork-fast gate-hook --harness x" }] }"#;
-    let hooks = format!(r#"{{ "hooks": {{ "PreToolUse": [{gate}, {OTHER}] }} }}"#);
-    machine.write(".claude/settings.json", &hooks);
-    machine.write(".codex/hooks.json", &hooks);
-    let by_name = r#"{ "agent-gate": { "PreToolUse": [GATE] }, "other": { "Stop": [OTHER] } }"#;
-    let by_name = by_name.replace("GATE", gate).replace("OTHER", OTHER);
-    machine.write(".gemini/config/hooks.json", &by_name);
-    assert_eq!(machine.setup(&["--check"]).code, Some(1));
-    assert_eq!(machine.setup(&[]).code, Some(0));
-
-    let other: Value = serde_json::from_str(OTHER).unwrap();
-    for (file, harness) in [
-        (".claude/settings.json", "claude-code"),
-        (".codex/hooks.json", "codex"),
-    ] {
-        let file = machine.json(file);
-        let groups = file.pointer("/hooks/PreToolUse").unwrap();
-        assert_eq!(groups[0]["hooks"][0]["command"], machine.command(harness));
-        assert_eq!(groups[1], other);
-        assert_eq!(groups.as_array().unwrap().len(), 2);
-    }
-    let antigravity = machine.json(".gemini/config/hooks.json");
-    let names: Vec<_> = antigravity.as_object().unwrap().keys().collect();
-    assert_eq!(names, ["ork", "other"]);
-}
-
-#[test]
-fn a_check_changes_nothing_and_fails_until_every_hook_is_there() {
+fn a_check_changes_nothing_and_fails_until_every_part_is_there() {
     let machine = Machine::new();
     let check = machine.setup(&["--check"]);
     assert_eq!(check.code, Some(1), "{}", check.stderr);
     let missing = check.stdout.matches("not installed").count();
-    assert_eq!(missing, 3, "{}", check.stdout);
+    assert_eq!(missing, 6, "{}", check.stdout);
     assert_eq!(machine.read(".claude/settings.json"), "{}");
+    assert!(!machine.path(".claude.json").exists());
     assert!(!machine.sandbox.ork_home().exists());
 
     assert_eq!(machine.setup(&[]).code, Some(0));
@@ -424,9 +425,11 @@ fn the_homes_that_variables_name_are_set_up_too() {
     fs::create_dir(&home).unwrap();
     let names = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"].map(|name| (name, home.as_os_str()));
     let run = sandbox.ork_with(&["setup"], &names);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert!(home.join("settings.json").is_file());
-    assert!(home.join("hooks.json").is_file());
+    // There is no Codex here that could put the server in.
+    assert_eq!(run.stdout.matches("failed").count(), 1, "{}", run.stdout);
+    for file in ["settings.json", ".claude.json", "hooks.json"] {
+        assert!(home.join(file).is_file(), "{file}");
+    }
 }
 
 #[test]

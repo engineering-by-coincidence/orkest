@@ -35,7 +35,7 @@ impl fmt::Display for FileError {
         match &self.problem {
             Problem::Access(error) => error.fmt(formatter),
             Problem::Json(error) => write!(formatter, "not valid JSON: {error}"),
-            Problem::Shape => write!(formatter, "its hooks are not in the form the harness reads"),
+            Problem::Shape => write!(formatter, "it is not in the form that the harness reads"),
             Problem::Busy => write!(formatter, "another program keeps changing it"),
         }
     }

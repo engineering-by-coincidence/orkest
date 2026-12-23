@@ -124,6 +124,11 @@ anywhere. That took 0.1 seconds.
   `_meta`, as `antigravity.google/conversation_id`, and the one of its session as
   `antigravity.google/root_conversation_id`.
 
+## Tools of an MCP server
+
+A user's servers are under `mcpServers` in `~/.gemini/config/mcp_config.json`. One that
+`agy mcp disable` has switched off has `"disabled": true` there.
+
 ## Questions to the user
 
 In the mode `auto` a harmless shell command ran without one. Of two commands that sent a text to

@@ -11,6 +11,7 @@ mod status;
 
 use std::process::ExitCode;
 
+use ork_harness::Task;
 use ork_home::Home;
 use ork_sessions::{Session, Sessions};
 
@@ -47,9 +48,9 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
         }
         Command::Setup { check, remove } => {
             let task = match (check, remove) {
-                (true, _) => setup::Task::Check,
-                (_, true) => setup::Task::Remove,
-                _ => setup::Task::Install,
+                (true, _) => Task::Check,
+                (_, true) => Task::Remove,
+                _ => Task::Install,
             };
             let report = setup::run(task, environment)?;
             output::emit(&report, format)?;

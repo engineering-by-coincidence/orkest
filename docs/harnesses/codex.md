@@ -117,6 +117,9 @@ text into the queue of an open session. That took 0.04 seconds.
 
 ## Tools of an MCP server
 
+- The servers are in `config.toml`, and `codex mcp` edits it in 0.03 seconds. `add` replaces a server of
+  that name as a whole, `remove` takes its settings for single tools along, and the rest of the file
+  stays as it is, comments included. `get NAME --json` prints one, and fails if there is none.
 - An agent finds them under `mcp__NAME`, with the server's `instructions` as the description.
 - A tool whose annotations say that it is neither destructive nor open to the world ran without a
   question to the user, also when they said that it is not read-only.
