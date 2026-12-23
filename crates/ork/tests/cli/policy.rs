@@ -27,6 +27,23 @@ fn hand(sandbox: &Sandbox, directory: &Path) -> Run {
 }
 
 #[test]
+fn without_a_home_nothing_says_what_is_allowed() {
+    let task = ["run", "--harness", "codex", "--model", "m-1", "Go."];
+    for home in ["", "home"] {
+        let sandbox = answering();
+        let ork_home = sandbox.ork_home();
+        let homes = [
+            ("HOME", OsStr::new(home)),
+            ("ORK_HOME", ork_home.as_os_str()),
+        ];
+        let run = sandbox.ork_with(&task, &homes);
+        let reason = "could not read what the user allows: HOME is not an absolute path";
+        let error = format!("error: {reason}\n");
+        assert_eq!((run.code, run.stderr), (Some(1), error));
+    }
+}
+
+#[test]
 fn a_directory_allows_only_what_is_listed_for_it() {
     let sandbox = answering();
     let [work, site, source, other] = ["work", "work/site", "work/site/src", "other"].map(|name| {

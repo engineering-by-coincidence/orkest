@@ -97,7 +97,7 @@ impl Environment {
                 .filter(|variable| text(variable).is_some())
                 .collect(),
             ork_home: std::env::var_os(ork_home::VARIABLE),
-            user_home: directory("HOME"),
+            user_home: directory("HOME").filter(|home| home.is_absolute()),
             claude_home: directory("CLAUDE_CONFIG_DIR"),
             codex_home: directory("CODEX_HOME"),
             path: std::env::var_os("PATH").unwrap_or_default(),

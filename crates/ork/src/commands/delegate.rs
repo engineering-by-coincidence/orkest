@@ -1,10 +1,9 @@
 //! ork run and ork consult: hand a task or a question to another model, through its own CLI.
 
-use std::fmt;
+use std::{fmt, io};
 
 use ork_delegation::{Kind, Order, Policy, Record, RunError, Runs, real_directory};
 use ork_harness::{Launcher, Worker};
-use ork_home::HomeError;
 use ork_sessions::{Sessions, in_main_worktree};
 use serde::Serialize;
 
@@ -87,11 +86,15 @@ pub(crate) fn follow(id: u32, format: Format, environment: &Environment) -> Resu
         record.map_err(|error| failure(error, &runs, &environment.program))
     };
     find()?;
-    let shown = runs.follow(id, |news| match format {
-        Format::Text => output::passage(news),
-        Format::Json => Ok(()),
+    let mut shown = Ok(());
+    let looked = runs.follow(id, |news| {
+        if matches!(format, Format::Text) {
+            shown = output::passage(news);
+        }
+        shown.is_ok()
     });
-    shown.map_err(Error::Write)?;
+    looked.map_err(Error::Look)?;
+    shown?;
     let report = Report {
         record: find()?,
         answer: runs.answer(id),
@@ -119,7 +122,8 @@ pub(crate) fn steer(id: u32, words: &[String], environment: &Environment) -> Res
 /// Refuses what the user does not allow to be used there.
 fn check(order: &Order, environment: &Environment) -> Result<(), Error> {
     let user_home = environment.user_home.as_deref();
-    let policy = Policy::read(user_home.ok_or(HomeError::NoUserHome)?).map_err(Error::Policy)?;
+    let user_home = user_home.ok_or_else(|| io::Error::other("HOME is not an absolute path"));
+    let policy = user_home.and_then(Policy::read).map_err(Error::Policy)?;
     // A worktree can be anywhere, and still belongs to its repository.
     let places = [&*order.directory, &in_main_worktree(&order.directory)];
     policy.check(order, &places).map_err(Error::NotAllowed)

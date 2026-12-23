@@ -158,7 +158,11 @@ impl Sessions {
                 .filter(|before| before.state == seen.state)
                 .map_or(now, |before| before.since),
             asking,
-            stops: if seen.is_done { stops + 1 } else { 0 },
+            stops: if seen.is_done {
+                stops.saturating_add(1)
+            } else {
+                0
+            },
             started: started.or(has_started.then_some(now)),
             focus: None,
             process: seen.process,

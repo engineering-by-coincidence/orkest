@@ -316,6 +316,23 @@ fn a_session_that_was_silent_for_a_week_is_dropped() {
 }
 
 #[test]
+fn a_count_that_makes_no_sense_does_not_stop_the_hook() {
+    let sandbox = Sandbox::new();
+    send(
+        &sandbox,
+        "codex",
+        &event("UserPromptSubmit", ID, Value::Null),
+    );
+    let file = fs::read_dir(sandbox.ork_home().join("sessions")).unwrap();
+    let file = file.last().unwrap().unwrap().path();
+    let mut record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    record["stops"] = u32::MAX.into();
+    fs::write(&file, record.to_string()).unwrap();
+    send(&sandbox, "codex", &event("Stop", ID, Value::Null));
+    assert_eq!(session(&sandbox)["state"], "idle");
+}
+
+#[test]
 fn a_session_has_the_same_name_when_it_is_resumed() {
     let sandbox = Sandbox::new();
     let named = |id: &str| {

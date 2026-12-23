@@ -123,7 +123,7 @@ impl Error {
             Self::Look(error) => write!(formatter, "could not look up the state: {error}"),
             Self::NoSession => write!(
                 formatter,
-                "this is for the agent of a session, and none started this command"
+                "only the agent of a session can do this, and this command does not come from one"
             ),
             Self::UnknownSession(program) => write!(
                 formatter,

@@ -175,7 +175,7 @@ impl Runs {
 
     fn create(&self, order: Order, prompt: &str, now: u64) -> io::Result<Run> {
         self.prune();
-        let id = self.ids().into_iter().max().unwrap_or(0) + 1;
+        let id = self.ids().into_iter().max().unwrap_or(0).saturating_add(1);
         let directory = self.path(id);
         fs::create_dir(&directory).map_err(|error| at(&directory, &error))?;
         let lock = hold(&directory)?;

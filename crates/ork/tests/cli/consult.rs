@@ -272,6 +272,12 @@ fn a_worker_is_no_session_of_its_own() {
         assert_eq!(hook(&command(harness, "s-1", "ls")), "");
         let refusal = hook(&command(harness, "s-1", "yarn test"));
         assert!(refusal.contains("ork gate -- yarn test"), "{refusal}");
+
+        let focus = agent(&sandbox, harness, "s-1", &["focus", "x"]);
+        let run = focus.env("ORK_RUN", "1").run();
+        let reason = "error: only the agent of a session can do this, and this command does not \
+                      come from one\n";
+        assert_eq!((run.code, run.stderr.as_str()), (Some(1), reason));
     }
     assert_eq!(sessions(&sandbox), Vec::<Value>::new());
 }

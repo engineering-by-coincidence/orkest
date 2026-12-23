@@ -339,6 +339,44 @@ fn a_run_that_could_not_start_says_so_later_as_well() {
 }
 
 #[test]
+fn an_answer_does_not_command_the_terminal() {
+    let answer = "\x1b]0;title\x07\x1b[31mred\u{9b}2J\n\tdone";
+    let quoted = Value::from(answer).to_string();
+    let output = WORKERS[1].2.replace("ANSWER", quoted.trim_matches('"'));
+    let sandbox = codex(&print(&output));
+    let run = sandbox.ork(&HAND);
+    let expected = "]0;title[31mred2J\n\tdone\n";
+    assert_eq!((run.code, run.stdout.as_str()), (Some(0), expected));
+    let log = sandbox.ork(&["run", "follow", "1"]).stdout;
+    assert!(log.contains("]0;title[31mred"), "{log:?}");
+    let run = sandbox.ork(&["run", "follow", "1", "--json"]);
+    let report: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(report["answer"], answer);
+}
+
+#[test]
+fn a_store_that_is_damaged_is_an_error_with_a_reason() {
+    let sandbox = answering();
+    assert_eq!(sandbox.ork(&HAND).code, Some(0));
+    let log = sandbox.ork_home().join("runs/1/log.txt");
+    fs::remove_file(&log).unwrap();
+    let run = sandbox.ork(&["run", "follow", "1"]);
+    let reason = "No such file or directory (os error 2)";
+    let error = format!(
+        "error: could not look up the state: {}: {reason}\n",
+        log.display()
+    );
+    assert_eq!((run.code, run.stderr), (Some(1), error));
+
+    let last = sandbox.ork_home().join("runs/4294967295");
+    fs::create_dir(&last).unwrap();
+    let run = sandbox.ork(&HAND);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let error = format!("{}: File exists (os error 17)\n", last.display());
+    assert!(run.stderr.ends_with(&error), "{}", run.stderr);
+}
+
+#[test]
 fn a_run_that_nobody_knows_is_refused() {
     let sandbox = codex("");
     for arguments in [&["run", "follow", "7"][..], &["run", "steer", "7", "Stop."]] {
