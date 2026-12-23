@@ -24,8 +24,12 @@ In `hooks.json`, as named groups. `ork` has a group of its own:
 ```
 
 This is the user's own file, `~/.gemini/config/hooks.json`, which `ork setup` writes. A workspace
-can have one too, `.agents/hooks.json`, and the answers below were seen with that. The timeout is in
-seconds. According to the CLI's documentation, `"enabled": false` in a group switches it off.
+can have one too, `.agents/hooks.json`, and the answers below were seen with that. An open session
+picks up a changed file by its next prompt. The timeout is in seconds. According to the CLI's
+documentation, `"enabled": false` in a group switches it off.
+
+The events other than `PreToolUse` and `PostToolUse` have no matcher. Their hooks stand in the list
+itself, without the level of the group.
 
 ## Before a shell command
 
@@ -55,6 +59,31 @@ It also sends `cwd`, `conversationId`, `rootConversationId`, `workspacePaths`, `
 A refusal is `{"decision": "deny", "reason": "why, and what to run instead"}`. The agent sees the
 reason after the words `tool call denied by pre-tool hook:`.
 
+## The life of a session
+
+Seen in interactive sessions. The documentation calls a session a conversation.
+
+| What happens                                        | Events                                           |
+| --------------------------------------------------- | ------------------------------------------------ |
+| It opens or is resumed                              | None                                             |
+| The first prompt of a new one                       | `SessionStart`, then `PreInvocation`             |
+| Any other prompt                                    | `PreInvocation`                                  |
+| Each call of the model                              | `PreInvocation`, and `PostInvocation` after it   |
+| The agent is done                                   | `Stop`                                           |
+| The agent asks the user a question                  | `PreToolUse` for the tool `ask_question`         |
+| The user presses `Esc`                              | None                                             |
+| `/clear`, `/exit`, or its process ends or is killed | None                                             |
+
+- Every event has `conversationId`, `cwd` and `modelName`.
+- **A sub-agent has a conversation of its own** and sends its own events. There `rootConversationId`
+  names the conversation of its parent. In all others the two are the same.
+- `fullyIdle` in `Stop` can stay `false` after a sub-agent has ended, so it says little.
+- **An open conversation is locked.** While it is open, also in a headless run, the process holds a lock
+  on `~/.gemini/antigravity-cli/presence/<conversationId>.lock`. After `/clear`, `/exit` or `kill -9`
+  the lock is free. The documentation does not mention it.
+- The parent process of a hook is the `agy` process of its session. That needs `exec` in front of the
+  command: a shell runs it, and some shells stay in between.
+
 ## In the sandbox
 
 Antigravity can run an agent's commands in a sandbox, and did so in these runs. A command there:
@@ -63,17 +92,21 @@ Antigravity can run an agent's commands in a sandbox, and did so in these runs. 
 - can read the directories of common tools, such as `~/.local/bin`;
 - can read nothing else in the user's home, and for most of it `stat` fails too.
 
-A lock on a file in `~/.cache` counts on both sides of the sandbox.
+A lock on a file in `~/.cache` counts on both sides of the sandbox. A command there can ask with
+`kill(pid, 0)` whether a process exists, also one that it may not signal.
 
 ## What follows for ork
 
 - **It needs its own answer.** The refusal of Claude Code and Codex counts as "something else".
 - **`ork` keeps its files in `~/.cache/ork`.** In most other places in the user's home, the gate could
   not take turns here.
+- **A session is gone** when its lock is free or its process has ended. The lock counts only if it was
+  held when a hook looked, so that `ork` still works when a later version drops it.
+- **After `Esc` a session looks as if it were working,** until its next event.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,
   `"decision": "allow"` also skips the question to the user.
 
 ## Not tested
 
-Commands run by sub-agents, two hooks that disagree, interactive sessions, and whether an open
-session picks up a changed hook. The runs above were headless.
+Two hooks that disagree, and the Antigravity app and IDE. According to the documentation these two read
+the same hooks. The answers above were seen in headless runs.

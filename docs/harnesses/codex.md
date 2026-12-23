@@ -28,6 +28,9 @@ In `hooks.json` in `~/.codex`, or in the directory that `CODEX_HOME` names, in t
 Code uses. `hooks = false` under `[features]` in `config.toml` switches all of them off. They are on
 without that line.
 
+An open session keeps the hooks it started with. One that starts after a change has the new ones, also
+in the same window.
+
 ## Trust
 
 Codex runs a hook only after the user has trusted it, which they do in Codex, under `/hooks`. The
@@ -42,11 +45,42 @@ runs above used `--dangerously-bypass-hook-trust` instead.
   each hook it answers with `command`, `enabled` and a `trustStatus` of `trusted`, `untrusted` or
   `modified`. It lists none when hooks are off. This took 0.03 seconds and asked no model.
 
+## The life of a session
+
+Seen in interactive sessions, with a stand-in for the model.
+
+| What happens                                               | Events                                                        |
+| ---------------------------------------------------------- | ------------------------------------------------------------- |
+| It opens or is resumed                                     | None                                                          |
+| Its first prompt, also after `/new`, `/clear` or a resume  | `SessionStart`, then `UserPromptSubmit`                       |
+| A later prompt                                             | `UserPromptSubmit`                                            |
+| The agent is done                                          | `Stop`                                                        |
+| The request to the model fails                             | None                                                          |
+| The user presses `Esc`                                     | `Interrupt`, and no `Stop`                                    |
+| The agent asks for permission                              | `PermissionRequest`                                           |
+| `/compact`                                                 | `PreCompact` and `PostCompact`                                |
+| `/new`, `/clear`, or its window is closed or killed        | `SessionEnd`, about 60 seconds later                          |
+
+- The `source` of `SessionStart` is `startup`, `clear` or `resume`. After a resume the
+  `session_id` is the old one, otherwise it is new.
+- Every event has `session_id`, `cwd` and `transcript_path`, and all but `SessionEnd` have `model`.
+- **The parent process of a hook outlives the session.** All windows with the same `CODEX_HOME` share
+  one app server, which calls the hooks and keeps running when they close. `codex exec` calls its
+  hooks itself and sends `SessionEnd` when it is done. A shell runs the command, and with `exec` in
+  front it does not stay in between.
+- `SessionEnd` comes when no window has had the session open for a minute. The documentation says 30
+  minutes. It also comes when the app server gets a SIGTERM.
+- Sessions that start within a minute of each other share the first 8 characters of `session_id`.
+- A hook for `SessionEnd` or `Interrupt` has 1 second, or up to 3 with a `timeout`, according to the
+  documentation. What it prints has to be JSON or nothing.
+
 ## In the sandbox
 
 This was seen with `codex sandbox`, which runs one command there and asks no model, in the mode
 `workspace-write`. The command could read the user's home but write in few places. It could lock a
-file that it might only read, and that lock counted on both sides of the sandbox.
+file that it might only read, and that lock counted on both sides of the sandbox. It could ask with
+`kill(pid, 0)` whether a process exists, also one that it might not signal. Hooks run outside the
+sandbox: with that mode set, one could write to a directory that a command could not.
 
 ## What follows for ork
 
@@ -56,11 +90,12 @@ file that it might only read, and that lock counted on both sides of the sandbox
   trusted it again.
 - `ork setup` puts its hook where the one it replaces was, and leaves an empty group when it takes
   one out that others follow.
+- **A session is gone** after its `SessionEnd`, or when the app server has ended.
+- **After a failed request a session looks as if it were working,** until its next event.
 - `ork setup` reports a Codex hook that is installed but not trusted. It looks installed and does
   nothing. Trusting it is left to the user.
 
 ## Not tested
 
-Whether hooks run inside the sandbox, commands run by sub-agents or in the background, two hooks that
-disagree, and interactive sessions.
-The runs above were headless (`codex exec`).
+Sub-agents, commands in the background, two hooks that disagree, and the desktop app. The answers
+above were seen in headless runs (`codex exec`).
