@@ -111,16 +111,19 @@ anywhere. That took 0.1 seconds.
 - **It needs `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`** of the process that has the
   conversation open. The shell commands of the agent have both. Hooks and MCP servers have neither.
 - The token opens the whole session to whoever has it.
+- For a conversation that does not exist the command ends with code 0, too. With a wrong address or
+  token it ends with code 1, and its output is JSON with an `error`.
 - `PreInvocation` runs each time, so a hook can add more. Its `lastUserInput` is still the last text
   that the user typed.
 
 ## Which session calls
 
-- **A shell command** has the id in `ANTIGRAVITY_CONVERSATION_ID`.
+- **A shell command** has the id in `ANTIGRAVITY_CONVERSATION_ID`. For a sub-agent that is its own id,
+  and the one of its session is in `ANTIGRAVITY_ROOT_CONVERSATION_ID`. Otherwise the two are the same.
 - **An MCP server** gets no variable of Antigravity. Each `tools/call` names the conversation, as
   `antigravity.google/conversation_id` in `_meta`.
-- In the mode `auto` a harmless shell command ran without a question to the user. A tool of an MCP
-  server asked first.
+- In the mode `auto` a harmless shell command ran without a question to the user. Of two commands that
+  sent a text to another session, one ran and the other asked first. So did a tool of an MCP server.
 
 ## In the sandbox
 
@@ -142,7 +145,8 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
   held when a hook looked, so that `ork` still works when a later version drops it.
 - **After `Esc` a session looks as if it were working,** until its next event.
 - **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the address
-  and the token.
+  and the token. So the first prompt comes with the request to run one, which a small model may
+  ignore.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,
   `"decision": "allow"` also skips the question to the user.
 

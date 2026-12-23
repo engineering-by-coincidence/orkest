@@ -139,13 +139,18 @@ impl Mail {
         Ok(is_id && (self.mark(mailbox, id)? || read.exists()))
     }
 
+    /// True as long as nobody has read the message.
+    pub fn is_unread(&self, mailbox: &str, id: &str) -> bool {
+        self.directory.join(mailbox).join(file(id)).exists()
+    }
+
     /// Moves a message to those that were read. False when it was not there.
     fn mark(&self, mailbox: &str, id: &str) -> io::Result<bool> {
-        let name = file(id);
-        let message = self.directory.join(mailbox).join(&name);
-        if !message.exists() {
+        if !self.is_unread(mailbox, id) {
             return Ok(false);
         }
+        let name = file(id);
+        let message = self.directory.join(mailbox).join(&name);
         // This may be the first one, or the directory was empty and was cleared away.
         let read = self.directory.join(mailbox).join(READ);
         ork_home::create_private(&read)?;

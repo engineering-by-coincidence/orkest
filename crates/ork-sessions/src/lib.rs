@@ -1,13 +1,14 @@
 //! The agent sessions that are open on this machine.
 //!
 //! Each has a file of its own, which only its hooks write, so nobody has to wait for a lock. What its
-//! agent says about it is in another one beside that. A session that is killed leaves its files
-//! behind, and the operating system says that it is gone.
+//! agent says about it is in another one beside that, and so is what leads to it from outside. A
+//! session that is killed leaves its files behind, and the operating system says that it is gone.
 
 mod focus;
 mod life;
 mod name;
 mod place;
+mod route;
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -24,6 +25,8 @@ const KEPT: u64 = 7 * 24 * 60 * 60;
 /// The files of a session, by their extensions.
 const SESSION: &str = "json";
 const FOCUS: &str = "focus";
+const ROUTE: &str = "route";
+const KINDS: [&str; 3] = [SESSION, FOCUS, ROUTE];
 
 /// The open sessions of one ork home.
 pub struct Sessions {
@@ -36,6 +39,8 @@ pub enum State {
     Working,
     /// It waits for its user.
     Idle,
+    /// The same, but its user has stopped it, so nobody else should make it go on.
+    Interrupted,
 }
 
 impl State {
@@ -44,6 +49,7 @@ impl State {
         match self {
             Self::Working => "working",
             Self::Idle => "idle",
+            Self::Interrupted => "interrupted",
         }
     }
 }
@@ -155,8 +161,8 @@ impl Sessions {
     /// Forgets a session that has ended.
     pub fn end(&self, harness: &str, id: &str) -> io::Result<()> {
         let path = self.path(harness, id);
-        remove(&path)?;
-        remove(&path.with_extension(FOCUS))
+        let mut files = KINDS.iter().map(|kind| path.with_extension(kind));
+        files.try_for_each(|file| remove(&file))
     }
 
     /// Sets what a session is doing, in one line, and returns that. An empty text takes it away.
@@ -191,7 +197,7 @@ impl Sessions {
 
     /// Removes what the sessions left behind that could not say goodbye.
     fn prune(&self, now: u64) {
-        let files = [SESSION, FOCUS].map(|kind| self.files(kind).unwrap_or_default());
+        let files = KINDS.map(|kind| self.files(kind).unwrap_or_default());
         for path in files.concat() {
             if open(&path.with_extension(SESSION), now).is_none() {
                 let _ = fs::remove_file(path);

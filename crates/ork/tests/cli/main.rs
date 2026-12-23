@@ -18,3 +18,4 @@ mod sandbox;
 mod setup;
 mod status;
 mod support;
+mod wake;

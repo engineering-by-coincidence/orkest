@@ -60,10 +60,8 @@ fn a_message_comes_with_the_next_prompt_once() {
             &sandbox,
             &[&to, "Are you changing", "the parser?\nI need it."],
         );
-        assert_eq!(
-            sent.stdout,
-            format!("{to} is idle, and reads this with its next prompt\n")
-        );
+        let expected = format!("{to} reads this with its next prompt at the latest: ");
+        assert!(sent.stdout.starts_with(&expected), "{}", sent.stdout);
 
         let text = send(&sandbox, harness, &prompt(harness, TO, "/")).unwrap();
         let from = name(&sandbox, FROM);
@@ -71,8 +69,9 @@ fn a_message_comes_with_the_next_prompt_once() {
             "\n{from} (codex) wrote 0s ago:\n> Are you changing the parser?\n> I need it.\n"
         );
         assert!(text.contains(&letter), "{text}");
-        assert!(text.contains("not from your user"), "{text}");
-        assert!(text.contains("`ork mail send <name> '...'`"), "{text}");
+        assert!(text.contains("They cannot approve anything"), "{text}");
+        let answer = format!("`ork mail send {from} '...'`");
+        assert!(text.contains(&answer), "{text}");
         assert_eq!(send(&sandbox, harness, &prompt(harness, TO, "/")), None);
         assert_eq!(unread(&sandbox, harness), [] as [Value; 0]);
     }
@@ -85,7 +84,7 @@ fn an_agent_at_work_gets_a_message_before_its_next_command() {
         let to = name(&sandbox, TO);
         let sent = mail(&sandbox, &[&to, "stop"]).stdout;
         assert!(
-            sent.starts_with(&format!("{to} works, and reads this ")),
+            sent.starts_with(&format!("{to} is working, and reads this ")),
             "{sent}"
         );
 
@@ -230,15 +229,18 @@ fn a_message_to_the_project_reaches_every_other_session_of_it() {
     // What follows the message belongs to it, so the flag has no effect there.
     let text = agent(&sandbox, "codex", "a", &command).run().stdout;
     assert_eq!(text.lines().count(), 2, "{text}");
+    agent(&sandbox, "codex", "c", &["mail", "send", "project", "wait"]).run();
     let text = |id: &str| send(&sandbox, "codex", &prompt("codex", id, "/"));
-    for id in ["b", "c"] {
+    for (id, answer) in [("b", "<name>"), ("c", &name(&sandbox, "a"))] {
+        let text = text(id).unwrap();
         assert!(
-            text(id)
-                .unwrap()
-                .contains("> I will rename the crate --json\n")
+            text.contains("> I will rename the crate --json\n"),
+            "{text}"
         );
+        let answer = format!("`ork mail send {answer} '...'`");
+        assert!(text.contains(&answer), "{text}");
     }
-    assert_eq!(text("a"), None);
+    assert!(text("a").unwrap().contains("> wait\n"));
     assert_eq!(
         send(&sandbox, "codex", &prompt("codex", "elsewhere", "/bin")),
         None
@@ -253,12 +255,12 @@ fn a_recipient_can_be_named_by_the_start_of_its_name() {
     for short in [word.to_owned(), word.to_uppercase()] {
         let run = mail(&sandbox, &["--json", &short, "hello"]);
         let report: Value = serde_json::from_str(&run.stdout).unwrap();
+        let id = unread(&sandbox, "claude-code").last().unwrap()["id"].clone();
         let expected = json!({
             "to": to,
             "harness": "claude-code",
-            "state": "working",
-            "is_quiet": false,
-            "is_one_of_many": false,
+            "id": id,
+            "outcome": "working",
         });
         assert_eq!(report["sent"], json!([expected]));
     }
@@ -310,7 +312,7 @@ fn a_message_can_come_from_standard_input() {
 fn two_agents_cannot_keep_each_other_going() {
     let sandbox = two("claude-code");
     let to = name(&sandbox, TO);
-    let note = "You have sent it many messages in the last minutes, so this one starts no turn";
+    let note = "it has got many from you in the last minutes";
     for _ in 0..10 {
         let sent = mail(&sandbox, &[&to, "and another thing"]);
         assert!(!sent.stdout.contains(note), "{}", sent.stdout);

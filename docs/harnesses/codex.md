@@ -105,6 +105,8 @@ text into the queue of an open session. That took 0.04 seconds.
 - `UserPromptSubmit` runs each time, with the text as the `prompt`, so a hook can add more.
 - Nothing tells the agent that the text is not from its user. The text itself has to.
 - For a session that it does not know, the command ends with code 1 and says so.
+- When its window is killed, a session stays open in the app server for some minutes. A text starts a
+  turn there that nobody sees. Then `SessionEnd` comes.
 
 ## Which session calls
 

@@ -8,13 +8,16 @@ mod file;
 mod hooks;
 mod installation;
 mod json;
+mod process;
 mod trust;
+mod wake;
 
 use std::path::{Path, PathBuf};
 
 pub use crate::event::{Command, Event, Moment, Phase, SessionEvent};
 pub use crate::file::FileError;
 pub use crate::installation::{Installation, Obstacle, Places, State};
+pub use crate::wake::{Notice, Route, WakeError};
 
 /// An agent's program that calls ork.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -36,12 +39,17 @@ impl Harness {
         }
     }
 
-    /// The variable that holds the id of a session, for the shell commands of its agent.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|harness| harness.name() == name)
+    }
+
+    /// The variable that holds the id of a session, for the shell commands of its agent. A sub-agent
+    /// has the same one there, although it may have an id of its own in another.
     pub fn session_variable(self) -> &'static str {
         match self {
             Self::ClaudeCode => "CLAUDE_CODE_SESSION_ID",
-            Self::Codex => "CODEX_THREAD_ID",
-            Self::Antigravity => "ANTIGRAVITY_CONVERSATION_ID",
+            Self::Codex => "CODEX_SESSION_ID",
+            Self::Antigravity => "ANTIGRAVITY_ROOT_CONVERSATION_ID",
         }
     }
 
