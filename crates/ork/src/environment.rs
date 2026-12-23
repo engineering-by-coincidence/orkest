@@ -7,6 +7,7 @@ use std::os::unix::process::parent_id;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ork_delegation::VARIABLE as RUN;
 use ork_harness::{Harness, Launcher, Places, Route, Worker, is_of_a_session};
 
 /// Set for a command that runs inside the gate, and for everything it starts.
@@ -24,6 +25,8 @@ pub(crate) struct Environment {
     executable: Option<PathBuf>,
     pub(crate) directory: Option<PathBuf>,
     pub(crate) gate_held: bool,
+    /// True for an agent that ork has started, and for its hooks.
+    pub(crate) is_worker: bool,
     /// The name this binary was started by, for messages that tell someone to run it.
     pub(crate) program: String,
     /// True when the arguments ask for the hook, even if the rest of them make no sense.
@@ -33,6 +36,8 @@ pub(crate) struct Environment {
     pub(crate) callers: Vec<Caller>,
     /// The names of all variables that belong to such a session.
     session_variables: Vec<OsString>,
+    /// The variables among those that name an account which are set.
+    account_variables: Vec<&'static str>,
     /// The process that started this one. For a hook, that is the harness.
     pub(crate) parent: u32,
 }
@@ -84,6 +89,12 @@ impl Environment {
                 .map(|(name, _)| name)
                 .filter(|name| name.to_str().is_some_and(is_of_a_session))
                 .collect(),
+            account_variables: Worker::ALL
+                .iter()
+                .flat_map(|worker| worker.account_variables())
+                .copied()
+                .filter(|variable| text(variable).is_some())
+                .collect(),
             ork_home: std::env::var_os(ork_home::VARIABLE),
             user_home: directory("HOME"),
             claude_home: directory("CLAUDE_CONFIG_DIR"),
@@ -92,6 +103,7 @@ impl Environment {
             executable: std::env::current_exe().ok(),
             directory: std::env::current_dir().ok(),
             gate_held: std::env::var_os(GATE_HELD).is_some(),
+            is_worker: std::env::var_os(RUN).is_some(),
             parent: parent_id(),
         }
     }
@@ -120,9 +132,29 @@ impl Environment {
     /// What it takes to start a worker, if it is installed.
     pub(crate) fn launcher(&self, worker: Worker) -> Option<Launcher> {
         Some(Launcher {
+            worker,
             program: self.find(worker.program())?,
             without: self.session_variables.clone(),
+            home: match worker {
+                Worker::ClaudeCode => self.claude_home.clone(),
+                Worker::Codex => self.codex_home.clone(),
+                _ => None,
+            },
         })
+    }
+
+    /// Whose account a worker uses: the variable that it prefers, or the home with its login.
+    pub(crate) fn account(&self, launcher: &Launcher) -> String {
+        let mut preferred = launcher.worker.account_variables().iter();
+        if let Some(variable) = preferred.find(|it| self.account_variables.contains(it)) {
+            return (*variable).to_owned();
+        }
+        let usual = || {
+            let user_home = self.user_home.as_deref().unwrap_or(Path::new("~"));
+            user_home.join(launcher.worker.usual_home())
+        };
+        let home = launcher.home.clone().unwrap_or_else(usual);
+        home.display().to_string()
     }
 
     /// Where a shell finds this binary under the name it was started by. The path is not

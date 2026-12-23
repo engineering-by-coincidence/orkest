@@ -3,24 +3,14 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
 
-use crate::support::{Invocation, Running, Sandbox};
+use crate::support::{Invocation, Running, Sandbox, wait_until};
 
 const SHELL: &str = "/bin/sh";
 
 /// Says that it started, then stays until a file named release appears. It gives up on its own.
 const HOLD: &str = "echo > started; n=0; \
     until [ -e release ] || [ $n -gt 500 ]; do /bin/sleep 0.01; n=$((n + 1)); done";
-
-fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !ready() {
-        assert!(Instant::now() < deadline, "waited too long for {what}");
-        thread::sleep(Duration::from_millis(2));
-    }
-}
 
 /// Puts a script in the gate, which takes it for a check because of its name.
 fn gated(sandbox: &Sandbox, script: &str) -> Invocation {

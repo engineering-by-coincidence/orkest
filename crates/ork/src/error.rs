@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 
 use ork_home::HomeError;
 use ork_mail::MailError;
@@ -19,6 +20,14 @@ pub(crate) enum Error {
     NotOnPath(String),
     NoHarness,
     NoWorker(Vec<&'static str>),
+    /// An agent that ork has started wants to start another one.
+    IsWorker,
+    NoText,
+    NoDirectory(PathBuf, io::Error),
+    NoRun(u32),
+    /// The run ended before there was a session.
+    NoConversation(u32),
+    Delegate(io::Error),
     Gate(io::Error),
     Record(io::Error),
     Look(io::Error),
@@ -27,7 +36,10 @@ pub(crate) enum Error {
     Focus(FocusError),
     Send(MailError),
     Mailbox(io::Error),
-    NoRecipient { to: String, others: Vec<String> },
+    NoRecipient {
+        to: String,
+        others: Vec<String>,
+    },
     NoMessage(String),
     Tool(serde_json::Error),
 }
@@ -43,17 +55,27 @@ impl Error {
         kind == Some(io::ErrorKind::BrokenPipe)
     }
 
-    /// True when an agent may not write the files of ork, as in the sandbox of its harness.
-    fn is_forbidden(&self) -> bool {
-        match self {
+    /// What helps an agent that may not write the files of ork, as in the sandbox of its harness.
+    fn way_out(&self) -> Option<&'static str> {
+        let (error, way_out) = match self {
             Self::Focus(FocusError::Store(error))
             | Self::Send(MailError::Store(error))
-            | Self::Mailbox(error) => matches!(
-                error.kind(),
-                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+            | Self::Mailbox(error) => (
+                error,
+                "In a sandbox, use the tools of the MCP server `ork` instead.",
             ),
-            _ => false,
-        }
+            Self::Delegate(error) => (
+                error,
+                "In a sandbox this cannot work, because the other harness needs its own files and the \
+                 network. Run the command outside of it.",
+            ),
+            _ => return None,
+        };
+        let is_forbidden = matches!(
+            error.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+        );
+        is_forbidden.then_some(way_out)
     }
 
     fn describe(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -73,6 +95,20 @@ impl Error {
             Self::NoWorker(programs) => {
                 write!(formatter, "not on your PATH: {}", programs.join(", "))
             }
+            Self::IsWorker => write!(
+                formatter,
+                "you work for another agent already; tell it what you need from a third one"
+            ),
+            Self::NoText => write!(formatter, "there is no text"),
+            Self::NoDirectory(path, error) => {
+                write!(formatter, "cannot work in {}: {error}", path.display())
+            }
+            Self::NoRun(id) => write!(formatter, "there is no run {id}, or not any more"),
+            Self::NoConversation(id) => write!(
+                formatter,
+                "run {id} ended before there was a conversation to go on with"
+            ),
+            Self::Delegate(error) => write!(formatter, "could not start it: {error}"),
             Self::Gate(error) => write!(formatter, "could not create the gate: {error}"),
             Self::Record(error) => write!(formatter, "could not record the session: {error}"),
             Self::Look(error) => write!(formatter, "could not look up the state: {error}"),
@@ -117,11 +153,8 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.describe(formatter)?;
-        if self.is_forbidden() {
-            formatter
-                .write_str("\nIn a sandbox, use the tools of the MCP server `ork` instead.")?;
-        }
-        Ok(())
+        self.way_out()
+            .map_or(Ok(()), |way_out| write!(formatter, "\n{way_out}"))
     }
 }
 

@@ -1,7 +1,7 @@
 //! ork mail: send messages to other sessions, and read what they sent.
 
 use std::time::{Duration, Instant};
-use std::{fmt, io, thread};
+use std::{fmt, thread};
 
 use ork_harness::{Harness, Notice};
 use ork_home::Home;
@@ -10,7 +10,7 @@ use ork_sessions::{Session, Sessions, State};
 use serde::Serialize;
 
 use crate::cli::MailAction;
-use crate::commands::{home, own};
+use crate::commands::{self, home, own};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::texts::{self, Access};
@@ -85,13 +85,7 @@ pub(crate) fn run(action: &MailAction, environment: &Environment) -> Result<Repo
     match action {
         MailAction::Ack { ids } => desk.acknowledge(ids),
         MailAction::Read => desk.wait(|_| false),
-        MailAction::Send { quiet, to, text } => {
-            let text = match &text[..] {
-                [text] if text == "-" => io::read_to_string(io::stdin()).map_err(Error::Input)?,
-                words => words.join(" "),
-            };
-            desk.send(to, &text, *quiet)
-        }
+        MailAction::Send { quiet, to, text } => desk.send(to, &commands::text(text)?, *quiet),
         MailAction::Wait { seconds } => desk.wait(|waited| waited.as_secs() < *seconds),
     }
 }

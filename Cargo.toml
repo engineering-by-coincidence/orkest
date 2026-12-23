@@ -11,6 +11,7 @@ publish = false
 # Every dependency is declared here once; crates opt in with "workspace = true".
 [workspace.dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+ork-delegation = { path = "crates/ork-delegation" }
 ork-gate = { path = "crates/ork-gate" }
 ork-harness = { path = "crates/ork-harness" }
 ork-home = { path = "crates/ork-home" }

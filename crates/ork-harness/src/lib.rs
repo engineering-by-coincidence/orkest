@@ -13,7 +13,9 @@ mod json;
 mod models;
 mod process;
 mod servers;
+mod stream;
 mod trust;
+mod turn;
 mod wake;
 mod worker;
 
@@ -28,6 +30,8 @@ pub use crate::installation::{
 };
 pub use crate::models::Model;
 pub use crate::process::CallError;
+pub use crate::stream::{News, Stream};
+pub use crate::turn::Turn;
 pub use crate::wake::{Notice, Route, WakeError};
 pub use crate::worker::{Launcher, Worker, is_of_a_session};
 

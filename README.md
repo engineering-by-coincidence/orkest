@@ -12,8 +12,10 @@ Antigravity, and the first part of a fourth:
 - **Mail.** `ork2 mail send <name> '...'` sends a message to another session, whatever its harness, and
   `ork2 mail send project '...'` to every other one in the project. Hooks hand it over
   while the other agent works. An idle session is woken, and the sender is told what came of it.
-- **Delegation.** `ork2 models` lists the exact names of the models that each installed CLI offers, and
-  the efforts they take. It asks the CLIs, OpenCode and Kiro among them.
+- **Delegation.** `ork2 consult --harness codex --model <model> '...'` asks another model, which can read
+  in this directory but change nothing, and prints its answer. `ork2 consult --after <number> '...'` goes
+  on with that conversation. It asks through Claude Code, Codex, Antigravity or OpenCode, and says on
+  whose account. `ork2 models` lists the exact names of the models that they and Kiro offer.
 
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
 commands.
@@ -34,7 +36,7 @@ ork2 setup --remove   # take them out again
 The name is `ork2` until this replaces the previous `ork`. `ork2 setup` takes out what that tool had for
 the same jobs: its gate, its mailbox hooks and its server `peer-mailbox`.
 
-Three things are yours to do, because they are decisions about trust:
+Four things are yours to do, because they are decisions about trust:
 
 - In Codex, trust the hooks under `/hooks`. Codex ignores them until then.
 - Let agents use the gate without asking you. In Claude Code, allow `Bash(ork2 gate:*)` under
@@ -43,6 +45,12 @@ Three things are yours to do, because they are decisions about trust:
 - Let them use the tools as well, with `mcp__ork` under `/permissions` in Claude Code. In Antigravity,
   say so for good when it asks. Codex does not ask. The tools list the open sessions, set a caption
   and pass on mail, nothing else.
+- Let them consult other models. The question and what the model reads go to its vendor, and count
+  on that account. It has to run outside of the sandbox, because the other CLI needs its own files and
+  the network. In Claude Code, add `ork2 consult *` to `sandbox.excludedCommands` and allow
+  `Bash(ork2 consult *)`. In Codex, put
+  `prefix_rule(pattern = ["ork2", "consult"], decision = "allow")` into a file under `~/.codex/rules`.
+  In Antigravity, allow `command(ork2 consult)`.
 
 A session that is already open is listed from its next prompt on. In Codex, only one that starts after
 the setup is. The tools are there in a session that starts after the setup.

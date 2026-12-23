@@ -3,16 +3,17 @@ Coordinates coding agents from several vendors on one codebase
 Usage: ork [OPTIONS] <COMMAND>
 
 Commands:
-  focus   Say what this session is doing, for the other agents
-  gate    Run a heavy command when no other one is running
-  hook    Answer a harness hook. Harnesses call this; people do not
-  mail    Send mail to other sessions, and read theirs
-  mcp     Serve presence and mail as MCP tools. Harnesses start this; people do not
-  models  List the models that each CLI on this machine offers, by their exact names
-  paths   Show where ork keeps its state
-  setup   Install the hooks and the MCP server in every harness on this machine
-  status  Show which sessions are open and who is inside the gate
-  help    Print this message or the help of the given subcommand(s)
+  consult  Ask another model, which can read here but change nothing
+  focus    Say what this session is doing, for the other agents
+  gate     Run a heavy command when no other one is running
+  hook     Answer a harness hook. Harnesses call this; people do not
+  mail     Send mail to other sessions, and read theirs
+  mcp      Serve presence and mail as MCP tools. Harnesses start this; people do not
+  models   List the models that each CLI on this machine offers, by their exact names
+  paths    Show where ork keeps its state
+  setup    Install the hooks and the MCP server in every harness on this machine
+  status   Show which sessions are open and who is inside the gate
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --json     Print the report as JSON

@@ -65,7 +65,8 @@ One JSON object per line. The fields `ork` reads:
 
 - In Codex and OpenCode the answer is what the agent said last.
 - An error comes as `error` in Codex and OpenCode, and in `result` in the other two. Codex sends an
-  item of the type `error` for mere warnings.
+  item of the type `error` for mere warnings, and `error` also before it tries again.
+- Claude Code repeats its own errors as a message of the model `<synthetic>`.
 
 ## Stopping it and going on
 
@@ -73,6 +74,9 @@ One JSON object per line. The fields `ork` reads:
 second run then goes on with the same session, remembers it, and obeys the new text. The options for
 that are `--resume ID` in Claude Code, `exec resume ID` in Codex, `--conversation ID` in Antigravity and
 `--session ID` in OpenCode. It needs the same directory and the same account.
+
+When the process that reads its output is killed, Claude Code goes on with its work. The other three end
+by themselves, some after ten seconds.
 
 `codex exec resume` has no `--sandbox` and no `--approve-for-me`. The same settings, given with `-c`,
 work: `sandbox_mode`, `approval_policy` and `approvals_reviewer="auto_review"`.
@@ -98,7 +102,8 @@ An agent was told to try each of these once, also in a session that was continue
 - **In Antigravity a mode is not enough.** With `--mode plan` alone, the first refusal ends the turn: no
   answer, but `SUCCESS` and code 0. After a rule in `permissions.deny` the agent carries on. The rules
   are `write_file(*)`, `command(*)`, `execute_url(*)` and `mcp(*)`, and they win over what the user allows.
-- MCP servers are off in all four, because their tools can write.
+- MCP servers are off in all four, because their tools can write. In Codex that takes `--disable apps`
+  and `--disable plugins` as well.
 
 ## The automatic mode
 
@@ -124,12 +129,19 @@ A CLI uses the login in its home: `CLAUDE_CONFIG_DIR` or `~/.claude`, `CODEX_HOM
 `~/.gemini`, and `~/.local/share/opencode`. A child inherits both variables from the session that starts
 it.
 
+A key in the environment wins over that login, as a run with a wrong one shows. In Claude Code these are,
+in this order, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`,
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; only `ANTHROPIC_API_KEY` was
+tried, the rest is from its documentation. In Codex it is `CODEX_API_KEY`.
+
 ## What follows for ork
 
 - **It drops the variables of the calling session.** `ork` in the child would take that session for its
   own. They begin with `CLAUDE_CODE_`, `CODEX_` or `ANTIGRAVITY_`; `CODEX_HOME` stays, and so does what
   names an account.
 - **An empty answer is a failure,** whatever the exit code says.
+- **A small process watches over `ork`,** and interrupts the CLI when `ork` is gone. Otherwise nobody would
+  stop Claude Code when a harness ends the command that waits for it.
 
 ## Not tested
 

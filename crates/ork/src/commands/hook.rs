@@ -24,13 +24,16 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<
             if let Some(heavy) = ork_gate::heavy(&command.line, program) {
                 return Ok(Some(harness.refusal(&texts::refusal(&heavy, program))));
             }
-            let letters = command.reader.map(|id| {
+            let reader = command.reader.filter(|_| !environment.is_worker);
+            let letters = reader.map(|id| {
                 let mailbox = ork_sessions::key(harness.name(), &id);
                 let access = Access::of(harness, program);
                 letters(&home(environment)?, &mailbox, access, |_| true)
             });
             (Moment::Command, letters.transpose()?.flatten())
         }
+        // The agent that has it work is the one to deal with. Nobody else has to know it.
+        Event::Session(_) if environment.is_worker => return Ok(None),
         Event::Session(event) => handle(harness, &event, environment)?,
         Event::Other => return Ok(None),
     };

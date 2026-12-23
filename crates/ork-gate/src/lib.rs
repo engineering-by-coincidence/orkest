@@ -14,7 +14,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use ork_home::create_private;
+use ork_home::{at, create_private};
 use serde::{Deserialize, Serialize};
 
 pub use crate::kind::{Kind, heavy, kind};
@@ -135,10 +135,6 @@ impl Drop for Turn {
         // The next holder writes its own entry; this only keeps a stale one from being shown.
         let _ = self.lock.set_len(0);
     }
-}
-
-fn at(path: &Path, error: &io::Error) -> io::Error {
-    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 fn sign(lock: &mut File, holder: &Holder) -> io::Result<()> {

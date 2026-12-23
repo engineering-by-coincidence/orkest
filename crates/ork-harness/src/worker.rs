@@ -9,12 +9,6 @@ const OF_A_SESSION: [&str; 5] = [
     "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CODEX_", "ANTIGRAVITY_",
 ];
 
-/// The ones among them that say whose account it is.
-const OF_AN_ACCOUNT: [&str; 5] = [
-    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-    "CODEX_API_KEY", "CODEX_HOME",
-];
-
 /// A CLI that takes a task or a question.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Worker {
@@ -59,20 +53,59 @@ impl Worker {
             Self::Kiro => "kiro-cli",
         }
     }
+
+    /// The home that holds its login, inside that of the user.
+    pub fn usual_home(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => ".claude",
+            Self::Codex => ".codex",
+            Self::Antigravity => ".gemini",
+            Self::OpenCode => ".local/share/opencode",
+            Self::Kiro => ".kiro",
+        }
+    }
+
+    /// The variable that names another one.
+    pub fn home_variable(self) -> Option<&'static str> {
+        match self {
+            Self::ClaudeCode => Some("CLAUDE_CONFIG_DIR"),
+            Self::Codex => Some("CODEX_HOME"),
+            Self::Antigravity | Self::OpenCode | Self::Kiro => None,
+        }
+    }
+
+    /// The variables that it prefers to that login. The first one that is set wins.
+    pub fn account_variables(self) -> &'static [&'static str] {
+        match self {
+            Self::ClaudeCode => &[
+                "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+                "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+            ],
+            Self::Codex => &["CODEX_API_KEY"],
+            Self::Antigravity | Self::OpenCode | Self::Kiro => &[],
+        }
+    }
 }
 
 /// Whether a harness sets this variable for the processes of a session. A worker that is started from
 /// there must not have it, or it takes that session for its own.
 pub fn is_of_a_session(variable: &str) -> bool {
+    let is_of_an_account = |worker: Worker| {
+        worker.home_variable() == Some(variable) || worker.account_variables().contains(&variable)
+    };
     OF_A_SESSION.iter().any(|start| variable.starts_with(start))
-        && !OF_AN_ACCOUNT.contains(&variable)
+        && !Worker::ALL.into_iter().any(is_of_an_account)
 }
 
 /// What it takes to start a worker.
+#[derive(Debug)]
 pub struct Launcher {
+    pub worker: Worker,
     pub program: PathBuf,
     /// The variables that it must not have.
     pub without: Vec<OsString>,
+    /// The home that its variable names. Without one it uses the usual home.
+    pub home: Option<PathBuf>,
 }
 
 impl Launcher {
@@ -80,6 +113,12 @@ impl Launcher {
         let mut command = Command::new(&self.program);
         for variable in &self.without {
             command.env_remove(variable);
+        }
+        if let Some(variable) = self.worker.home_variable() {
+            match &self.home {
+                Some(home) => command.env(variable, home),
+                None => command.env_remove(variable),
+            };
         }
         command
     }

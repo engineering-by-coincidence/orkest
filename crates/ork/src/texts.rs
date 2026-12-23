@@ -104,6 +104,16 @@ pub(crate) fn refusal(command: &str, program: &str) -> String {
     )
 }
 
+/// What a model reads that is asked something, before the question.
+pub(crate) fn question(text: &str) -> String {
+    format!(
+        "Another agent asks you the question below. Your last message goes back to it as the answer, so \
+         put everything into that one. You can read the files here, but you cannot change anything. What \
+         is refused stays refused: do not look for a way around it. Say where you found what you claim, \
+         and what you could not check.\n\n{text}"
+    )
+}
+
 /// The text that wakes a session. Its hook hands over the message together with this. The id is there
 /// because Claude Code drops a text that it has had before.
 pub(crate) fn notice(message: &Message, access: Access<'_>) -> String {

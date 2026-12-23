@@ -1,5 +1,6 @@
 //! One module per command. A command returns a typed report, or passes on what it runs.
 
+mod consult;
 mod focus;
 mod gate;
 mod hook;
@@ -10,6 +11,7 @@ mod paths;
 mod setup;
 mod status;
 
+use std::io;
 use std::process::ExitCode;
 
 use ork_harness::Task;
@@ -24,6 +26,10 @@ use crate::output::{self, Format};
 pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Error> {
     let format = Format::from_json_flag(cli.json);
     match &cli.command {
+        Command::Consult(request) => {
+            let is_answered = consult::run(request, format, environment)?;
+            Ok(success(is_answered))
+        }
         Command::Focus { text } => {
             output::emit(&focus::run(text, environment)?, format)?;
             Ok(ExitCode::SUCCESS)
@@ -75,6 +81,19 @@ fn success(it_is: bool) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// A text from the command line. A "-" at its end stands for what comes on standard input.
+fn text(words: &[String]) -> Result<String, Error> {
+    let (words, input) = match words {
+        [words @ .., last] if last == "-" => {
+            let input = io::read_to_string(io::stdin());
+            (words, input.map_err(Error::Input)?)
+        }
+        _ => (words, String::new()),
+    };
+    let text = format!("{}\n\n{input}", words.join(" "));
+    Ok(text.trim().to_owned())
 }
 
 /// The session whose agent runs this command.

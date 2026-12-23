@@ -1,8 +1,10 @@
 //! The command line, as types.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::Duration;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use ork_harness::{Harness, Worker};
 
 /// Upper bound on top-level commands. Raising it is a change of its own.
@@ -23,6 +25,8 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Ask another model, which can read here but change nothing.
+    Consult(Request),
     /// Say what this session is doing, for the other agents.
     Focus {
         /// A few words. An empty text takes them away.
@@ -73,6 +77,33 @@ pub(crate) enum Command {
     Status,
 }
 
+/// What a session wants from another harness.
+#[derive(Args, Debug)]
+pub(crate) struct Request {
+    /// The one to ask: claude-code, codex, antigravity or opencode.
+    #[arg(long, value_parser = delegate, required_unless_present = "after")]
+    pub(crate) harness: Option<Worker>,
+    /// The model, by a name that `ork models` lists.
+    #[arg(long, required_unless_present = "after")]
+    pub(crate) model: Option<String>,
+    /// How hard the model thinks, if it can be told.
+    #[arg(long)]
+    pub(crate) effort: Option<String>,
+    /// Go on with an earlier one, by its number. The harness, model, effort and directory stay the
+    /// same, so leave them out.
+    #[arg(long, value_name = "NUMBER", conflicts_with_all = ["harness", "model", "effort", "directory"])]
+    pub(crate) after: Option<u32>,
+    /// Where it works, if not in this directory.
+    #[arg(long = "in", value_name = "DIRECTORY")]
+    pub(crate) directory: Option<PathBuf>,
+    /// Stop it after this time, such as 90s, 45m or 2h.
+    #[arg(long, value_name = "TIME", value_parser = time, default_value = "1h")]
+    pub(crate) limit: Duration,
+    /// What to tell it. A "-" at the end adds what comes on standard input.
+    #[arg(required = true)]
+    pub(crate) text: Vec<String>,
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum MailAction {
     /// Mark messages as read, so that no hook shows them again.
@@ -112,11 +143,42 @@ fn worker(name: &str) -> Result<Worker, String> {
     Worker::from_name(name).ok_or_else(|| format!("the harnesses are {}", names.join(", ")))
 }
 
+/// One that ork can start. Nobody has tested that with Kiro.
+fn delegate(name: &str) -> Result<Worker, String> {
+    let workers = Worker::ALL.into_iter().filter(|it| *it != Worker::Kiro);
+    let names: Vec<_> = workers.clone().map(Worker::name).collect();
+    let mut workers = workers.filter(|it| it.name() == name);
+    let worker = workers.next();
+    worker.ok_or_else(|| format!("the harnesses are {}", names.join(", ")))
+}
+
+fn time(text: &str) -> Result<Duration, String> {
+    let units = [('s', 1), ('m', 60), ('h', 3600)];
+    let seconds = units.into_iter().find_map(|(unit, seconds)| {
+        let number: u64 = text.strip_suffix(unit)?.parse().ok()?;
+        number.checked_mul(seconds)
+    });
+    let time = seconds.map(Duration::from_secs);
+    time.ok_or_else(|| "write it like 90s, 45m or 2h".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use clap::CommandFactory;
 
-    use super::{Cli, MAX_COMMANDS};
+    use super::{Cli, MAX_COMMANDS, time};
+
+    #[test]
+    fn a_time_has_a_unit() {
+        for (text, seconds) in [("90s", 90), ("45m", 2700), ("2h", 7200)] {
+            assert_eq!(time(text), Ok(Duration::from_secs(seconds)));
+        }
+        for text in ["90", "m", "-1s", "1.5h", "1d", "", "99999999999999999999h"] {
+            assert!(time(text).is_err(), "{text}");
+        }
+    }
 
     #[test]
     fn the_definition_is_consistent() {

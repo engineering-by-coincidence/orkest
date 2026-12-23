@@ -13,6 +13,7 @@ mod route;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use ork_home::{at, create_private, replace};
 use serde::{Deserialize, Serialize};
 
 pub use crate::focus::FocusError;
@@ -145,8 +146,7 @@ impl Sessions {
             lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
         };
         if before.as_ref() != Some(&session) {
-            ork_home::create_private(&self.directory)
-                .map_err(|error| at(&self.directory, &error))?;
+            create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
             if before.is_none() {
                 self.prune(now);
             }
@@ -261,24 +261,10 @@ fn open(path: &Path, now: u64) -> Option<Session> {
     Some(Session { focus, ..session })
 }
 
-/// Puts the file in place in one step, so that nobody reads half of it.
-fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
-    let new = path.with_extension(std::process::id().to_string());
-    let result = fs::write(&new, content).and_then(|()| fs::rename(&new, path));
-    result.map_err(|error| {
-        let _ = fs::remove_file(&new);
-        at(path, &error)
-    })
-}
-
 /// Removes a file that may be gone already.
 fn remove(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(path, &error)),
         _ => Ok(()),
     }
-}
-
-fn at(path: &Path, error: &io::Error) -> io::Error {
-    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }

@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::{fmt, io};
+use std::{fmt, fs, io};
 
 /// Environment variable that overrides the default location.
 pub const VARIABLE: &str = "ORK_HOME";
@@ -82,6 +82,21 @@ pub fn create_private(directory: &Path) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(directory)
+}
+
+/// Puts a file in place in one step, so that nobody reads half of it.
+pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
+    let new = path.with_extension(std::process::id().to_string());
+    let result = fs::write(&new, content).and_then(|()| fs::rename(&new, path));
+    result.map_err(|error| {
+        let _ = fs::remove_file(&new);
+        at(path, &error)
+    })
+}
+
+/// The same error with the path that it is about.
+pub fn at(path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, HomeError> {
