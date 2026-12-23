@@ -64,6 +64,17 @@ pub(crate) enum Command {
     },
     /// Show where ork keeps its state.
     Paths,
+    /// Hand a task to another model, which works here by itself.
+    ///
+    /// It can take long, so let this run in the background. What the CLI of the worker refuses when
+    /// nobody can be asked is not done.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Run {
+        #[command(subcommand)]
+        action: Option<RunAction>,
+        #[command(flatten)]
+        request: Option<Request>,
+    },
     /// Install the hooks and the MCP server in every harness on this machine.
     Setup {
         /// Change nothing, and fail if a part is missing or will not work.
@@ -73,7 +84,7 @@ pub(crate) enum Command {
         #[arg(long)]
         remove: bool,
     },
-    /// Show which sessions are open and who is inside the gate.
+    /// Show which sessions are open, what others do for them, and who is inside the gate.
     Status,
 }
 
@@ -102,6 +113,24 @@ pub(crate) struct Request {
     /// What to tell it. A "-" at the end adds what comes on standard input.
     #[arg(required = true)]
     pub(crate) text: Vec<String>,
+}
+
+/// What someone can do about a run that is going on. A consultation is one as well.
+#[derive(Debug, Subcommand)]
+pub(crate) enum RunAction {
+    /// Show what a worker does, until it has ended.
+    Follow {
+        /// The number of the run.
+        id: u32,
+    },
+    /// Interrupt a worker to tell it something. It remembers everything, and goes on.
+    Steer {
+        /// The number of the run.
+        id: u32,
+        /// What to tell it. A "-" at the end adds what comes on standard input.
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]

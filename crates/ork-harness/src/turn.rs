@@ -6,17 +6,32 @@ use serde_json::json;
 
 use crate::worker::{Launcher, Worker};
 
-/// What the agent of `opencode` may do. The one for plans alone could be allowed to write by its user.
-const OPENCODE: &str = r#"{"permission":{"*":"deny","read":"allow","grep":"allow","glob":"allow","list":"allow"},"mcp":{},"share":"disabled","autoupdate":false}"#;
+/// What the agent of `opencode` may do. The last rule that fits decides, and these come after those of
+/// its user. A tool of an MCP server has a name of its own, so it is not allowed either.
+const OPENCODE_READS: &str = r#"{"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow"},"share":"disabled","autoupdate":false}"#;
+const OPENCODE_WORKS: &str = r#"{"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow","edit":"allow","bash":"allow","todowrite":"allow"},"share":"disabled","autoupdate":false}"#;
 
 /// What the agent of `agy` may not do. Such rules win over what its user allows, and unlike a refusal
 /// of the mode for plans they do not end the turn.
-const ANTIGRAVITY: &str =
+const ANTIGRAVITY_READS: &str =
     r#"{"permissions":{"deny":["write_file(*)","command(*)","execute_url(*)","mcp(*)"]}}"#;
+const ANTIGRAVITY_WORKS: &str = r#"{"permissions":{"deny":["mcp(*)"]}}"#;
 
-/// One question to a worker, which can only read.
+/// How `codex` treats what its agent wants to do. The settings go in one by one, because a session that
+/// is resumed takes no options for them.
+const CODEX_READS: [&str; 2] = [r#"sandbox_mode="read-only""#, r#"approval_policy="never""#];
+const CODEX_WORKS: [&str; 3] = [
+    r#"sandbox_mode="workspace-write""#,
+    r#"approval_policy="on-request""#,
+    r#"approvals_reviewer="auto_review""#,
+];
+
+/// One turn of a worker.
 #[derive(Clone, Copy, Debug)]
 pub struct Turn<'a> {
+    /// False when it can only read. Otherwise it works in the automatic mode of its CLI, which refuses
+    /// what looks harmful.
+    pub may_write: bool,
     pub model: &'a str,
     pub effort: Option<&'a str>,
     /// The session of an earlier turn that this one goes on with.
@@ -47,24 +62,37 @@ impl Launcher {
 
 fn claude_code(command: &mut Command, turn: &Turn<'_>) {
     command.args([
-        "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--tools",
-        "Read,Grep,Glob", "--permission-mode", "dontAsk", "--model", turn.model,
+        "-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--model",
+        turn.model,
     ]);
+    command.args(if turn.may_write {
+        ["--permission-mode", "auto", "--permission-prompts", "none"]
+    } else {
+        ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"]
+    });
     add(command, "--effort", turn.effort);
     add(command, "--resume", turn.session);
 }
 
-/// The settings go in one by one, because a session that is resumed takes no options for them.
 fn codex(command: &mut Command, turn: &Turn<'_>) {
     command.arg("exec");
     if let Some(session) = turn.session {
         command.args(["resume", session]);
     }
     command.args([
-        "--json", "--skip-git-repo-check", "--ignore-user-config", "--disable", "apps",
-        "--disable", "plugins", "-c", r#"sandbox_mode="read-only""#, "-c",
-        r#"approval_policy="never""#, "--model", turn.model,
+        "--json", "--skip-git-repo-check", "--disable", "apps", "--disable", "plugins", "--model",
+        turn.model,
     ]);
+    let settings = if turn.may_write {
+        &CODEX_WORKS[..]
+    } else {
+        // Its hooks do not run then, but there is no other way to switch all MCP servers off.
+        command.arg("--ignore-user-config");
+        &CODEX_READS[..]
+    };
+    for setting in settings {
+        command.args(["-c", setting]);
+    }
     if let Some(effort) = turn.effort {
         command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
     }
@@ -72,9 +100,14 @@ fn codex(command: &mut Command, turn: &Turn<'_>) {
 }
 
 fn antigravity(command: &mut Command, turn: &Turn<'_>) {
+    let (mode, settings) = if turn.may_write {
+        ("auto", ANTIGRAVITY_WORKS)
+    } else {
+        ("plan", ANTIGRAVITY_READS)
+    };
     command.args([
         "--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--mode",
-        "plan", "--settings", ANTIGRAVITY, "--model", turn.model,
+        mode, "--settings", settings, "--model", turn.model,
     ]);
     add(command, "--effort", turn.effort);
     add(command, "--conversation", turn.session);
@@ -83,12 +116,18 @@ fn antigravity(command: &mut Command, turn: &Turn<'_>) {
 fn opencode(command: &mut Command, turn: &Turn<'_>) {
     let effort = turn.effort.map(|effort| format!("#{effort}"));
     let model = turn.model.to_owned() + &effort.unwrap_or_default();
-    command
-        .args([
-            "run", "--standalone", "--format", "json", "--agent", "plan", "--model", &model,
-        ])
-        .env("OPENCODE_CONFIG_CONTENT", OPENCODE)
-        .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
+    command.args(["run", "--standalone", "--format", "json", "--model", &model]);
+    if turn.may_write {
+        command
+            .args(["--agent", "build", "--auto"])
+            .env("OPENCODE_CONFIG_CONTENT", OPENCODE_WORKS);
+    } else {
+        command
+            .args(["--agent", "plan"])
+            .env("OPENCODE_CONFIG_CONTENT", OPENCODE_READS)
+            // The project could allow more in its own configuration.
+            .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
+    }
     add(command, "--session", turn.session);
 }
 

@@ -1,0 +1,26 @@
+$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode auto --permission-prompts none
+with ORK_RUN=1
+     PWD=SANDBOX
+Another agent gives you the task below. Nobody can answer a question while you work, so decide what is open yourself. Change files in this directory only. Do not commit, push or switch branches unless the task says so. If something is refused, do what the refusal says or leave it, and do not look for a way around it. Other agents share this machine, so put `ork gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: what you changed, what you checked and how that went, what you decided, and what is still open.
+
+Fix it.
+
+$ codex exec --json --skip-git-repo-check --disable apps --disable plugins --model m-1 -c sandbox_mode="workspace-write" -c approval_policy="on-request" -c approvals_reviewer="auto_review" -
+with ORK_RUN=1
+     PWD=SANDBOX
+Another agent gives you the task below. Nobody can answer a question while you work, so decide what is open yourself. Change files in this directory only. Do not commit, push or switch branches unless the task says so. If something is refused, do what the refusal says or leave it, and do not look for a way around it. Other agents share this machine, so put `ork gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: what you changed, what you checked and how that went, what you decided, and what is still open.
+
+Fix it.
+
+$ agy --print= --input-format stream-json --output-format stream-json --mode auto --settings {"permissions":{"deny":["mcp(*)"]}} --model m-1
+with ORK_RUN=1
+     PWD=SANDBOX
+{"event":"user","message":{"content":"Another agent gives you the task below. Nobody can answer a question while you work, so decide what is open yourself. Change files in this directory only. Do not commit, push or switch branches unless the task says so. If something is refused, do what the refusal says or leave it, and do not look for a way around it. Other agents share this machine, so put `ork gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: what you changed, what you checked and how that went, what you decided, and what is still open.\n\nFix it."}}
+
+$ opencode run --standalone --format json --model m-1 --agent build --auto
+with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow","edit":"allow","bash":"allow","todowrite":"allow"},"share":"disabled","autoupdate":false}
+     ORK_RUN=1
+     PWD=SANDBOX
+Another agent gives you the task below. Nobody can answer a question while you work, so decide what is open yourself. Change files in this directory only. Do not commit, push or switch branches unless the task says so. If something is refused, do what the refusal says or leave it, and do not look for a way around it. Other agents share this machine, so put `ork gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: what you changed, what you checked and how that went, what you decided, and what is still open.
+
+Fix it.

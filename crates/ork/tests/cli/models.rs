@@ -114,13 +114,15 @@ fn one_that_fails_does_not_hide_the_others() {
 fn a_cli_that_is_not_installed_is_left_out() {
     let sandbox = Sandbox::new();
     let run = sandbox.ork(&["models"]);
-    let missing = "error: not on your PATH: claude, codex, agy, opencode, kiro-cli\n";
-    assert_eq!((run.code, run.stderr.as_str()), (Some(1), missing));
+    let way_out = "If that is not so outside of a sandbox, run this command there.\n";
+    let missing =
+        format!("error: not on your PATH: claude, codex, agy, opencode, kiro-cli\n{way_out}");
+    assert_eq!((run.code, run.stderr), (Some(1), missing));
 
     sandbox.script("bin/opencode", OPENCODE);
     let run = sandbox.ork(&["models", "codex"]);
-    let missing = "error: not on your PATH: codex\n";
-    assert_eq!((run.code, run.stderr.as_str()), (Some(1), missing));
+    let missing = format!("error: not on your PATH: codex\n{way_out}");
+    assert_eq!((run.code, run.stderr), (Some(1), missing));
 }
 
 #[test]

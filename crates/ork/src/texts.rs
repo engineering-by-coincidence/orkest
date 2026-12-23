@@ -1,5 +1,6 @@
 //! What ork tells agents. It is all in one place, because a few words decide what an agent does.
 
+use ork_delegation::Kind;
 use ork_harness::Harness;
 use ork_mail::Message;
 use ork_sessions::Session;
@@ -104,13 +105,33 @@ pub(crate) fn refusal(command: &str, program: &str) -> String {
     )
 }
 
-/// What a model reads that is asked something, before the question.
-pub(crate) fn question(text: &str) -> String {
+/// What a model reads that gets a question or a task, with the rules in front.
+pub(crate) fn order(kind: Kind, text: &str, program: &str) -> String {
+    let rules = match kind {
+        Kind::Consult => "\
+            Another agent asks you the question below. Your last message goes back to it as the answer, \
+            so put everything into that one. You can read the files here, but you cannot change \
+            anything. What is refused stays refused: do not look for a way around it. Say where you \
+            found what you claim, and what you could not check."
+            .to_owned(),
+        Kind::Run => format!(
+            "Another agent gives you the task below. Nobody can answer a question while you work, so \
+             decide what is open yourself. Change files in this directory only. Do not commit, push or \
+             switch branches unless the task says so. If something is refused, do what the refusal says or \
+             leave it, and do not look for a way around it. Other agents share this machine, so put \
+             `{program} gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: \
+             what you changed, what you checked and how that went, what you decided, and what is still \
+             open."
+        ),
+    };
+    format!("{rules}\n\n{text}")
+}
+
+/// What a worker reads that was interrupted, because someone has something to tell it.
+pub(crate) fn addition(text: &str) -> String {
     format!(
-        "Another agent asks you the question below. Your last message goes back to it as the answer, so \
-         put everything into that one. You can read the files here, but you cannot change anything. What \
-         is refused stays refused: do not look for a way around it. Say where you found what you claim, \
-         and what you could not check.\n\n{text}"
+        "You were interrupted because the other agent has something to add. Take it into account, and \
+         go on.\n\n{text}"
     )
 }
 

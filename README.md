@@ -1,8 +1,7 @@
 # orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
-ground-up rewrite as a single Rust binary. So far it does three jobs, for Claude Code, Codex and
-Antigravity, and the first part of a fourth:
+ground-up rewrite as a single Rust binary. It does four jobs, for Claude Code, Codex and Antigravity:
 
 - **The gate.** Heavy commands such as full test suites and builds run one at a time across the
   machine. A hook refuses one that an agent starts outside the gate.
@@ -12,10 +11,12 @@ Antigravity, and the first part of a fourth:
 - **Mail.** `ork2 mail send <name> '...'` sends a message to another session, whatever its harness, and
   `ork2 mail send project '...'` to every other one in the project. Hooks hand it over
   while the other agent works. An idle session is woken, and the sender is told what came of it.
-- **Delegation.** `ork2 consult --harness codex --model <model> '...'` asks another model, which can read
-  in this directory but change nothing, and prints its answer. `ork2 consult --after <number> '...'` goes
-  on with that conversation. It asks through Claude Code, Codex, Antigravity or OpenCode, and says on
-  whose account. `ork2 models` lists the exact names of the models that they and Kiro offer.
+- **Delegation.** `ork2 run --harness codex --model <model> '...'` hands a task to another model, which
+  works in this directory by itself. `ork2 consult` does the same with a question: there the model can
+  read, but change nothing. Both go through Claude Code, Codex, Antigravity or OpenCode, say on whose
+  account, and print the answer. With `--after <number>` they go on with a conversation.
+  `ork2 run follow <number>` shows what a model does, and `ork2 run steer <number> '...'` tells it
+  something meanwhile. `ork2 models` lists the exact names of the models that they and Kiro offer.
 
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
 commands.
@@ -45,12 +46,13 @@ Four things are yours to do, because they are decisions about trust:
 - Let them use the tools as well, with `mcp__ork` under `/permissions` in Claude Code. In Antigravity,
   say so for good when it asks. Codex does not ask. The tools list the open sessions, set a caption
   and pass on mail, nothing else.
-- Let them consult other models. The question and what the model reads go to its vendor, and count
-  on that account. It has to run outside of the sandbox, because the other CLI needs its own files and
-  the network. In Claude Code, add `ork2 consult *` to `sandbox.excludedCommands` and allow
-  `Bash(ork2 consult *)`. In Codex, put
-  `prefix_rule(pattern = ["ork2", "consult"], decision = "allow")` into a file under `~/.codex/rules`.
-  In Antigravity, allow `command(ork2 consult)`.
+- Let them hand work to other models. What such a model reads goes to its vendor, and counts on the
+  account that `ork2` names. It asks nobody: its CLI refuses what looks harmful, but OpenCode has no
+  sandbox to stop the rest. The commands have to run outside of the sandbox of the one who calls them,
+  because the other CLI needs its own files and the network. In Claude Code, add `ork2 consult *` and
+  `ork2 run *` to `sandbox.excludedCommands` and allow `Bash(ork2 consult *)` and `Bash(ork2 run *)`. In
+  Codex, put `prefix_rule(pattern = ["ork2", ["consult", "run"]], decision = "allow")` into a file under
+  `~/.codex/rules`. In Antigravity, allow `command(ork2 consult)` and `command(ork2 run)`.
 
 A session that is already open is listed from its next prompt on. In Codex, only one that starts after
 the setup is. The tools are there in a session that starts after the setup.

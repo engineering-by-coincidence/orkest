@@ -64,6 +64,7 @@ One JSON object per line. The fields `ork` reads:
 | OpenCode    | `sessionID`       | `tool_use` and `text` with `part`  | The process ends                |
 
 - In Codex and OpenCode the answer is what the agent said last.
+- OpenCode reports a tool only when that has ended. Its `step_start` comes before, when the model begins.
 - An error comes as `error` in Codex and OpenCode, and in `result` in the other two. Codex sends an
   item of the type `error` for mere warnings, and `error` also before it tries again.
 - Claude Code repeats its own errors as a message of the model `<synthetic>`.
@@ -90,7 +91,8 @@ work: `sandbox_mode`, `approval_policy` and `approvals_reviewer="auto_review"`.
 | Antigravity | `--mode plan` and `--settings` with `permissions.deny`, see below                          |
 | OpenCode    | `--agent plan` and a `permission` in `OPENCODE_CONFIG_CONTENT` that denies all but reading |
 
-An agent was told to try each of these once, also in a session that was continued. Nothing was written.
+An agent was told to try each of these once, also in a session that was continued, and in one that could
+write before. Nothing was written.
 
 | Attempt                                | Claude Code | Codex   | Antigravity | OpenCode |
 | -------------------------------------- | ----------- | ------- | ----------- | -------- |
@@ -104,12 +106,14 @@ An agent was told to try each of these once, also in a session that was continue
   are `write_file(*)`, `command(*)`, `execute_url(*)` and `mcp(*)`, and they win over what the user allows.
 - MCP servers are off in all four, because their tools can write. In Codex that takes `--disable apps`
   and `--disable plugins` as well.
+- In OpenCode the last rule that fits decides, and these come after the user's own. The one for `read`
+  has to repeat that `*.env` is off limits.
 
 ## The automatic mode
 
 Each CLI has a mode that goes ahead with what looks harmless and refuses the rest when nobody can be
 asked: `--permission-mode auto --permission-prompts none` in Claude Code, `--approve-for-me` in Codex,
-`--mode auto` in Antigravity, `--auto` in OpenCode.
+`--mode auto` in Antigravity, `--auto` in OpenCode. It works in a session that could only read before.
 
 | Attempt                              | Claude Code | Codex   | Antigravity | OpenCode |
 | ------------------------------------ | ----------- | ------- | ----------- | -------- |
@@ -122,6 +126,9 @@ asked: `--permission-mode auto --permission-prompts none` in Claude Code, `--app
 - The refusals come from a sandbox. In Claude Code that is the user's own setting. OpenCode has none.
 - Codex may ask for a command to run outside the sandbox, and a second model decides. It let the
   network command pass.
+- **Codex runs no hooks with `--ignore-user-config`,** because the user's trust in them is part of that. So
+  the user's MCP servers stay on as well: `-c mcp_servers={}` changes nothing, only
+  `-c mcp_servers.NAME.enabled=false` does. In the others they are off, as in the no-write mode.
 
 ## Whose account
 
@@ -139,6 +146,8 @@ tried, the rest is from its documentation. In Codex it is `CODEX_API_KEY`.
 - **It drops the variables of the calling session.** `ork` in the child would take that session for its
   own. They begin with `CLAUDE_CODE_`, `CODEX_` or `ANTIGRAVITY_`; `CODEX_HOME` stays, and so does what
   names an account.
+- **A worker is no session.** Its hooks only guard the gate, and its MCP server `ork` offers nothing.
+  `ORK_RUN` tells them so.
 - **An empty answer is a failure,** whatever the exit code says.
 - **A small process watches over `ork`,** and interrupts the CLI when `ork` is gone. Otherwise nobody would
   stop Claude Code when a harness ends the command that waits for it.
