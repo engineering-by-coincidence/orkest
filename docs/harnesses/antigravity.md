@@ -15,7 +15,7 @@ In `hooks.json`, as named groups. `ork` has a group of its own:
       {
         "matcher": "run_command|ask_question",
         "hooks": [
-          { "type": "command", "command": "/path/to/ork hook antigravity", "timeout": 10 }
+          { "type": "command", "command": "/path/to/ork hook antigravity", "timeout": 60 }
         ]
       }
     ]

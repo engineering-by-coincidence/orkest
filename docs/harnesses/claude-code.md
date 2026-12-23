@@ -40,7 +40,11 @@ A command that runs in the background sends the same event. So does one from a s
 | Exits 1 or 101                           | Runs          | Nothing                              |
 | Is killed by a signal                    | Runs          | Nothing                              |
 | Exits 0 and prints something else        | Runs          | Nothing                              |
-| Is still running at its `timeout`        | Runs          | Nothing                              |
+| Is still running at its `timeout`        | Runs, mostly  | Nothing                              |
+
+**One command was refused at the `timeout`** of its hook, in an interactive session with 2.1.357: "In this
+session a call is refused when one of its PreToolUse hooks times out". What sets such a session apart is
+not known. In nine others the command ran.
 
 A refusal:
 
@@ -170,8 +174,8 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 - **A crash lets the command through.** A panic ends the release build with a signal, and a debug
   build with code 101.
 - **`ork hook` creates the gate's lock file** when it is missing. A command in the sandbox cannot.
-- **The hook entry sets its own short `timeout`.** A slow hook holds up the command until then. The
-  test used 5 seconds; the default was not measured.
+- **The hook before a command has a minute,** and the others 10 seconds. The one that was refused had
+  waited for 10, because macOS checked other new programs at that time.
 - **A session is gone** after its `SessionEnd`, or when its process has ended.
 - **A session whose `Stop` names a running sub-agent is still working.** One that only left a shell
   command running is not, since that can be a server.

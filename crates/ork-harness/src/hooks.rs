@@ -10,8 +10,12 @@ use crate::Harness;
 use crate::event::BEFORE_TOOL;
 use crate::json::{self, Layout, Members};
 
-/// Seconds after which the harness carries on without an answer. Only a machine that is very busy
-/// comes near it, and that is when the gate matters most.
+/// Seconds after which a harness no longer waits for the answer before a command. That takes a few
+/// milliseconds, but macOS can hold up any program while it checks others that are new, and Claude Code
+/// has refused a command when this ran out.
+const TIMEOUT_BEFORE_TOOL: u32 = 60;
+
+/// Seconds after which it carries on without an answer to anything else.
 const TIMEOUT: u32 = 10;
 
 /// The most that Codex allows when a turn is interrupted or a session ends.
@@ -73,6 +77,7 @@ fn without_previous(harness: Harness, text: &str) -> Result<String> {
 /// The hook for one event, in the form that its harness reads.
 fn entry(harness: Harness, event: &str, command: &str, layout: &Layout<'_>) -> Result<String> {
     let timeout = match (harness, event) {
+        (_, BEFORE_TOOL) => TIMEOUT_BEFORE_TOOL,
         (Harness::Codex, "Interrupt" | "SessionEnd") => SHORT_TIMEOUT,
         _ => TIMEOUT,
     };
@@ -243,7 +248,7 @@ mod tests {
     const COMMAND: &str = "exec /bin/ork2 hook codex";
 
     fn group(command: &str) -> Value {
-        let hook = json!({ "type": "command", "command": command, "timeout": 10 });
+        let hook = json!({ "type": "command", "command": command, "timeout": 60 });
         json!({ "matcher": Codex.matcher(), "hooks": [hook] })
     }
 
