@@ -54,12 +54,12 @@ pub(crate) enum Command {
     },
     /// Show where ork keeps its state.
     Paths,
-    /// Install the hooks in every harness on this machine.
+    /// Install the hooks and the MCP server in every harness on this machine.
     Setup {
-        /// Change nothing, and fail if a hook is missing or will not run.
+        /// Change nothing, and fail if a part is missing or will not work.
         #[arg(long, conflicts_with = "remove")]
         check: bool,
-        /// Take the hooks out again.
+        /// Take them out again.
         #[arg(long)]
         remove: bool,
     },

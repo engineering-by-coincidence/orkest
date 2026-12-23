@@ -1,4 +1,4 @@
-//! What each harness sends and understands, and where it keeps its hooks.
+//! What each harness sends and understands, and where it keeps its hooks and its MCP servers.
 //!
 //! The facts behind this crate come from tests against the real programs. They are in
 //! docs/harnesses.
@@ -9,6 +9,7 @@ mod hooks;
 mod installation;
 mod json;
 mod process;
+mod servers;
 mod trust;
 mod wake;
 
@@ -18,7 +19,10 @@ use serde_json::Value;
 
 pub use crate::event::{Command, Event, Moment, Phase, SessionEvent};
 pub use crate::file::FileError;
-pub use crate::installation::{Installation, Obstacle, Places, State};
+pub use crate::installation::{
+    Installation, Obstacle, Outcome, Part, Places, Programs, SetupError, State, Task,
+};
+pub use crate::process::CallError;
 pub use crate::wake::{Notice, Route, WakeError};
 
 /// An agent's program that calls ork.

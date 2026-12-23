@@ -1,12 +1,14 @@
-//! The places on a machine where a harness keeps its hooks.
+//! The places on a machine where a harness keeps its hooks and its MCP servers.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{error, fmt, fs};
 
 use serde::Serialize;
 
 use crate::file::{self, FileError};
+use crate::process::CallError;
+use crate::servers::{self, Codex};
 use crate::{Harness, hooks, trust};
 
 /// What decides where to look for a harness.
@@ -37,6 +39,17 @@ impl<'a> Places<'a> {
         };
         named.filter(|home| self.usual(harness).as_deref() != Some(home))
     }
+
+    fn servers(&self, harness: Harness, home: &Path) -> PathBuf {
+        let is_usual = self.usual(harness).as_deref() == Some(home);
+        match (harness, self.user_home) {
+            // Claude Code has this one beside its usual home, but inside any other.
+            (Harness::ClaudeCode, Some(user_home)) if is_usual => user_home.join(".claude.json"),
+            (Harness::ClaudeCode, _) => home.join(".claude.json"),
+            (Harness::Codex, _) => home.join("config.toml"),
+            (Harness::Antigravity, _) => home.join("mcp_config.json"),
+        }
+    }
 }
 
 /// One home of a harness. Someone with two accounts can have two of them.
@@ -44,27 +57,69 @@ impl<'a> Places<'a> {
 pub struct Installation {
     pub harness: Harness,
     pub home: PathBuf,
+    /// The file that holds its MCP servers.
+    servers: PathBuf,
 }
 
-/// Whether a harness calls ork.
+/// What a harness gets from ork.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Part {
+    /// The commands that it runs when something happens in a session.
+    Hooks,
+    /// The MCP server whose tools its agents call.
+    Server,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Task {
+    Install,
+    Check,
+    Remove,
+}
+
+/// The programs that this takes.
+#[derive(Clone, Copy)]
+pub struct Programs<'a> {
+    /// The one that a harness is to call.
+    pub ork: &'a Path,
+    /// Codex answers for its hooks and edits its servers itself.
+    pub codex: Option<&'a Path>,
+}
+
+/// How a part is after a task.
+#[derive(Debug)]
+pub struct Outcome {
+    pub state: State,
+    pub has_changed: bool,
+    pub obstacle: Option<Obstacle>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
     Installed,
-    /// Something is there, but not all that setup would write, or the previous gate is.
+    /// Something is there, but not all that setup would write, or what the previous tool left is.
     Outdated,
     Missing,
 }
 
-/// What keeps a harness from running the hooks that are installed.
+/// What keeps a harness from using a part that is installed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Obstacle {
-    /// The user has not told Codex yet that they trust one, or it has changed since.
+    /// The user has not told Codex yet that they trust a hook, or it has changed since.
     Untrusted,
-    /// One is switched off, by itself or with every other hook.
+    /// It is switched off, by itself or with every other one.
     Off,
     /// Codex did not say.
     Unknown,
+}
+
+/// Why a part could not be handled. It is as it was.
+#[derive(Debug)]
+pub enum SetupError {
+    File(FileError),
+    Codex(CallError),
+    NoCodex,
 }
 
 impl Installation {
@@ -81,63 +136,111 @@ impl Installation {
             .chain(accounts.map(|home| (Harness::ClaudeCode, home)))
             .filter(|(_, home)| home.is_dir())
             .collect();
-        let installation = |(harness, home)| Self { harness, home };
+        let installation = |(harness, home): (Harness, PathBuf)| Self {
+            harness,
+            servers: places.servers(harness, &home),
+            home,
+        };
         homes.into_iter().map(installation).collect()
     }
 
-    /// The command that makes the harness call this program.
-    pub fn command(&self, program: &Path) -> String {
-        hooks::command(self.harness, program)
-    }
-
-    /// Whether the hooks with this command are there.
-    pub fn state(&self, command: &str) -> Result<State, FileError> {
-        let path = self.file();
-        if !file::would_change(&path, |text| hooks::install(self.harness, text, command))? {
-            return Ok(State::Installed);
+    /// Puts a part in, looks how it is, or takes it out. What the previous tool had for the same jobs
+    /// goes when a part comes in.
+    pub fn handle(
+        &self,
+        task: Task,
+        part: Part,
+        programs: Programs<'_>,
+    ) -> Result<Outcome, SetupError> {
+        if (self.harness, part) == (Harness::Codex, Part::Server) {
+            let program = programs.codex.ok_or(SetupError::NoCodex)?;
+            let codex = Codex::new(program, &self.home);
+            return codex.handle(task, programs.ork).map_err(SetupError::Codex);
         }
-        let is_there =
-            file::would_change(&path, |text| hooks::remove(self.harness, text, command))?;
-        Ok(if is_there {
-            State::Outdated
-        } else {
-            State::Missing
+        let path = self.file(part);
+        let install = |text: &str| self.install(part, text, programs.ork);
+        let remove = |text: &str| self.remove(part, text, programs.ork);
+        let (state, has_changed) = match task {
+            Task::Install => (State::Installed, file::change(&path, install)?),
+            Task::Remove => (State::Missing, file::change(&path, remove)?),
+            Task::Check if !file::would_change(&path, install)? => (State::Installed, false),
+            Task::Check if file::would_change(&path, remove)? => (State::Outdated, false),
+            Task::Check => (State::Missing, false),
+        };
+        let is_there = state == State::Installed;
+        Ok(Outcome {
+            state,
+            has_changed,
+            obstacle: is_there.then(|| self.obstacle(part, programs)).flatten(),
         })
     }
 
-    /// Puts the hooks in and takes the previous gate out. Returns whether anything changed.
-    pub fn install(&self, command: &str) -> Result<bool, FileError> {
-        file::change(&self.file(), |text| {
-            hooks::install(self.harness, text, command)
-        })
+    fn file(&self, part: Part) -> PathBuf {
+        match (part, self.harness) {
+            (Part::Server, _) => self.servers.clone(),
+            (Part::Hooks, Harness::ClaudeCode) => self.home.join("settings.json"),
+            (Part::Hooks, _) => self.home.join("hooks.json"),
+        }
     }
 
-    /// Takes the hooks out. Returns whether there were any.
-    pub fn remove(&self, command: &str) -> Result<bool, FileError> {
-        file::change(&self.file(), |text| {
-            hooks::remove(self.harness, text, command)
-        })
+    fn install(&self, part: Part, text: &str, ork: &Path) -> serde_json::Result<String> {
+        match part {
+            Part::Hooks => hooks::install(self.harness, text, &hooks::command(self.harness, ork)),
+            Part::Server => servers::install(self.harness, text, ork),
+        }
     }
 
-    /// What keeps the hooks with this command from running. Only Codex itself knows that about its
-    /// hooks, so it needs the path of that program.
-    pub fn obstacle(&self, command: &str, codex: Option<&Path>) -> Option<Obstacle> {
+    fn remove(&self, part: Part, text: &str, ork: &Path) -> serde_json::Result<String> {
+        match part {
+            Part::Hooks => hooks::remove(self.harness, text, &hooks::command(self.harness, ork)),
+            Part::Server => servers::remove(text),
+        }
+    }
+
+    fn obstacle(&self, part: Part, programs: Programs<'_>) -> Option<Obstacle> {
         if self.harness == Harness::Codex {
-            return codex.map_or(Some(Obstacle::Unknown), |codex| {
-                trust::obstacle(codex, &self.home, command)
+            let command = hooks::command(self.harness, programs.ork);
+            return programs.codex.map_or(Some(Obstacle::Unknown), |codex| {
+                trust::obstacle(codex, &self.home, &command)
             });
         }
-        let text = file::read(&self.file()).unwrap_or_default();
-        hooks::is_off(self.harness, &text).then_some(Obstacle::Off)
-    }
-
-    fn file(&self) -> PathBuf {
-        self.home.join(match self.harness {
-            Harness::ClaudeCode => "settings.json",
-            Harness::Codex | Harness::Antigravity => "hooks.json",
-        })
+        let text = file::read(&self.file(part)).unwrap_or_default();
+        let is_off = match part {
+            Part::Hooks => hooks::is_off(self.harness, &text),
+            Part::Server => servers::is_off(&text),
+        };
+        is_off.then_some(Obstacle::Off)
     }
 }
+
+impl Part {
+    pub const ALL: [Self; 2] = [Self::Hooks, Self::Server];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hooks => "hooks",
+            Self::Server => "server",
+        }
+    }
+}
+
+impl From<FileError> for SetupError {
+    fn from(error: FileError) -> Self {
+        Self::File(error)
+    }
+}
+
+impl fmt::Display for SetupError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(error) => error.fmt(formatter),
+            Self::Codex(error) => error.fmt(formatter),
+            Self::NoCodex => formatter.write_str("there is no `codex` on the PATH to do it"),
+        }
+    }
+}
+
+impl error::Error for SetupError {}
 
 /// Homes of further Claude Code accounts, which people keep beside the first one. Claude Code
 /// leaves its state there; other programs have directories with such names too.

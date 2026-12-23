@@ -138,6 +138,8 @@ path in `CLAUDE_CODE_MESSAGING_SOCKET`. A message is one line of JSON:
 
 ## Tools of an MCP server
 
+- A user's servers are under `mcpServers` in `~/.claude.json`, or in the `.claude.json` inside the home
+  that `CLAUDE_CONFIG_DIR` names. An entry needs a `command` and `args`.
 - An agent gets the names of the tools and the server's `instructions`. It has to search for a tool
   before it can call it. One that was asked to call a tool first did the search, and forgot the call.
 - With `"anthropic/alwaysLoad": true` in its `_meta` a tool is there from the start.

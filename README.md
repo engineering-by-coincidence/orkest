@@ -13,6 +13,9 @@ Antigravity:
   `ork2 mail send project '...'` to every other one in the project. Hooks hand it over
   while the other agent works. An idle session is woken, and the sender is told what came of it.
 
+Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
+commands.
+
 ## Install
 
 Needs git and the Rust toolchain named in `rust-toolchain.toml`. `~/.local/bin` stands for any
@@ -21,22 +24,26 @@ directory on your `PATH`.
 ```sh
 cargo build --release --package ork
 install -m 755 target/release/ork ~/.local/bin/ork2
-ork2 setup            # install the hooks in every harness it finds
-ork2 setup --check    # say whether every hook is there and runs
+ork2 setup            # install the hooks and the MCP server in every harness it finds
+ork2 setup --check    # say whether every part is there and works
 ork2 setup --remove   # take them out again
 ```
 
-The name is `ork2` until this replaces the previous `ork`. `ork2 setup` takes that tool's gate out.
+The name is `ork2` until this replaces the previous `ork`. `ork2 setup` takes out what that tool had for
+the same jobs: its gate, its mailbox hooks and its server `peer-mailbox`.
 
-Two things are yours to do, because they are decisions about trust:
+Three things are yours to do, because they are decisions about trust:
 
 - In Codex, trust the hooks under `/hooks`. Codex ignores them until then.
 - Let agents use the gate without asking you. In Claude Code, allow `Bash(ork2 gate:*)` under
   `/permissions`. The gate runs nothing but tests, builds, checks and scripts named after one of
   these, so this allows what a project's own tests can do.
+- Let them use the tools as well, with `mcp__ork` under `/permissions` in Claude Code. In Antigravity,
+  say so for good when it asks. Codex does not ask. The tools list the open sessions, set a caption
+  and pass on mail, nothing else.
 
 A session that is already open is listed from its next prompt on. In Codex, only one that starts after
-the setup is.
+the setup is. The tools are there in a session that starts after the setup.
 
 Commands in a sandbox take turns too. If they may not write to `~/.cache/ork`, those who wait see no
 name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWrite` in Claude Code's

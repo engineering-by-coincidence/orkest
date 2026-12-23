@@ -17,9 +17,15 @@ const TIMEOUT: u32 = 10;
 /// The most that Codex allows when a turn is interrupted or a session ends.
 const SHORT_TIMEOUT: u32 = 3;
 
-/// Part of the command of the gate that this one replaces. Two gates cannot see each other's
-/// queue, so the old one goes when this one comes in.
-const PREVIOUS_GATE: &str = "/ork-fast gate-hook --harness ";
+/// Parts of the commands of the hooks that these replace. Two gates cannot see each other's queue, and
+/// two mailboxes split the mail, so the old ones go when these come in.
+const PREVIOUS: [&str; 2] = [
+    "/ork-fast gate-hook --harness ",
+    "/ork-fast mailbox-hook --harness ",
+];
+
+/// The member of the file of Claude Code and Codex that holds the hooks.
+const HOOKS: &str = "hooks";
 
 /// The names an ork can be installed under. The second one is for the time beside the previous tool.
 const NAMES: [&str; 2] = ["ork", "ork2"];
@@ -39,20 +45,29 @@ struct Hook<'a> {
     timeout: u32,
 }
 
-/// Puts the hooks in, each where an earlier one or the previous gate was if there is one.
+/// Puts the hooks in, each where an earlier one was if there is one, and takes the previous ones out.
 pub(crate) fn install(harness: Harness, text: &str, command: &str) -> Result<String> {
-    let goes = |other: &str| is_ours(harness, other, command) || other.contains(PREVIOUS_GATE);
-    edit(harness, text, goes, Some(command))
+    let text = without_previous(harness, text)?;
+    let goes = |other: &str| is_ours(harness, other, command);
+    edit(harness, &text, harness.events(), goes, Some(command))
 }
 
 /// Takes the hooks out and leaves everything else as it was.
 pub(crate) fn remove(harness: Harness, text: &str, command: &str) -> Result<String> {
-    edit(
-        harness,
-        text,
-        |other| is_ours(harness, other, command),
-        None,
-    )
+    let goes = |other: &str| is_ours(harness, other, command);
+    edit(harness, text, harness.events(), goes, None)
+}
+
+/// The text without the hooks of the previous tool, which has some for events that ork has none for.
+fn without_previous(harness: Harness, text: &str) -> Result<String> {
+    let mut root = Members::of(text)?;
+    if harness == Harness::Antigravity {
+        root.retain(|_, group| !is_previous_group(group));
+        return Layout::of(text).object(0, &root);
+    }
+    let events = Members::of(root.get(HOOKS).unwrap_or("{}"))?;
+    let events: Vec<_> = events.names().collect();
+    edit(harness, text, &events, is_previous, None)
 }
 
 /// The hook for one event, in the form that its harness reads.
@@ -84,27 +99,24 @@ pub(crate) fn is_off(harness: Harness, text: &str) -> bool {
     }
 }
 
-/// Takes out the hooks whose command matches, for every event of ork, and puts in those for the new
-/// command.
+/// Takes out the hooks for these events whose command matches, and puts in those for the new command.
 fn edit(
     harness: Harness,
     text: &str,
+    names: &[&str],
     goes: impl Fn(&str) -> bool,
     new: Option<&str>,
 ) -> Result<String> {
     // Antigravity has named groups of hooks, one level above the events. One of them is ours.
     let holder = match harness {
-        Harness::ClaudeCode | Harness::Codex => "hooks",
+        Harness::ClaudeCode | Harness::Codex => HOOKS,
         Harness::Antigravity => "ork",
     };
     let layout = Layout::of(text);
     let mut root = Members::of(text)?;
-    if new.is_some() && harness == Harness::Antigravity {
-        root.retain(|_, group| !is_previous_gate(group));
-    }
     let mut events = Members::of(root.get(holder).unwrap_or("{}"))?;
     let mut is_changed = new.is_some();
-    for event in harness.events() {
+    for event in names {
         let before = json::items(events.get(event).unwrap_or("[]"))?;
         let new = new.map(|command| entry(harness, event, command, &layout));
         let after = replace(harness, &layout, &before, &goes, new.transpose()?)?;
@@ -184,8 +196,13 @@ fn is_ours(harness: Harness, command: &str, own: &str) -> bool {
     command == own || program.is_some_and(|name| NAMES.contains(&name))
 }
 
-/// True for a named group that holds the previous gate and nothing else.
-fn is_previous_gate(group: &str) -> bool {
+/// True for the hook of the previous tool that does something which ork does now.
+fn is_previous(command: &str) -> bool {
+    PREVIOUS.iter().any(|part| command.contains(part))
+}
+
+/// True for a named group that holds such hooks and nothing else.
+fn is_previous_group(group: &str) -> bool {
     let events: BTreeMap<String, Value> = serde_json::from_str(group).unwrap_or_default();
     let entries = events.values().filter_map(Value::as_array).flatten();
     // Some events list their hooks directly, others in groups with a matcher.
@@ -195,8 +212,8 @@ fn is_previous_gate(group: &str) -> bool {
             None => vec![entry],
         })
         .collect();
-    let is_gate = |hook: &&Value| command_of(hook).is_some_and(|it| it.contains(PREVIOUS_GATE));
-    !hooks.is_empty() && hooks.iter().all(is_gate)
+    let mut commands = hooks.iter().map(|hook| command_of(hook));
+    !hooks.is_empty() && commands.all(|command| command.is_some_and(is_previous))
 }
 
 fn command_of(hook: &Value) -> Option<&str> {
@@ -209,7 +226,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{command, install, is_off, is_ours, is_previous_gate, remove};
+    use super::{command, install, is_off, is_ours, is_previous_group, remove};
     use crate::Harness::{self, Antigravity, ClaudeCode, Codex};
 
     const COMMAND: &str = "exec /bin/ork2 hook codex";
@@ -235,12 +252,16 @@ mod tests {
         let previous = group("/cache/ork-fast gate-hook --harness codex");
         let (other, ours) = (group("other"), group(COMMAND));
         let renamed = group("/old/ork hook codex");
+        let empty = json!({ "hooks": [] });
         for (before, after) in [
             (vec![], vec![&ours]),
             (vec![&other], vec![&other, &ours]),
-            (vec![&previous, &other], vec![&ours, &other]),
             (vec![&renamed, &other], vec![&ours, &other]),
             (vec![&other, &ours], vec![&other, &ours]),
+            // Codex would no longer trust a hook that has moved up.
+            (vec![&previous, &other], vec![&empty, &other, &ours]),
+            (vec![&previous, &ours], vec![&empty, &ours]),
+            (vec![&previous], vec![&ours]),
         ] {
             let before: Vec<_> = before.into_iter().cloned().collect();
             let result = groups(install, Codex, &before);
@@ -362,12 +383,15 @@ mod tests {
     }
 
     #[test]
-    fn a_named_group_is_the_previous_gate_only_as_a_whole() {
+    fn a_named_group_belongs_to_the_previous_tool_only_as_a_whole() {
         let gate = json!({ "command": "exec /cache/ork-fast gate-hook --harness gemini" });
+        let mail =
+            json!({ "command": "/cache/ork-fast mailbox-hook --harness gemini --event Stop" });
         let other = json!({ "command": "other" });
         let grouped = |hooks: &[&Value]| json!([{ "matcher": "run_command", "hooks": hooks }]);
         for (group, expected) in [
             (json!({ "PreToolUse": grouped(&[&gate]) }), true),
+            (json!({ "PreInvocation": [mail], "Stop": [mail] }), true),
             (json!({ "PreToolUse": grouped(&[&gate, &other]) }), false),
             (
                 json!({ "PreToolUse": grouped(&[&gate]), "Stop": [other] }),
@@ -375,7 +399,7 @@ mod tests {
             ),
             (json!({ "enabled": false }), false),
         ] {
-            assert_eq!(is_previous_gate(&group.to_string()), expected, "{group}");
+            assert_eq!(is_previous_group(&group.to_string()), expected, "{group}");
         }
     }
 }
