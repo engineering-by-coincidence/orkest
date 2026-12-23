@@ -4,12 +4,14 @@
 //! operating system gives that back when the process ends. So a run without an end whose lock is free
 //! was stopped from outside.
 
+mod look;
 mod work;
 
+use std::error::Error;
 use std::fs::{self, File, TryLockError};
-use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use std::{fmt, io};
 
 use ork_home::{at, create_private, replace};
 use serde::{Deserialize, Serialize};
@@ -28,17 +30,34 @@ const LOG: &str = "log.txt";
 const COMPLAINTS: &str = "stderr.txt";
 const ANSWER: &str = "answer.md";
 
+/// What someone wants to tell the worker while it works. Whoever runs it takes this away.
+const ADDITION: &str = "addition.md";
+
 /// Whoever runs it holds this one.
 const LOCK: &str = "lock";
+
+/// How often to look whether something has changed.
+const PAUSE: Duration = Duration::from_millis(100);
 
 /// The runs of one ork home.
 pub struct Runs {
     directory: PathBuf,
 }
 
+/// What a run is for.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// An answer. The worker can only read.
+    Consult,
+    /// A task. The worker can write.
+    Run,
+}
+
 /// Who is to work, where, and for whom.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Order {
+    pub kind: Kind,
     pub harness: String,
     pub model: String,
     pub effort: Option<String>,
@@ -74,8 +93,44 @@ pub struct Run {
     pub record: Record,
     directory: PathBuf,
     begun: Instant,
+    log: File,
     _lock: File,
 }
+
+/// Why something could not be done with a run.
+#[derive(Debug)]
+pub enum RunError {
+    /// It never was, or is not kept any more.
+    Unknown(u32),
+    /// It ended before there was a session.
+    NoConversation(u32),
+    /// This one is in the same session now, and two at a time would not hear each other.
+    GoesOn(u32),
+    /// It is too late to tell the worker something.
+    HasEnded(u32),
+    Look(io::Error),
+    Start(io::Error),
+    Tell(io::Error),
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown(id) => write!(formatter, "there is no run {id}, or not any more"),
+            Self::NoConversation(id) => write!(
+                formatter,
+                "run {id} ended before there was a conversation to go on with"
+            ),
+            Self::GoesOn(id) => write!(formatter, "run {id} goes on with that at the moment"),
+            Self::HasEnded(id) => write!(formatter, "run {id} has ended"),
+            Self::Look(error) => write!(formatter, "could not look it up: {error}"),
+            Self::Start(error) => write!(formatter, "could not start it: {error}"),
+            Self::Tell(error) => write!(formatter, "could not pass it on: {error}"),
+        }
+    }
+}
+
+impl Error for RunError {}
 
 impl Runs {
     pub fn new(home: &Path) -> Self {
@@ -85,7 +140,30 @@ impl Runs {
     }
 
     /// Begins a run, at a time in seconds since 1970, with what the worker will be told.
-    pub fn begin(&self, order: Order, prompt: &str, now: u64) -> io::Result<Run> {
+    pub fn begin(&self, order: Order, prompt: &str, now: u64) -> Result<Run, RunError> {
+        let run = self.create(order, prompt, now);
+        run.map_err(RunError::Start)
+    }
+
+    /// What a worker is asked that goes on with a run, in the same session.
+    pub fn resume(&self, id: u32) -> Result<Order, RunError> {
+        let order = self.find(id)?.order;
+        let is_in_it = |it: &Record| {
+            it.id == id || (it.order.session.is_some() && it.order.session == order.session)
+        };
+        if let Some(other) = self.going_on().into_iter().find(is_in_it) {
+            return Err(RunError::GoesOn(other.id));
+        }
+        match order.session {
+            Some(_) => Ok(Order {
+                after: Some(id),
+                ..order
+            }),
+            None => Err(RunError::NoConversation(id)),
+        }
+    }
+
+    fn create(&self, order: Order, prompt: &str, now: u64) -> io::Result<Run> {
         create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
         self.prune();
         let mut id = self.ids().into_iter().max().unwrap_or(0) + 1;
@@ -109,6 +187,7 @@ impl Runs {
                 seconds: None,
                 failure: None,
             },
+            log: File::create(directory.join(LOG))?,
             directory,
             begun: Instant::now(),
             _lock: lock,
@@ -117,14 +196,28 @@ impl Runs {
         Ok(run)
     }
 
-    /// What is known about a run, if it is still kept.
-    pub fn find(&self, id: u32) -> io::Result<Option<Record>> {
+    /// What is known about a run.
+    pub fn find(&self, id: u32) -> Result<Record, RunError> {
         let path = self.path(id).join(RECORD);
-        match fs::read(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(at(&path, &error)),
-            Ok(text) => Ok(Some(serde_json::from_slice(&text)?)),
-        }
+        let text = fs::read(&path).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => RunError::Unknown(id),
+            _ => RunError::Look(at(&path, &error)),
+        })?;
+        serde_json::from_slice(&text).map_err(|error| RunError::Look(at(&path, &error.into())))
+    }
+
+    /// The answer of a run, if it has given one.
+    pub fn answer(&self, id: u32) -> Option<String> {
+        fs::read_to_string(self.path(id).join(ANSWER)).ok()
+    }
+
+    /// The runs that are going on, the oldest first.
+    pub fn going_on(&self) -> Vec<Record> {
+        let mut ids = self.ids();
+        ids.sort_unstable();
+        let ids = ids.into_iter().filter(|id| is_going_on(&self.path(*id)));
+        // One without a record has only just begun.
+        ids.filter_map(|id| self.find(id).ok()).collect()
     }
 
     fn path(&self, id: u32) -> PathBuf {
@@ -152,11 +245,6 @@ impl Runs {
 }
 
 impl Run {
-    /// The file that keeps the answer.
-    pub fn answer(&self) -> PathBuf {
-        self.directory.join(ANSWER)
-    }
-
     fn save(&self) -> io::Result<()> {
         let record = serde_json::to_vec_pretty(&self.record)?;
         replace(&self.directory.join(RECORD), &record)

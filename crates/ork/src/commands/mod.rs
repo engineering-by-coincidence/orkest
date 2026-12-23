@@ -1,6 +1,6 @@
 //! One module per command. A command returns a typed report, or passes on what it runs.
 
-mod consult;
+mod delegate;
 mod focus;
 mod gate;
 mod hook;
@@ -14,11 +14,12 @@ mod status;
 use std::io;
 use std::process::ExitCode;
 
+use ork_delegation::Kind;
 use ork_harness::Task;
 use ork_home::Home;
 use ork_sessions::{Session, Sessions};
 
-use crate::cli::{Cli, Command};
+use crate::cli::{Cli, Command, RunAction};
 use crate::environment::{self, Caller, Environment};
 use crate::error::Error;
 use crate::output::{self, Format};
@@ -27,7 +28,7 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
     let format = Format::from_json_flag(cli.json);
     match &cli.command {
         Command::Consult(request) => {
-            let is_answered = consult::run(request, format, environment)?;
+            let is_answered = delegate::run(Kind::Consult, request, format, environment)?;
             Ok(success(is_answered))
         }
         Command::Focus { text } => {
@@ -57,6 +58,18 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
         Command::Paths => {
             output::emit(&paths::run(environment)?, format)?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Run { action, request } => {
+            let is_answered = match (action, request) {
+                (Some(RunAction::Follow { id }), _) => delegate::follow(*id, format, environment)?,
+                (Some(RunAction::Steer { id, text }), _) => {
+                    delegate::steer(*id, text, environment)?;
+                    true
+                }
+                (None, Some(request)) => delegate::run(Kind::Run, request, format, environment)?,
+                (None, None) => return Err(Error::NoText),
+            };
+            Ok(success(is_answered))
         }
         Command::Setup { check, remove } => {
             let task = match (check, remove) {

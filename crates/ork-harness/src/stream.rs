@@ -24,6 +24,8 @@ pub enum News {
 pub struct Stream {
     worker: Worker,
     session: Option<String>,
+    /// True once the model answers. Before that the session may not know what it was told.
+    has_begun: bool,
     /// What it has said since it last used a tool. For a CLI that does not mark it, this is the answer.
     said: String,
     /// The start of a text that comes in parts.
@@ -37,15 +39,16 @@ impl Stream {
         Self {
             worker,
             session: None,
+            has_begun: false,
             said: String::new(),
             part: String::new(),
             end: None,
         }
     }
 
-    /// What the CLI calls the session, once it has said so. A later turn can go on with it.
+    /// What the CLI calls the session, once a later turn can go on with it.
     pub fn session(&self) -> Option<&str> {
-        self.session.as_deref()
+        self.session.as_deref().filter(|_| self.has_begun)
     }
 
     /// Reads a line. One that makes no sense is no news, because a newer version may print more.
@@ -61,6 +64,7 @@ impl Stream {
             Worker::Kiro => Vec::new(),
         };
         news.retain(|it| !matches!(it, News::Said(text) if text.trim().is_empty()));
+        self.has_begun |= !news.is_empty();
         for it in &news {
             match it {
                 News::Said(text) if self.said.is_empty() => self.said.clone_from(text),
@@ -180,6 +184,11 @@ impl Stream {
         self.meet(text(message, "sessionID"));
         let part = message.get("part").unwrap_or(&Value::Null);
         match text(message, "type") {
+            // It reports a tool only when that has ended, so this comes long before any news.
+            "step_start" => {
+                self.has_begun = true;
+                Vec::new()
+            }
             "text" => vec![News::Said(text(part, "text").to_owned())],
             "tool_use" => {
                 let call = call(text(part, "tool"), part.pointer("/state/input"));
@@ -264,8 +273,8 @@ mod tests {
             News::Did(call) => format!("- {call}"),
             News::Failed(reason) => format!("! {reason}"),
         });
-        let news = news.collect();
-        assert_eq!(stream.session(), Some("s-1"));
+        let news: Vec<_> = news.collect();
+        assert_eq!(stream.session(), (!news.is_empty()).then_some("s-1"));
         (news, stream.finish())
     }
 
@@ -404,6 +413,13 @@ not json
             r#"{"type":"error","sessionID":"s-1","error":{"type":"provider.no-route","message":"no such model"}}"#,
         );
         assert_eq!(end, Err(Some("no such model".to_owned())));
+    }
+
+    #[test]
+    fn opencode_begins_before_it_reports_a_tool() {
+        let mut stream = Stream::new(Worker::OpenCode);
+        let news = stream.read(r#"{"type":"step_start","sessionID":"s-1","part":{}}"#);
+        assert_eq!((news, stream.session()), (Vec::new(), Some("s-1")));
     }
 
     #[test]

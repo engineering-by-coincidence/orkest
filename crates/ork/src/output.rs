@@ -71,6 +71,17 @@ pub(crate) fn streams() -> Streams {
     }
 }
 
+/// Passes on a part of a text to standard output, for someone who follows it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this module is where texts reach the terminal"
+)]
+pub(crate) fn passage(text: &[u8]) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(text)?;
+    stdout.flush()
+}
+
 /// Writes one line about progress to standard error, apart from the output it is about.
 #[expect(
     clippy::disallowed_methods,

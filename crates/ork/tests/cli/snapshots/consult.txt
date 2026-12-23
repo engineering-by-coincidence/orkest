@@ -1,23 +1,23 @@
-$ claude -p --output-format stream-json --verbose --strict-mcp-config --tools Read,Grep,Glob --permission-mode dontAsk --model m-1 --effort high
+$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode dontAsk --tools Read,Grep,Glob --effort high
 with ORK_RUN=1
      PWD=SANDBOX
 Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
 
 Why?
 
-$ claude -p --output-format stream-json --verbose --strict-mcp-config --tools Read,Grep,Glob --permission-mode dontAsk --model m-1 --effort high --resume s-1
+$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode dontAsk --tools Read,Grep,Glob --effort high --resume s-1
 with ORK_RUN=2
      PWD=SANDBOX
 And now?
 
-$ codex exec --json --skip-git-repo-check --ignore-user-config --disable apps --disable plugins -c sandbox_mode="read-only" -c approval_policy="never" --model m-1 -c model_reasoning_effort="high" -
+$ codex exec --json --skip-git-repo-check --disable apps --disable plugins --model m-1 --ignore-user-config -c sandbox_mode="read-only" -c approval_policy="never" -c model_reasoning_effort="high" -
 with ORK_RUN=1
      PWD=SANDBOX
 Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
 
 Why?
 
-$ codex exec resume s-1 --json --skip-git-repo-check --ignore-user-config --disable apps --disable plugins -c sandbox_mode="read-only" -c approval_policy="never" --model m-1 -c model_reasoning_effort="high" -
+$ codex exec resume s-1 --json --skip-git-repo-check --disable apps --disable plugins --model m-1 --ignore-user-config -c sandbox_mode="read-only" -c approval_policy="never" -c model_reasoning_effort="high" -
 with ORK_RUN=2
      PWD=SANDBOX
 And now?
@@ -32,8 +32,8 @@ with ORK_RUN=2
      PWD=SANDBOX
 {"event":"user","message":{"content":"And now?"}}
 
-$ opencode run --standalone --format json --agent plan --model m-1#high
-with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":"allow","grep":"allow","glob":"allow","list":"allow"},"mcp":{},"share":"disabled","autoupdate":false}
+$ opencode run --standalone --format json --model m-1#high --agent plan
+with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow"},"share":"disabled","autoupdate":false}
      OPENCODE_DISABLE_PROJECT_CONFIG=1
      ORK_RUN=1
      PWD=SANDBOX
@@ -41,8 +41,8 @@ Another agent asks you the question below. Your last message goes back to it as 
 
 Why?
 
-$ opencode run --standalone --format json --agent plan --model m-1#high --session s-1
-with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":"allow","grep":"allow","glob":"allow","list":"allow"},"mcp":{},"share":"disabled","autoupdate":false}
+$ opencode run --standalone --format json --model m-1#high --agent plan --session s-1
+with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow"},"share":"disabled","autoupdate":false}
      OPENCODE_DISABLE_PROJECT_CONFIG=1
      ORK_RUN=2
      PWD=SANDBOX

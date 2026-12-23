@@ -8,22 +8,10 @@ use serde_json::Value;
 
 use crate::harness::{HARNESSES, agent, command, name, prompt, send, sessions};
 use crate::support::{Run, Sandbox, assert_snapshot, wait_until};
-use crate::worker::{WORKERS, call, install, print};
+use crate::worker::{WORKERS, answering, busy, call, codex, install, print, wait_for_words};
 
 /// What someone does who asks Codex.
 const ASK: [&str; 6] = ["consult", "--harness", "codex", "--model", "m-1", "Why?"];
-
-/// Codex, whose program does this.
-fn codex(then: &str) -> Sandbox {
-    let sandbox = Sandbox::new();
-    install(&sandbox, "codex", then);
-    sandbox
-}
-
-/// Codex, whose answer is ANSWER.
-fn answering() -> Sandbox {
-    codex(&print(WORKERS[1].2))
-}
 
 /// The lines about a run, which leave standard output to the answer.
 fn notes(run: &Run) -> Vec<&str> {
@@ -43,13 +31,7 @@ fn each_harness_is_asked_in_its_own_way() {
         for arguments in [&question[..], &again] {
             let run = sandbox.ork(arguments);
             assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ANSWER\n"));
-            let call = call(&sandbox);
-            calls.push(format!(
-                "$ {program} {}\nwith {}\n{}\n",
-                call.words,
-                call.variables.join("\n     "),
-                call.input.trim_end()
-            ));
+            calls.push(call(&sandbox).show());
         }
     }
     assert_snapshot("consult.txt", &calls.join("\n"));
@@ -67,7 +49,7 @@ fn whoever_asks_learns_who_answered() {
         root.display()
     );
     assert_eq!(notes[0], introduction);
-    assert!(notes[1].starts_with("answered after "), "{}", notes[1]);
+    assert!(notes[1].starts_with("run 1 ended after "), "{}", notes[1]);
     assert_eq!(notes[2], "to go on with it: ork consult --after 1 '...'");
     assert_eq!(notes.len(), 3);
 
@@ -144,7 +126,10 @@ fn no_answer_is_a_failure_with_a_reason() {
         let run = codex(&then).ork(&ASK);
         assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""));
         let (_, outcome) = run.stderr.split_once('\n').unwrap();
-        assert!(outcome.starts_with("error: no answer after "), "{outcome}");
+        assert!(
+            outcome.starts_with("error: run 1 failed after "),
+            "{outcome}"
+        );
         // There is no hint, because there is nothing to go on with.
         assert!(outcome.ends_with(&format!(": {reason}\n")), "{outcome}");
     }
@@ -160,27 +145,16 @@ fn no_answer_is_a_failure_with_a_reason() {
     assert_eq!((run.code, run.stderr.as_str()), (Some(1), missing));
 }
 
-/// It says something, and works until it is told to stop.
-fn busy(sandbox: &Sandbox) -> String {
-    let start = WORKERS[1]
-        .2
-        .trim_end_matches(r#"{"type":"turn.completed"}"#);
-    let stopped = sandbox.path("stopped");
-    format!(
-        "trap 'echo > \"{}\"; exit 1' INT\n{}\nwhile :; do /bin/sleep 0.05; done",
-        stopped.display(),
-        print(start)
-    )
-}
-
 #[test]
 fn a_worker_stops_when_its_time_is_up() {
-    let sandbox = Sandbox::new();
-    install(&sandbox, "codex", &busy(&sandbox));
+    let sandbox = busy();
     let run = sandbox.ork(&[&ASK[..], &["--limit", "1s"]].concat());
     assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""));
     let notes = notes(&run);
-    assert!(notes[1].starts_with("error: no answer after "), "{notes:?}");
+    assert!(
+        notes[1].starts_with("error: run 1 failed after "),
+        "{notes:?}"
+    );
     assert!(notes[1].ends_with(": its time was up"), "{notes:?}");
     assert_eq!(notes[2], "to go on with it: ork consult --after 1 '...'");
     assert!(sandbox.path("stopped").exists());
@@ -188,16 +162,16 @@ fn a_worker_stops_when_its_time_is_up() {
 
 #[test]
 fn a_worker_does_not_outlive_whoever_waits_for_it() {
-    let sandbox = Sandbox::new();
-    install(&sandbox, "codex", &busy(&sandbox));
+    let sandbox = busy();
     let run = sandbox.prepare(&ASK).start();
-    let record = sandbox.ork_home().join("runs/1/record.json");
-    let has_begun = || fs::read_to_string(&record).is_ok_and(|it| it.contains("s-1"));
-    wait_until("the conversation", has_begun);
+    wait_for_words(&sandbox);
     drop(run);
     wait_until("the end of the worker", || sandbox.path("stopped").exists());
 
-    install(&sandbox, "codex", &print(WORKERS[1].2));
+    let run = sandbox.ork(&["run", "follow", "1"]);
+    let outcome =
+        "error: run 1 was stopped from outside\nto go on with it: ork consult --after 1 '...'\n";
+    assert_eq!((run.code, run.stderr.as_str()), (Some(1), outcome));
     let run = sandbox.ork(&["consult", "--after", "1", "And?"]);
     assert_eq!(run.stdout, "ANSWER\n", "{}", run.stderr);
 }
@@ -284,7 +258,7 @@ fn a_request_that_cannot_work_is_refused() {
     let refusals = [
         (
             &["--harness", "opencode", model[0], model[1], "Why?"][..],
-            "not on your PATH: opencode",
+            "not on your PATH: opencode\nIf that is not so outside of a sandbox, run this command there.",
         ),
         (
             &["--harness", "codex", model[0], model[1], " "],

@@ -4,6 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use ork_delegation::RunError;
 use ork_home::HomeError;
 use ork_mail::MailError;
 use ork_sessions::FocusError;
@@ -24,10 +25,8 @@ pub(crate) enum Error {
     IsWorker,
     NoText,
     NoDirectory(PathBuf, io::Error),
-    NoRun(u32),
-    /// The run ended before there was a session.
-    NoConversation(u32),
-    Delegate(io::Error),
+    /// What helps instead, if anything does.
+    Delegation(RunError, Option<String>),
     Gate(io::Error),
     Record(io::Error),
     Look(io::Error),
@@ -64,7 +63,7 @@ impl Error {
                 error,
                 "In a sandbox, use the tools of the MCP server `ork` instead.",
             ),
-            Self::Delegate(error) => (
+            Self::Delegation(RunError::Start(error) | RunError::Tell(error), _) => (
                 error,
                 "In a sandbox this cannot work, because the other harness needs its own files and the \
                  network. Run the command outside of it.",
@@ -92,9 +91,11 @@ impl Error {
                  program; put this one there first"
             ),
             Self::NoHarness => write!(formatter, "found no harness on this machine"),
-            Self::NoWorker(programs) => {
-                write!(formatter, "not on your PATH: {}", programs.join(", "))
-            }
+            Self::NoWorker(programs) => write!(
+                formatter,
+                "not on your PATH: {}\nIf that is not so outside of a sandbox, run this command there.",
+                programs.join(", ")
+            ),
             Self::IsWorker => write!(
                 formatter,
                 "you work for another agent already; tell it what you need from a third one"
@@ -103,12 +104,11 @@ impl Error {
             Self::NoDirectory(path, error) => {
                 write!(formatter, "cannot work in {}: {error}", path.display())
             }
-            Self::NoRun(id) => write!(formatter, "there is no run {id}, or not any more"),
-            Self::NoConversation(id) => write!(
-                formatter,
-                "run {id} ended before there was a conversation to go on with"
-            ),
-            Self::Delegate(error) => write!(formatter, "could not start it: {error}"),
+            Self::Delegation(error, way_out) => {
+                write!(formatter, "{error}")?;
+                let mut way_out = way_out.iter();
+                way_out.try_for_each(|way_out| write!(formatter, "\n{way_out}"))
+            }
             Self::Gate(error) => write!(formatter, "could not create the gate: {error}"),
             Self::Record(error) => write!(formatter, "could not record the session: {error}"),
             Self::Look(error) => write!(formatter, "could not look up the state: {error}"),

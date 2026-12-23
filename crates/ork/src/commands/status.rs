@@ -1,7 +1,8 @@
-//! ork status: which sessions are open, and who is inside the gate.
+//! ork status: which sessions are open, what others do for them, and who is inside the gate.
 
 use std::fmt;
 
+use ork_delegation::{Kind, Record, Runs};
 use ork_gate::{Gate, Inside};
 use ork_home::Home;
 use ork_sessions::{Session, Sessions};
@@ -18,6 +19,8 @@ pub(crate) struct Status {
     sessions: Vec<Session>,
     /// The name of the session that asks.
     you: Option<String>,
+    /// What is handed to the CLI of another harness, and goes on.
+    runs: Vec<Record>,
     gate: Inside,
     /// When this was so, in seconds since 1970.
     now: u64,
@@ -36,6 +39,7 @@ pub(crate) fn look(home: &Home, own: Option<Session>) -> Result<Status, Error> {
     Ok(Status {
         sessions: sessions.open(now).map_err(Error::Look)?,
         you: own.map(|session| session.name),
+        runs: Runs::new(home.root()).going_on(),
         gate: Gate::new(home.root()).inside().map_err(Error::Look)?,
         now,
     })
@@ -43,11 +47,14 @@ pub(crate) fn look(home: &Home, own: Option<Session>) -> Result<Status, Error> {
 
 impl fmt::Display for Status {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let rows = self.sessions.iter().map(|it| self.row(it));
-        let rows: Vec<_> = rows.collect();
-        if rows.is_empty() {
+        if self.sessions.is_empty() {
             writeln!(formatter, "no open sessions")?;
-        } else {
+        }
+        let sessions = self.sessions.iter().map(|it| self.session(it));
+        let rows: Vec<_> = sessions
+            .chain(self.runs.iter().map(|it| self.run(it)))
+            .collect();
+        if !rows.is_empty() {
             writeln!(formatter, "{}", Table(rows))?;
         }
         match (self.gate.is_taken, &self.gate.holder) {
@@ -59,7 +66,7 @@ impl fmt::Display for Status {
 }
 
 impl Status {
-    fn row(&self, session: &Session) -> [String; 6] {
+    fn session(&self, session: &Session) -> [String; 6] {
         let is_you = self.you.as_ref() == Some(&session.name);
         let age = age(self.now.saturating_sub(session.since));
         let account = session.home.as_deref().and_then(|home| home.file_name());
@@ -71,6 +78,24 @@ impl Status {
             session.model.clone().unwrap_or_else(|| "-".to_owned()),
             session.worktree.display().to_string(),
             session.focus.clone().unwrap_or_default(),
+        ]
+    }
+
+    fn run(&self, record: &Record) -> [String; 6] {
+        let order = &record.order;
+        let what = match order.kind {
+            Kind::Consult => "a question",
+            Kind::Run => "a task",
+        };
+        let caller = order.caller.as_ref();
+        let caller = caller.map_or_else(String::new, |caller| format!(" from {caller}"));
+        [
+            format!("run {}", record.id),
+            format!("working {}", age(self.now.saturating_sub(record.started))),
+            order.harness.clone(),
+            order.model.clone(),
+            order.directory.display().to_string(),
+            format!("{what}{caller}"),
         ]
     }
 }

@@ -83,18 +83,21 @@ fn answer(id: &Value, result: Result<Value, Failure>) -> Result<(), Error> {
 }
 
 impl Server<'_> {
-    /// Answers what a client asks before it calls a tool.
+    /// Answers what a client asks before it calls a tool. A worker is no session, so there is nothing
+    /// in here for it.
     fn introduce(&self, method: &str, params: &Value) -> Result<Value, Failure> {
         let access = Access::of(self.harness, &self.environment.program);
+        let is_worker = self.environment.is_worker;
         match method {
             "initialize" => Ok(json!({
                 // All that this server uses is the same in every version.
                 "protocolVersion": params.get("protocolVersion"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "ork", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": texts::instructions(access),
+                "instructions": (!is_worker).then(|| texts::instructions(access)),
             })),
             "ping" => Ok(json!({})),
+            "tools/list" if is_worker => Ok(json!({ "tools": [] })),
             "tools/list" => Ok(json!({ "tools": tools::list() })),
             _ => Err(NO_METHOD),
         }

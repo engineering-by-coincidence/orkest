@@ -10,10 +10,7 @@ use std::time::{Duration, Instant};
 use ork_harness::{Launcher, News, Stream, Turn};
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::{COMPLAINTS, LOG, Run, VARIABLE};
-
-/// How often to look at a worker that has nothing to report.
-const PAUSE: Duration = Duration::from_millis(100);
+use crate::{ADDITION, ANSWER, COMPLAINTS, Kind, PAUSE, Run, RunError, VARIABLE};
 
 /// How long a worker that has closed its output gets to end by itself.
 const LAST: Duration = Duration::from_secs(5);
@@ -34,23 +31,41 @@ const WATCH: &str = r#"read -r _; kill -INT "$0""#;
 const LINES: usize = 5;
 
 impl Run {
-    /// Lets the worker do one turn, for so long at most. Returns its answer. If there is none, the
-    /// record says why.
+    /// Lets the worker do what it is told, for so long at most, and tells it more if someone wants
+    /// that. Returns its answer. If there is none, the record says why.
     pub fn work(
         &mut self,
         launcher: &Launcher,
         text: &str,
         limit: Duration,
-    ) -> io::Result<Option<String>> {
+    ) -> Result<Option<String>, RunError> {
+        let mut text = text.to_owned();
+        loop {
+            let turn = self.turn(launcher, &text, limit);
+            let (outcome, addition) = turn.map_err(RunError::Start)?;
+            match addition {
+                Some(addition) => text = addition,
+                None => return Ok(self.end(outcome)),
+            }
+        }
+    }
+
+    /// Lets the worker do one turn. Returns its answer or why there is none, and what to tell it next.
+    fn turn(
+        &mut self,
+        launcher: &Launcher,
+        text: &str,
+        limit: Duration,
+    ) -> io::Result<(Result<String, String>, Option<String>)> {
         let order = &self.record.order;
         let turn = Turn {
+            may_write: order.kind == Kind::Run,
             model: &order.model,
             effort: order.effort.as_deref(),
             session: order.session.as_deref(),
             text,
         };
         let (mut command, input) = launcher.turn(&turn).ok_or(io::ErrorKind::Unsupported)?;
-        let log = File::create(self.directory.join(LOG))?;
         let mut child = command
             .current_dir(&order.directory)
             .env("PWD", &order.directory)
@@ -63,38 +78,44 @@ impl Run {
         feed(child.stdin.take(), input);
         let lines = lines(child.stdout.take());
         let mut stream = Stream::new(launcher.worker);
-        let is_late = self.listen(&mut child, &lines, &mut stream, log, limit)?;
+        let is_late = self.listen(&mut child, &lines, &mut stream, limit)?;
         let _ = watch.kill().and_then(|()| watch.wait());
-        let outcome = stream.finish().map_err(|reason| match reason {
-            _ if is_late => "its time was up".to_owned(),
-            Some(reason) => reason,
-            None => self.complaint(),
-        });
-        Ok(self.end(outcome))
+        if is_late {
+            return Ok((Err("its time was up".to_owned()), None));
+        }
+        let addition = stream.session().is_some().then(|| self.addition());
+        let outcome = stream.finish();
+        let outcome = outcome.map_err(|reason| reason.unwrap_or_else(|| self.complaint()));
+        Ok((outcome, addition.flatten()))
     }
 
-    /// Writes down what the worker reports, until it has ended. True when that took too long.
+    /// Writes down what the worker reports, until it has ended. Stops it when someone wants to tell it
+    /// something, or when it takes too long. Then this is true.
     fn listen(
         &mut self,
         child: &mut Child,
         lines: &Receiver<String>,
         stream: &mut Stream,
-        mut log: File,
         limit: Duration,
     ) -> io::Result<bool> {
         let mut is_late = false;
         let mut has_ended = false;
         loop {
             match lines.recv_timeout(PAUSE) {
-                Ok(line) => self.note(&line, stream, &mut log),
+                Ok(line) => self.note(&line, stream),
                 // A process that it has left behind can keep the output open for ever.
                 Err(RecvTimeoutError::Timeout) if has_ended => break,
                 Err(RecvTimeoutError::Timeout) => has_ended = child.try_wait()?.is_some(),
                 Err(RecvTimeoutError::Disconnected) => break,
             }
-            if !is_late && !has_ended && self.begun.elapsed() >= limit {
-                is_late = true;
+            if has_ended {
+                continue;
+            }
+            is_late = self.begun.elapsed() >= limit;
+            let is_wanted = || stream.session().is_some() && self.directory.join(ADDITION).exists();
+            if is_late || is_wanted() {
                 stop(child)?;
+                has_ended = true;
             }
         }
         if !has_ended_within(child, LAST)? {
@@ -103,19 +124,35 @@ impl Run {
         Ok(is_late)
     }
 
-    fn note(&mut self, line: &str, stream: &mut Stream, log: &mut File) {
-        let news = stream.read(line);
-        for it in &news {
-            let entry = entry(self.begun.elapsed().as_secs(), it);
-            // This is for those who look on, and no reason to stop the work.
-            let _ = log.write_all(entry.as_bytes());
+    fn note(&mut self, line: &str, stream: &mut Stream) {
+        for it in stream.read(line) {
+            self.log(&match it {
+                News::Said(text) => text.trim().to_owned(),
+                News::Did(call) => format!("- {call}"),
+                News::Failed(reason) => format!("! {reason}"),
+            });
         }
         // Now there is something to go on with, even if this process is killed.
-        let session = stream.session().filter(|_| !news.is_empty());
+        let session = stream.session();
         if session.is_some() && session != self.record.order.session.as_deref() {
             self.record.order.session = session.map(str::to_owned);
             let _ = self.save();
         }
+    }
+
+    /// Takes what someone wants to tell the worker. That one waits until it is gone.
+    fn addition(&mut self) -> Option<String> {
+        let path = self.directory.join(ADDITION);
+        let text = fs::read_to_string(&path).ok()?;
+        fs::remove_file(path).ok()?;
+        self.log(&format!("> {text}"));
+        Some(text)
+    }
+
+    /// This is for those who look on, so a failure is no reason to stop the work.
+    fn log(&mut self, text: &str) {
+        let entry = entry(self.begun.elapsed().as_secs(), text);
+        let _ = self.log.write_all(entry.as_bytes());
     }
 
     /// What the CLI wrote to its standard error, as far as it is of use.
@@ -135,7 +172,7 @@ impl Run {
         self.record.seconds = Some(self.begun.elapsed().as_secs());
         let answer = match outcome {
             Ok(answer) => {
-                let _ = fs::write(self.answer(), &answer);
+                let _ = fs::write(self.directory.join(ANSWER), &answer);
                 Some(answer)
             }
             Err(reason) => {
@@ -179,13 +216,8 @@ fn lines(stdout: Option<ChildStdout>) -> Receiver<String> {
 }
 
 /// An entry of the log: the minutes and seconds since the start, and what happened.
-fn entry(seconds: u64, news: &News) -> String {
+fn entry(seconds: u64, text: &str) -> String {
     let time = format!("{}:{:02}", seconds / 60, seconds % 60);
-    let text = match news {
-        News::Said(text) => text.trim().to_owned(),
-        News::Did(call) => format!("- {call}"),
-        News::Failed(reason) => format!("! {reason}"),
-    };
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
     let others = lines.map(|line| match line {
@@ -220,15 +252,14 @@ fn has_ended_within(child: &mut Child, patience: Duration) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use ork_harness::News;
-
     use super::entry;
 
     #[test]
     fn an_entry_of_the_log_has_its_time_in_front() {
-        let said = News::Said("First.\n\nSecond.\n".to_owned());
-        assert_eq!(entry(5, &said), " 0:05 First.\n\n      Second.\n");
-        let did = News::Did("Read a.txt".to_owned());
-        assert_eq!(entry(754, &did), "12:34 - Read a.txt\n");
+        assert_eq!(
+            entry(5, "First.\n\nSecond."),
+            " 0:05 First.\n\n      Second.\n"
+        );
+        assert_eq!(entry(754, "- Read a.txt"), "12:34 - Read a.txt\n");
     }
 }

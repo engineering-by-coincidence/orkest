@@ -142,6 +142,21 @@ fn a_client_learns_what_there_is() {
 }
 
 #[test]
+fn there_is_nothing_for_a_worker() {
+    let sandbox = Sandbox::new();
+    let server = sandbox.prepare(&["mcp", "codex"]).env("ORK_RUN", "1");
+    let mut client = Client {
+        harness: "codex".to_owned(),
+        server: server.converse(),
+        asked: 0,
+    };
+    let server = client.request("initialize", &json!({ "protocolVersion": "2025-11-25" }));
+    assert_eq!(server["instructions"], Value::Null);
+    let tools = client.request("tools/list", &json!({}));
+    assert_eq!(tools, json!({ "tools": [] }));
+}
+
+#[test]
 fn a_session_says_what_it_does_and_sees_the_others() {
     for (harness, _) in HARNESSES {
         let (sandbox, other) = two(harness);
