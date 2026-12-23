@@ -1,0 +1,139 @@
+//! ork models, with programs that answer as the real ones do.
+
+use std::ffi::OsStr;
+
+use serde_json::{Value, json};
+
+use crate::support::Sandbox;
+
+/// It answers on its standard output once it has been asked on its standard input.
+const CLAUDE: &str = r#"case " $* " in
+*' -p --input-format stream-json '*'--settings {"disableAllHooks":true} '*) ;;
+*) exit 1 ;;
+esac
+read -r line
+case "$line" in
+*'"subtype":"initialize"'*) echo 'ANSWER' ;;
+esac"#;
+
+/// It has more models than fit on a page.
+const CODEX: &str = r#"[ "$*" = 'app-server --stdio' ] || exit 1
+while read -r line; do
+    case "$line" in
+    *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
+    *'"model/list"'*'"cursor":"next"'* | *'"cursor":"next"'*'"model/list"'*)
+        echo '{"id":3,"result":{"data":[{"id":"2","model":"gpt-small"}],"nextCursor":null}}' ;;
+    *'"model/list"'*)
+        echo '{"method":"account/updated","params":{}}'
+        echo '{"id":2,"result":{"data":[{"id":"1","model":"gpt-large","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"max"}]}],"nextCursor":"next"}}' ;;
+    esac
+done"#;
+
+const ANTIGRAVITY: &str = r#"[ "$*" = models ] || exit 1
+echo 'Fetching available models...'
+printf 'gemini-high\tGemini (High)\ngemini-low\tGemini (Low)\n'"#;
+
+const OPENCODE: &str = r#"[ "$*" = models ] || exit 1
+echo opencode/free
+echo openrouter/vendor/model:tag"#;
+
+const KIRO: &str = r#"[ "$*" = 'chat --list-models --format json' ] || exit 1
+echo '{"models":[{"model_id":"auto","model_name":"Auto"}],"default_model":"auto"}'"#;
+
+/// What Claude Code answers. Short names stand for models that it lists as well.
+fn claude() -> String {
+    let models = json!([
+        { "value": "default", "resolvedModel": "claude-large", "supportedEffortLevels": ["low", "high"] },
+        { "value": "large", "resolvedModel": "claude-large", "supportedEffortLevels": ["low", "high"] },
+        { "value": "claude-small", "resolvedModel": "claude-small" },
+    ]);
+    let answer =
+        json!({ "type": "control_response", "response": { "response": { "models": models } } });
+    CLAUDE.replace("ANSWER", &answer.to_string())
+}
+
+fn machine() -> Sandbox {
+    let sandbox = Sandbox::new();
+    sandbox.script("bin/claude", &claude());
+    sandbox.script("bin/codex", CODEX);
+    sandbox.script("bin/agy", ANTIGRAVITY);
+    sandbox.script("bin/opencode", OPENCODE);
+    sandbox.script("bin/kiro-cli", KIRO);
+    sandbox
+}
+
+#[test]
+fn every_cli_says_what_it_offers() {
+    let run = machine().ork(&["models"]);
+    let expected = "\
+claude-code  claude-large                 low high
+claude-code  claude-small
+codex        gpt-large                    low max
+codex        gpt-small
+antigravity  gemini-high
+antigravity  gemini-low
+opencode     opencode/free
+opencode     openrouter/vendor/model:tag
+kiro         auto
+";
+    assert_eq!((run.code, run.stderr.as_str()), (Some(0), ""));
+    assert_eq!(run.stdout, expected);
+}
+
+#[test]
+fn one_cli_can_be_asked_alone() {
+    let run = machine().ork(&["models", "codex", "--json"]);
+    assert_eq!((run.code, run.stderr.as_str()), (Some(0), ""));
+    let report: Value = serde_json::from_str(&run.stdout).unwrap();
+    let models = json!([
+        { "harness": "codex", "id": "gpt-large", "efforts": ["low", "max"] },
+        { "harness": "codex", "id": "gpt-small", "efforts": [] },
+    ]);
+    assert_eq!(report, json!({ "models": models }));
+
+    let run = machine().ork(&["models", "gemini"]);
+    assert_eq!(run.code, Some(2));
+    let names = "the harnesses are claude-code, codex, antigravity, opencode, kiro";
+    assert!(run.stderr.contains(names), "{}", run.stderr);
+}
+
+#[test]
+fn one_that_fails_does_not_hide_the_others() {
+    let sandbox = Sandbox::new();
+    sandbox.script("bin/claude", "echo 'please log in' >&2; exit 1");
+    sandbox.script("bin/codex", CODEX);
+    sandbox.script("bin/opencode", "echo 'Nothing here.'");
+    let run = sandbox.ork(&["models"]);
+    assert_eq!(run.code, Some(1));
+    assert_eq!(run.stdout, "codex  gpt-large  low max\ncodex  gpt-small\n");
+    let reasons = "claude-code said: please log in\nopencode said: nothing about its models\n";
+    assert_eq!(run.stderr, reasons);
+}
+
+#[test]
+fn a_cli_that_is_not_installed_is_left_out() {
+    let sandbox = Sandbox::new();
+    let run = sandbox.ork(&["models"]);
+    let missing = "error: not on your PATH: claude, codex, agy, opencode, kiro-cli\n";
+    assert_eq!((run.code, run.stderr.as_str()), (Some(1), missing));
+
+    sandbox.script("bin/opencode", OPENCODE);
+    let run = sandbox.ork(&["models", "codex"]);
+    let missing = "error: not on your PATH: codex\n";
+    assert_eq!((run.code, run.stderr.as_str()), (Some(1), missing));
+}
+
+#[test]
+fn a_cli_does_not_take_the_session_that_calls_for_its_own() {
+    let sandbox = Sandbox::new();
+    let variables = [
+        "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CSRF_TOKEN",
+        "CODEX_HOME", "CLAUDE_CODE_OAUTH_TOKEN",
+    ];
+    let shown = variables.map(|name| format!("${name}")).join("-");
+    sandbox.script("bin/opencode", &format!("echo /{shown}"));
+    let set = variables.map(|name| (name, OsStr::new("set")));
+    let run = sandbox.ork_with(&["models"], &set);
+    assert_eq!((run.code, run.stderr.as_str()), (Some(0), ""));
+    assert_eq!(run.stdout, "opencode  /----set-set\n");
+}

@@ -14,6 +14,7 @@ mod help;
 mod hook;
 mod mail;
 mod mcp;
+mod models;
 mod paths;
 mod sandbox;
 mod setup;

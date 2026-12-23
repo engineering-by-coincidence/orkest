@@ -5,6 +5,7 @@ mod gate;
 mod hook;
 mod mail;
 mod mcp;
+mod models;
 mod paths;
 mod setup;
 mod status;
@@ -42,6 +43,11 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             mcp::run(*harness, environment)?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Models { harness } => {
+            let report = models::run(*harness, environment)?;
+            output::emit(&report, format)?;
+            Ok(success(report.is_complete))
+        }
         Command::Paths => {
             output::emit(&paths::run(environment)?, format)?;
             Ok(ExitCode::SUCCESS)
@@ -54,16 +60,20 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             };
             let report = setup::run(task, environment)?;
             output::emit(&report, format)?;
-            Ok(if report.is_good {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            })
+            Ok(success(report.is_good))
         }
         Command::Status => {
             output::emit(&status::run(environment)?, format)?;
             Ok(ExitCode::SUCCESS)
         }
+    }
+}
+
+fn success(it_is: bool) -> ExitCode {
+    if it_is {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

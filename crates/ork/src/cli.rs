@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 
 use clap::{Parser, Subcommand};
-use ork_harness::Harness;
+use ork_harness::{Harness, Worker};
 
 /// Upper bound on top-level commands. Raising it is a change of its own.
 #[cfg(test)]
@@ -52,6 +52,12 @@ pub(crate) enum Command {
         #[arg(value_parser = harness)]
         harness: Harness,
     },
+    /// List the models that each CLI on this machine offers, by their exact names.
+    Models {
+        /// Ask only this one: claude-code, codex, antigravity, opencode or kiro.
+        #[arg(value_parser = worker)]
+        harness: Option<Worker>,
+    },
     /// Show where ork keeps its state.
     Paths,
     /// Install the hooks and the MCP server in every harness on this machine.
@@ -97,12 +103,13 @@ pub(crate) enum MailAction {
 }
 
 fn harness(name: &str) -> Result<Harness, String> {
-    Harness::from_name(name).ok_or_else(|| {
-        format!(
-            "the harnesses are {}",
-            Harness::ALL.map(Harness::name).join(", ")
-        )
-    })
+    let names = Harness::ALL.map(Harness::name);
+    Harness::from_name(name).ok_or_else(|| format!("the harnesses are {}", names.join(", ")))
+}
+
+fn worker(name: &str) -> Result<Worker, String> {
+    let names = Worker::ALL.map(Worker::name);
+    Worker::from_name(name).ok_or_else(|| format!("the harnesses are {}", names.join(", ")))
 }
 
 #[cfg(test)]

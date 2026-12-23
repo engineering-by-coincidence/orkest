@@ -234,7 +234,7 @@ impl fmt::Display for SetupError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::File(error) => error.fmt(formatter),
-            Self::Codex(error) => error.fmt(formatter),
+            Self::Codex(error) => write!(formatter, "Codex {error}"),
             Self::NoCodex => formatter.write_str("there is no `codex` on the PATH to do it"),
         }
     }

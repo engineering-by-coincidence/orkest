@@ -7,7 +7,7 @@ use std::os::unix::process::parent_id;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ork_harness::{Harness, Places, Route};
+use ork_harness::{Harness, Launcher, Places, Route, Worker, is_of_a_session};
 
 /// Set for a command that runs inside the gate, and for everything it starts.
 pub(crate) const GATE_HELD: &str = "ORK_GATE_HELD";
@@ -31,6 +31,8 @@ pub(crate) struct Environment {
     /// The sessions whose agents or hooks may have started this. A harness that was started from
     /// another one passes on what that one had set.
     pub(crate) callers: Vec<Caller>,
+    /// The names of all variables that belong to such a session.
+    session_variables: Vec<OsString>,
     /// The process that started this one. For a hook, that is the harness.
     pub(crate) parent: u32,
 }
@@ -78,6 +80,10 @@ impl Environment {
                 .map_or_else(|| "ork".into(), |name| name.to_string_lossy().into_owned()),
             is_hook: arguments.any(|argument| argument == "hook"),
             callers: Harness::ALL.into_iter().filter_map(caller).collect(),
+            session_variables: std::env::vars_os()
+                .map(|(name, _)| name)
+                .filter(|name| name.to_str().is_some_and(is_of_a_session))
+                .collect(),
             ork_home: std::env::var_os(ork_home::VARIABLE),
             user_home: directory("HOME"),
             claude_home: directory("CLAUDE_CONFIG_DIR"),
@@ -109,6 +115,14 @@ impl Environment {
             .filter(|directory| directory.is_absolute())
             .map(|directory| directory.join(name))
             .find(is_program)
+    }
+
+    /// What it takes to start a worker, if it is installed.
+    pub(crate) fn launcher(&self, worker: Worker) -> Option<Launcher> {
+        Some(Launcher {
+            program: self.find(worker.program())?,
+            without: self.session_variables.clone(),
+        })
     }
 
     /// Where a shell finds this binary under the name it was started by. The path is not

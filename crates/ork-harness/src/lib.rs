@@ -1,17 +1,21 @@
-//! What each harness sends and understands, and where it keeps its hooks and its MCP servers.
+//! What each harness sends and understands, where it keeps its hooks and its MCP servers, and how it
+//! works for ork without a person.
 //!
 //! The facts behind this crate come from tests against the real programs. They are in
 //! docs/harnesses.
 
+mod app_server;
 mod event;
 mod file;
 mod hooks;
 mod installation;
 mod json;
+mod models;
 mod process;
 mod servers;
 mod trust;
 mod wake;
+mod worker;
 
 use std::path::{Path, PathBuf};
 
@@ -22,8 +26,10 @@ pub use crate::file::FileError;
 pub use crate::installation::{
     Installation, Obstacle, Outcome, Part, Places, Programs, SetupError, State, Task,
 };
+pub use crate::models::Model;
 pub use crate::process::CallError;
 pub use crate::wake::{Notice, Route, WakeError};
+pub use crate::worker::{Launcher, Worker, is_of_a_session};
 
 /// An agent's program that calls ork.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

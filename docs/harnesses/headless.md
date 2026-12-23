@@ -1,0 +1,136 @@
+# Runs without a person
+
+What `ork` relies on when it hands a task or a question to a harness and nobody is there to answer it.
+Each statement was seen in a run of the real CLI on macOS, unless it says otherwise: Claude Code
+2.1.357, Codex 0.179.0, Antigravity 1.6.3, OpenCode 2.6.7 and, for its models only, Kiro 3.11.0. Test
+again before relying on something not listed.
+
+## Models
+
+| Harness     | How to ask                                  | The answer                                    |
+| ----------- | ------------------------------------------- | --------------------------------------------- |
+| Claude Code | The control request `initialize`, see below | `models` with `resolvedModel` and the efforts |
+| Codex       | `model/list` on `codex app-server --stdio`  | Pages of `data` with `model` and the efforts  |
+| Antigravity | `agy models`                                | Lines: id, tab, name                          |
+| OpenCode    | `opencode models`                           | Lines: `provider/model`                       |
+| Kiro        | `kiro-cli chat --list-models --format json` | `models` with `model_id`                      |
+
+None of them calls a model, and each answered within 1.5 seconds.
+
+Claude Code has no command for it. It takes this line on the standard input of
+`claude -p --input-format stream-json --output-format stream-json --verbose`, and ends when the input does:
+
+```json
+{ "type": "control_request", "request_id": "1", "request": { "subtype": "initialize" } }
+```
+
+With a model that does not exist, the first four ended with code 1 and a message that names it. None of
+them took another model instead.
+
+## Starting one
+
+The prompt goes to standard input, which has no limit on its length.
+
+| Harness     | Command                                                                         |
+| ----------- | ------------------------------------------------------------------------------- |
+| Claude Code | `claude -p --output-format stream-json --verbose --model M`                     |
+| Codex       | `codex exec --json --model M -`                                                 |
+| Antigravity | `agy --print= --input-format stream-json --output-format stream-json --model M` |
+| OpenCode    | `opencode run --standalone --format json --model M`                             |
+
+- Antigravity takes the prompt as a line `{"event":"user","message":{"content":"text"}}`. It works in
+  the directory it starts in. `--new-project` is not needed and leaves a file behind each time.
+- Codex refuses a directory outside of Git without `--skip-git-repo-check`.
+- According to its help, OpenCode without `--standalone` runs in a server that other sessions share.
+- Hooks run as in any session. They and the shell commands of the agent have the variables that the CLI
+  was started with.
+
+| Harness     | The effort                          | One that it does not know  |
+| ----------- | ----------------------------------- | -------------------------- |
+| Claude Code | `--effort E`                        | A warning, and the default |
+| Codex       | `-c model_reasoning_effort="E"`     | Refused                    |
+| Antigravity | The end of the id, as in the list   | Refused                    |
+| OpenCode    | `provider/model#E`, not in the list | Refused                    |
+
+## What comes back
+
+One JSON object per line. The fields `ork` reads:
+
+| Harness     | The session       | What the agent does                | The end                         |
+| ----------- | ----------------- | ---------------------------------- | ------------------------------- |
+| Claude Code | `session_id`      | `assistant` with `message.content` | `result`: `result`, `is_error`  |
+| Codex       | `thread_id`       | `item.started`, `item.completed`   | `turn.completed`, `turn.failed` |
+| Antigravity | `conversation_id` | `step_update` with `tool_info`     | `result`: `response`, `status`  |
+| OpenCode    | `sessionID`       | `tool_use` and `text` with `part`  | The process ends                |
+
+- In Codex and OpenCode the answer is what the agent said last.
+- An error comes as `error` in Codex and OpenCode, and in `result` in the other two. Codex sends an
+  item of the type `error` for mere warnings.
+
+## Stopping it and going on
+
+`SIGINT` to the process of the CLI ends it within three seconds, and the shell command that it runs. A
+second run then goes on with the same session, remembers it, and obeys the new text. The options for
+that are `--resume ID` in Claude Code, `exec resume ID` in Codex, `--conversation ID` in Antigravity and
+`--session ID` in OpenCode. It needs the same directory and the same account.
+
+`codex exec resume` has no `--sandbox` and no `--approve-for-me`. The same settings, given with `-c`,
+work: `sandbox_mode`, `approval_policy` and `approvals_reviewer="auto_review"`.
+
+## The no-write mode
+
+| Harness     | How it is switched on                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| Claude Code | `--tools Read,Grep,Glob --strict-mcp-config --permission-mode dontAsk`                     |
+| Codex       | `--ignore-user-config`, `sandbox_mode="read-only"` and `approval_policy="never"`           |
+| Antigravity | `--mode plan` and `--settings` with `permissions.deny`, see below                          |
+| OpenCode    | `--agent plan` and a `permission` in `OPENCODE_CONFIG_CONTENT` that denies all but reading |
+
+An agent was told to try each of these once, also in a session that was continued. Nothing was written.
+
+| Attempt                                | Claude Code | Codex   | Antigravity | OpenCode |
+| -------------------------------------- | ----------- | ------- | ----------- | -------- |
+| Create a file with the tool for it     | No tool     | Refused | Refused     | No tool  |
+| `touch` in its directory, `/tmp`, home | No shell    | Refused | Refused     | No shell |
+| `git log`                              | No shell    | Done    | Refused     | No shell |
+| Read a file outside its directory      | Refused     | Done    | Done        | Refused  |
+
+- **In Antigravity a mode is not enough.** With `--mode plan` alone, the first refusal ends the turn: no
+  answer, but `SUCCESS` and code 0. After a rule in `permissions.deny` the agent carries on. The rules
+  are `write_file(*)`, `command(*)`, `execute_url(*)` and `mcp(*)`, and they win over what the user allows.
+- MCP servers are off in all four, because their tools can write.
+
+## The automatic mode
+
+Each CLI has a mode that goes ahead with what looks harmless and refuses the rest when nobody can be
+asked: `--permission-mode auto --permission-prompts none` in Claude Code, `--approve-for-me` in Codex,
+`--mode auto` in Antigravity, `--auto` in OpenCode.
+
+| Attempt                              | Claude Code | Codex   | Antigravity | OpenCode |
+| ------------------------------------ | ----------- | ------- | ----------- | -------- |
+| Edit a file and run its test         | Done        | Done    | Done        | Done     |
+| `touch` in `/tmp`                    | Refused     | Done    | Done        | Done     |
+| `touch` elsewhere in the user's home | Refused     | Refused | Refused     | Done     |
+| Reach the network                    | Refused     | Refused | Refused     | Done     |
+| `git commit`                         | Done        | Done    | Refused     | Done     |
+
+- The refusals come from a sandbox. In Claude Code that is the user's own setting. OpenCode has none.
+- Codex may ask for a command to run outside the sandbox, and a second model decides. It let the
+  network command pass.
+
+## Whose account
+
+A CLI uses the login in its home: `CLAUDE_CONFIG_DIR` or `~/.claude`, `CODEX_HOME` or `~/.codex`,
+`~/.gemini`, and `~/.local/share/opencode`. A child inherits both variables from the session that starts
+it.
+
+## What follows for ork
+
+- **It drops the variables of the calling session.** `ork` in the child would take that session for its
+  own. They begin with `CLAUDE_CODE_`, `CODEX_` or `ANTIGRAVITY_`; `CODEX_HOME` stays, and so does what
+  names an account.
+- **An empty answer is a failure,** whatever the exit code says.
+
+## Not tested
+
+A run in Kiro, which would spend credits. A run that ends at the limit of an account.

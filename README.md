@@ -2,7 +2,7 @@
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
 ground-up rewrite as a single Rust binary. So far it does three jobs, for Claude Code, Codex and
-Antigravity:
+Antigravity, and the first part of a fourth:
 
 - **The gate.** Heavy commands such as full test suites and builds run one at a time across the
   machine. A hook refuses one that an agent starts outside the gate.
@@ -12,6 +12,8 @@ Antigravity:
 - **Mail.** `ork2 mail send <name> '...'` sends a message to another session, whatever its harness, and
   `ork2 mail send project '...'` to every other one in the project. Hooks hand it over
   while the other agent works. An idle session is woken, and the sender is told what came of it.
+- **Delegation.** `ork2 models` lists the exact names of the models that each installed CLI offers, and
+  the efforts they take. It asks the CLIs, OpenCode and Kiro among them.
 
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
 commands.

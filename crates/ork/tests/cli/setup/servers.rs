@@ -126,10 +126,7 @@ fn only_codex_can_change_its_servers() {
     fs::remove_file(&codex).unwrap();
     let missing = machine.setup(&[]);
     for (run, reason) in [
-        (
-            broken,
-            "server  failed: its harness said: the file is broken",
-        ),
+        (broken, "server  failed: Codex said: the file is broken"),
         (missing, "server  failed: there is no `codex`"),
     ] {
         assert_eq!(run.code, Some(1), "{}", run.stdout);
