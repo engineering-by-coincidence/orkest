@@ -24,14 +24,14 @@ pub(crate) fn run(command: &[OsString], environment: &Environment) -> Result<Exi
         // Whoever lets an agent use the gate has not let it run just anything.
         return Err(Error::NotACheck(line(command)));
     }
-    if environment.gate_held {
-        // Part of a command that is already inside. Waiting for itself would never end.
-        return execute(command, None, None);
-    }
     let gate = Gate::new(home(environment)?.root());
+    if let Some(holder) = holder(&gate, environment) {
+        // Waiting for itself would never end.
+        return execute(command, holder, None, None);
+    }
     let turn = enter(&gate, command, environment);
     let log = turn.as_ref().and_then(|_| gate.log().ok());
-    let code = execute(command, turn, log.as_ref())?;
+    let code = execute(command, std::process::id(), turn, log.as_ref())?;
     if let Some(log) = log {
         output::note(&format!(
             "gate: the full output is in {}",
@@ -39,6 +39,15 @@ pub(crate) fn run(command: &[OsString], environment: &Environment) -> Result<Exi
         ));
     }
     Ok(code)
+}
+
+/// The process that holds the gate for this one, if this is part of a command that is inside. The
+/// variable alone means nothing: something that a command has left in the background keeps it.
+fn holder(gate: &Gate, environment: &Environment) -> Option<u32> {
+    let process = environment.gate_held?;
+    let inside = gate.inside().ok()?;
+    let is_it = inside.holder.is_none_or(|holder| holder.pid == process);
+    (inside.is_taken && is_it).then_some(process)
 }
 
 /// Takes a turn. When the gate itself is broken the command runs without one: that costs speed,
@@ -67,8 +76,14 @@ fn waiting(inside: Option<Holder>) -> String {
     )
 }
 
-fn execute(command: &[OsString], turn: Option<Turn>, log: Option<&Log>) -> Result<ExitCode, Error> {
-    let status = ork_gate::run(command, (GATE_HELD, "1"), turn, log, output::streams())
+fn execute(
+    command: &[OsString],
+    holder: u32,
+    turn: Option<Turn>,
+    log: Option<&Log>,
+) -> Result<ExitCode, Error> {
+    let holder = holder.to_string();
+    let status = ork_gate::run(command, (GATE_HELD, &holder), turn, log, output::streams())
         .map_err(|error| Error::Run(line(command), error))?;
     Ok(exit_code(status))
 }

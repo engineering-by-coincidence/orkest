@@ -10,7 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ork_delegation::VARIABLE as RUN;
 use ork_harness::{Harness, Launcher, Places, Route, Worker, is_of_a_session};
 
-/// Set for a command that runs inside the gate, and for everything it starts.
+/// Set for a command that runs inside the gate, and for everything it starts: the process that holds
+/// the gate for it.
 pub(crate) const GATE_HELD: &str = "ORK_GATE_HELD";
 
 pub(crate) struct Environment {
@@ -24,7 +25,7 @@ pub(crate) struct Environment {
     /// This binary.
     executable: Option<PathBuf>,
     pub(crate) directory: Option<PathBuf>,
-    pub(crate) gate_held: bool,
+    pub(crate) gate_held: Option<u32>,
     /// True for an agent that ork has started, and for its hooks.
     pub(crate) is_worker: bool,
     /// The name this binary was started by, for messages that tell someone to run it.
@@ -102,7 +103,7 @@ impl Environment {
             path: std::env::var_os("PATH").unwrap_or_default(),
             executable: std::env::current_exe().ok(),
             directory: std::env::current_dir().ok(),
-            gate_held: std::env::var_os(GATE_HELD).is_some(),
+            gate_held: text(GATE_HELD).and_then(|process| process.parse().ok()),
             is_worker: std::env::var_os(RUN).is_some(),
             parent: parent_id(),
         }
