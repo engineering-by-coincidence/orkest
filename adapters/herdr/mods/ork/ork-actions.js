@@ -18,19 +18,17 @@ import {
 } from "herdr";
 
 import {
+  applyQuotaPayload,
   deliverAgentMessage,
-  isQuotaSnapshot,
   launchHarnessTab,
-  parseJsonSafe,
   publishTelemetryFor,
-  QUOTA_AUTO_READ,
-  QUOTA_CACHED_READ,
-  QUOTA_REFRESH_READ,
-  QUOTA_TIMEOUT_MS,
-  QUOTA_TTL_MS,
+  quotaRefreshPlan,
+  readCachedQuotaFor,
+  refreshBalancesFor,
   runCoalescedOrkJson,
+  saveBalanceFor,
+  spawnQuotaRefreshFor,
   STATUS_READ,
-  usageStamp,
 } from "./shared/controller.js";
 import {
   detectNotificationTransitions,
@@ -38,124 +36,37 @@ import {
   formatTerminalRows,
   summarizeCounts,
 } from "./shared/model.js";
-import {
-  API_WALLETS,
-  newestAccountReadMs,
-  normalizeApiUsage,
-  normalizeQuotaAccounts,
-  parseBalanceReading,
-} from "./shared/quota.js";
+function orkHooks() {
+  return { execFn: exec, homeDir: home(), appHomeDir: appHome() };
+}
 
 export function readOrkJson(view, args, timeout = 7000) {
-  return runCoalescedOrkJson(
-    view,
-    { execFn: exec, homeDir: home(), appHomeDir: appHome() },
-    args,
-    timeout,
-  );
+  return runCoalescedOrkJson(view, orkHooks(), args, timeout);
 }
 
 export function publishOrkTelemetry(view) {
   publishTelemetryFor(view, { setSharedFn: setShared, terminalsFn: terminals });
 }
 
-export async function refreshBalancesForView(view) {
-  for (const { id } of API_WALLETS) {
-    let raw;
-    try {
-      raw = await readTextFile(`${appHome()}/data/ork/balance-${id}.json`);
-    } catch {
-      continue;
-    }
-    if (!raw) continue;
-    view.externalBalances.set(id, parseJsonSafe(raw));
-  }
+export function refreshBalancesForView(view) {
+  return refreshBalancesFor(view, { readTextFileFn: readTextFile, appHomeDir: appHome() });
 }
 
 export function saveBalanceForView(view, cx) {
-  if (!view.editingWallet) return;
-  const value = view.balanceInput.value().trim();
-  const amount = parseBalanceReading(value, view.balanceCurrency);
-  if (value && !amount) {
-    view.setBanner("Enter 25.00 in the selected currency, or leave blank to clear.", "blocked");
-    cx.notify();
-    return;
-  }
-  const at = new Date().toISOString();
-  localStorage.setItem(view.editingWallet, JSON.stringify({ amount, at, date: at.slice(0, 10) }));
-  view.editingWallet = null;
-  view.focusHandle.focus();
-  view.bannerText = "";
-  cx.notify();
+  saveBalanceFor(view, cx);
 }
 
-export function applyQuotaPayload(view, data, { fromCache = false } = {}) {
-  view.quotaRaw = data;
-  view.quotaAccounts = normalizeQuotaAccounts(data);
-  view.apiUsage = normalizeApiUsage(data);
-  view.quotaFailed = false;
-  const newestReadMs = newestAccountReadMs(data);
-  if (fromCache) {
-    if (newestReadMs > 0) view.quotaFetchedAtMs = newestReadMs;
-    if (!view.quotaUpdatedAt) {
-      view.showingCache = newestReadMs > 0;
-    } else if (newestReadMs > 0) {
-      view.quotaUpdatedAt = usageStamp(newestReadMs);
-    }
-  } else {
-    const at = Date.now();
-    view.showingCache = false;
-    view.quotaRetryAt = 0;
-    view.quotaPolledAtMs = at;
-    view.cacheChecked = at;
-    view.quotaFetchedAtMs = newestReadMs;
-    view.quotaUpdatedAt = newestReadMs > 0 ? usageStamp(newestReadMs) : "";
-  }
-}
+export { applyQuotaPayload };
 
-function markQuotaFailure(view) {
-  view.quotaFailed = true;
-  if (view.quotaRaw) view.quotaRaw = { ...view.quotaRaw, readFailed: true };
-  view.quotaRetryAt = Date.now() + QUOTA_TTL_MS;
-}
-
-export async function readCachedQuota(view) {
-  view.cacheChecked = Date.now();
-  const data = await readOrkJson(view, QUOTA_CACHED_READ, 7000);
-  if (isQuotaSnapshot(data)) {
-    applyQuotaPayload(view, data, { fromCache: true });
-  } else if (view.quotaRaw === undefined) {
-    view.quotaRaw = null;
-  }
+export function readCachedQuota(view) {
+  return readCachedQuotaFor(view, orkHooks());
 }
 
 export function spawnQuotaRefresh(view, cx, { force = false } = {}) {
-  const seq = (view.quotaReadSeq = (view.quotaReadSeq || 0) + 1);
-  view.isFetchingQuota = true;
-  view.quotaActive = (view.quotaActive || 0) + 1;
-  const args = force ? QUOTA_REFRESH_READ : QUOTA_AUTO_READ;
-  cx.spawn(async (quotaCx) => {
-    try {
-      const data = await readOrkJson(view, args, QUOTA_TIMEOUT_MS);
-      if (view.isDisposed || seq < (view.quotaAppliedSeq || 0)) return;
-      view.quotaAppliedSeq = seq;
-      if (isQuotaSnapshot(data)) {
-        applyQuotaPayload(view, data, { fromCache: false });
-      } else {
-        markQuotaFailure(view);
-      }
-      if (!checking() && !view.isDisposed) publishOrkTelemetry(view);
-    } catch {
-      if (!view.isDisposed && seq >= (view.quotaAppliedSeq || 0)) {
-        view.quotaAppliedSeq = seq;
-        markQuotaFailure(view);
-        if (!checking()) publishOrkTelemetry(view);
-      }
-    } finally {
-      view.quotaActive = Math.max(0, (view.quotaActive || 1) - 1);
-      view.isFetchingQuota = view.quotaActive > 0;
-      if (!view.isDisposed) quotaCx.notify();
-    }
+  spawnQuotaRefreshFor(view, cx, orkHooks(), {
+    force,
+    checkingFn: checking,
+    publishFn: publishOrkTelemetry,
   });
 }
 
@@ -175,25 +86,15 @@ export async function refreshAllForView(view, cx, { forceQuota = false } = {}) {
   try {
     const panelShown = view.isPanelShown ? view.isPanelShown() : true;
     const usageOpen = view.isUsageOpen ? view.isUsageOpen() : view.mode === "usage";
-    const forceAllowed = Boolean(forceQuota && panelShown);
     if (usageOpen) await refreshBalancesForView(view);
     if (view.isDisposed) return;
 
-    const now = Date.now();
-    const quotaPolled = view.quotaPolledAtMs || 0;
-    const shouldFetchQuota =
-      forceAllowed ||
-      (usageOpen &&
-        now >= (view.quotaRetryAt || 0) &&
-        (quotaPolled === 0 || now - quotaPolled >= QUOTA_TTL_MS));
-
-    if (
-      (!view.cacheChecked && !view.quotaUpdatedAt) ||
-      (view.cacheChecked &&
-        now - view.cacheChecked >= QUOTA_TTL_MS &&
-        !view.isFetchingQuota &&
-        !shouldFetchQuota)
-    ) {
+    const { forceAllowed, shouldReadCache, shouldFetchQuota } = quotaRefreshPlan(view, {
+      usageOpen,
+      panelShown,
+      forceQuota,
+    });
+    if (shouldReadCache) {
       await readCachedQuota(view);
       if (!view.isDisposed) cx.notify();
     }

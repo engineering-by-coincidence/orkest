@@ -1,0 +1,26 @@
+{
+  "place": "none",
+  "title": "Herdr Amp pane bar",
+  "palette": [
+    {
+      "title": "Amp: Toggle WindowShade",
+      "command": "ork-amp-pane.shade",
+      "words": "winamp shade compact collapse agent bar"
+    },
+    {
+      "title": "Amp: Toggle Expanded Deck",
+      "command": "ork-amp-pane.expand",
+      "words": "winamp expand status deck visualizer big"
+    },
+    {
+      "title": "Amp: Cycle Visualizer Mode",
+      "command": "ork-amp-pane.vis",
+      "words": "winamp visualizer spectrum waveform oscilloscope vu meter tape"
+    },
+    {
+      "title": "Amp: Cycle Phosphor Color",
+      "command": "ork-amp-pane.phosphor",
+      "words": "winamp phosphor color theme emerald amber cyan white vfd lcd"
+    }
+  ]
+}

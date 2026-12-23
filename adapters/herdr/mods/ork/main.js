@@ -45,10 +45,10 @@ import {
   parseJsonSafe,
   POLL_MS,
   QUOTA_TTL_MS,
+  walletReadingFor,
 } from "./shared/controller.js";
 import { cleanText } from "./shared/identity.js";
 import { agentDirectory, destination, nextPollDelayMs } from "./shared/model.js";
-import { latestBalance } from "./shared/quota.js";
 import { DRAWER_MS, renderOrkRoot } from "./ui.js";
 import { renderQuota } from "./usage-view.js";
 
@@ -250,9 +250,7 @@ export default class OrkMod extends View {
   }
 
   walletReading(id) {
-    const local = parseJsonSafe(localStorage.getItem(`ork.balance.${id}`));
-    const reading = latestBalance(local, this.externalBalances.get(id));
-    return reading?.amount == null ? null : reading;
+    return walletReadingFor(this, id);
   }
 
   saveBalance(cx) {

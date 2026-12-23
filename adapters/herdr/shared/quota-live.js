@@ -98,12 +98,15 @@ export function remoteUsage(labels = {}, now = Date.now()) {
   let validUntil = expiresAt;
   const parts = [];
   const resets = [];
+  const windows = [];
+  let hasStaleWindow = false;
   let warning = stale;
 
   for (const group of orderedWindowGroups(data.windows, ["7d", "5h"])) {
     const period = group.label;
     const matching = group.list;
     if (matching.some((w) => windowHasPassedReset(w.resets, readSec, now))) {
+      hasStaleWindow = true;
       warning = true;
       parts.push(`${period} stale`);
       resets.push(`${period} reset pending a new source reading.`);
@@ -117,9 +120,10 @@ export function remoteUsage(labels = {}, now = Date.now()) {
     const chosen = valid[0];
     const futureResetMs =
       typeof chosen.resets === "number" && chosen.resets > readSec ? chosen.resets * 1000 : null;
-    parts.push(
-      `${(futureResetMs ? formatResetCountdown(futureResetMs, now) : "") || period} ${Math.floor(chosen.left)}%`,
-    );
+    const pct = Math.floor(chosen.left);
+    const unit = (futureResetMs ? formatResetCountdown(futureResetMs, now) : "") || period;
+    parts.push(`${unit} ${pct}%`);
+    windows.push({ unit, period, pct });
     if (futureResetMs !== null) validUntil = Math.min(validUntil, futureResetMs);
     resets.push(`${period} ${quotaWindow(chosen.left, true, "", futureResetMs, now).reset}`);
     warning ||= chosen.left <= 15;
@@ -155,6 +159,8 @@ export function remoteUsage(labels = {}, now = Date.now()) {
     remoteSnapshot: { raw, session, harness, model, validUntil, staleAt: stale ? null : staleAt },
     label,
     warning,
+    stale: Boolean(stale || hasStaleWindow),
+    windows,
     hint: [
       `Remote · ${model || harnessLabel(harness)}`,
       label,
@@ -276,12 +282,21 @@ export function activeUsage(term, quotaData, statusData = null, now = Date.now()
     })
     .filter(Boolean);
   const label = usageLabel(parts, isStale);
-  const isWarning = cells.some(
-    (cell) => cell.status === "Awaiting refresh" || (cell.value != null && cell.value <= 15),
-  );
+  const hasStaleWindow = cells.some((cell) => cell.status === "Awaiting refresh");
+  const isWarning =
+    hasStaleWindow || cells.some((cell) => cell.value != null && cell.value <= 15);
+  const windows = cells
+    .filter((cell) => cell.value != null)
+    .map((cell) => ({
+      unit: cell.countdown || cell.period,
+      period: cell.period,
+      pct: Math.round(cell.value),
+    }));
   return {
     label,
     warning: isStale || isWarning,
+    stale: Boolean(isStale || hasStaleWindow),
+    windows,
     localSnapshot: {
       session: sessionId,
       harness: labels["ork.harness"],
@@ -363,9 +378,13 @@ export function paneUsage(rows, harness, model, now = Date.now()) {
     details.push((row.surplusPts > 0 ? "+" : "") + row.surplusPts + " vs even pace");
   }
   const left = row.isRemaining === false ? 100 - row.pct : row.pct;
+  const pct = Math.round(left);
+  const unit = row.countdown || row.windowLabel;
   return {
-    label: (row.countdown || row.windowLabel) + " " + Math.round(left) + "% left",
+    label: `${unit} ${pct}% left`,
     hint: details.join(" · "),
+    stale: false,
+    windows: [{ unit, period: row.windowLabel, pct }],
   };
 }
 
@@ -387,6 +406,8 @@ export function terminalUsage(telemetry, address, term, harness, model, now = Da
         return {
           label: "Stale · " + reading.label,
           warning: true,
+          stale: true,
+          windows: reading.windows,
           hint: "Waiting for a newer remote reading.",
         };
       }

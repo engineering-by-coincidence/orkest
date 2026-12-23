@@ -1,15 +1,24 @@
-// Shared `ork` CLI transport, coalesced polling, telemetry publishing, messaging, and launches.
+// Shared `ork` CLI transport, coalesced polling, quota cadence, balances, messaging, and launches.
 // Takes Herdr hooks as parameters or uses `herdr` only through callers so Node tests can stub it.
 
-import { buildLaunchArgv, cleanText } from "./identity.js";
+import { buildLaunchArgv, cleanText, isRemoteTerminal } from "./identity.js";
 import { buildTelemetrySnapshot } from "./model.js";
 import { orkCandidates } from "./ork-bin.js";
+import {
+  API_WALLETS,
+  latestBalance,
+  newestAccountReadMs,
+  normalizeApiUsage,
+  normalizeQuotaAccounts,
+  parseBalanceReading,
+} from "./quota.js";
 import { activeUsage } from "./quota-live.js";
 
 export const STATUS_READ = Object.freeze(["status", "--json"]);
 export const QUOTA_CACHED_READ = Object.freeze(["quota", "--json", "--cached"]);
 export const QUOTA_AUTO_READ = Object.freeze(["quota", "--json"]);
 export const QUOTA_REFRESH_READ = Object.freeze(["quota", "--json", "--refresh"]);
+export const BALANCE_KEY_PREFIX = "ork.balance.";
 export const QUOTA_TTL_MS = 45_000;
 export const QUOTA_TIMEOUT_MS = 45_000;
 export const POLL_MS = 5000;
@@ -45,6 +54,21 @@ function findLayoutNode(node, id) {
   return null;
 }
 
+function findPathToBlock(node, targetId, modName, role) {
+  if (!node || typeof node !== "object") return null;
+  if (
+    (targetId && node.id === targetId) ||
+    (role && node.content?.mod === modName && node.content?.props?.role === role)
+  ) {
+    return [node];
+  }
+  for (const child of Array.isArray(node.children) ? node.children : []) {
+    const subPath = findPathToBlock(child, targetId, modName, role);
+    if (subPath) return [node, ...subPath];
+  }
+  return null;
+}
+
 function layoutHasMod(node, modName) {
   if (!node || typeof node !== "object") return false;
   if (node.content?.mod === modName) return true;
@@ -65,6 +89,8 @@ function isModShownInLayout(node, modName) {
 }
 
 export function isOrkPanelShown({
+  modName = "ork",
+  blockId = "",
   isBare = false,
   overlayId = "",
   root = null,
@@ -74,8 +100,24 @@ export function isOrkPanelShown({
 } = {}) {
   if (windowInfo?.visible === false) return false;
   if (overlayId) return true;
+  if (blockId) {
+    const chain = findPathToBlock(root, blockId, modName, blockId);
+    if (!chain) return true;
+    for (let i = 0; i < chain.length; i++) {
+      const node = chain[i];
+      if (node.hidden === true) return false;
+      if (typeof node.size?.px === "number" && node.size.px <= 0) return false;
+      if (node.type === "stack" && chain[i + 1]) {
+        const activeId = node.active ?? node.children?.[0]?.id;
+        if (activeId && chain[i + 1].id !== activeId) return false;
+      }
+    }
+    return true;
+  }
   if (!isBare) {
-    const modPanes = Array.isArray(panesList) ? panesList.filter((p) => p?.mod === "ork") : [];
+    const modPanes = Array.isArray(panesList)
+      ? panesList.filter((p) => p?.mod === modName)
+      : [];
     if (modPanes.length > 0) {
       const activeSpace = Array.isArray(spacesList) ? spacesList.find((s) => s?.active) : null;
       const activeTab = activeSpace?.tabs?.find((t) => t?.active);
@@ -90,7 +132,7 @@ export function isOrkPanelShown({
     if (body && "active" in body) return body.active === "ork";
     return true;
   }
-  if (layoutHasMod(root, "ork")) return isModShownInLayout(root, "ork");
+  if (layoutHasMod(root, modName)) return isModShownInLayout(root, modName);
   return !root || typeof root !== "object" || Object.keys(root).length === 0;
 }
 
@@ -151,6 +193,146 @@ export function runCoalescedOrkJson(view, { execFn, homeDir, appHomeDir }, args,
   return promise;
 }
 
+export function walletReadingFor(view, id) {
+  const local = parseJsonSafe(localStorage.getItem(`${BALANCE_KEY_PREFIX}${id}`));
+  const reading = latestBalance(local, view.externalBalances.get(id));
+  return reading?.amount == null ? null : reading;
+}
+
+export async function refreshBalancesFor(view, { readTextFileFn, appHomeDir }) {
+  for (const { id } of API_WALLETS) {
+    let raw;
+    try {
+      raw = await readTextFileFn(`${appHomeDir}/data/ork/balance-${id}.json`);
+    } catch {
+      continue;
+    }
+    if (!raw) continue;
+    view.externalBalances.set(id, parseJsonSafe(raw));
+  }
+}
+
+export function saveBalanceFor(view, cx) {
+  if (!view.editingWallet) return;
+  const value = view.balanceInput.value().trim();
+  const amount = parseBalanceReading(value, view.balanceCurrency);
+  if (value && !amount) {
+    view.setBanner(
+      "Enter 25.00 in the selected currency, or leave blank to clear.",
+      "blocked",
+    );
+    cx.notify();
+    return;
+  }
+  const at = new Date().toISOString();
+  localStorage.setItem(
+    view.editingWallet,
+    JSON.stringify({ amount, at, date: at.slice(0, 10) }),
+  );
+  view.editingWallet = null;
+  view.focusHandle.focus();
+  view.bannerText = "";
+  cx.notify();
+}
+
+export function applyQuotaPayload(view, data, { fromCache = false } = {}) {
+  view.quotaRaw = data;
+  view.quotaAccounts = normalizeQuotaAccounts(data);
+  view.apiUsage = normalizeApiUsage(data);
+  view.quotaFailed = false;
+  const newestReadMs = newestAccountReadMs(data);
+  if (fromCache) {
+    if (newestReadMs > 0) view.quotaFetchedAtMs = newestReadMs;
+    if (!view.quotaUpdatedAt) {
+      view.showingCache = newestReadMs > 0;
+    } else if (newestReadMs > 0) {
+      view.quotaUpdatedAt = usageStamp(newestReadMs);
+    }
+  } else {
+    const at = Date.now();
+    view.showingCache = false;
+    view.quotaRetryAt = 0;
+    view.quotaPolledAtMs = at;
+    view.cacheChecked = at;
+    view.quotaFetchedAtMs = newestReadMs;
+    view.quotaUpdatedAt = newestReadMs > 0 ? usageStamp(newestReadMs) : "";
+  }
+}
+
+export function markQuotaFailure(view) {
+  view.quotaFailed = true;
+  if (view.quotaRaw) view.quotaRaw = { ...view.quotaRaw, readFailed: true };
+  view.quotaRetryAt = Date.now() + QUOTA_TTL_MS;
+}
+
+export function quotaRefreshPlan(
+  view,
+  { usageOpen, panelShown = true, forceQuota = false, manageQuota = true, now = Date.now() },
+) {
+  if (!manageQuota) {
+    return { forceAllowed: false, shouldReadCache: false, shouldFetchQuota: false };
+  }
+  const forceAllowed = Boolean(forceQuota && panelShown);
+  const quotaPolled = view.quotaPolledAtMs || 0;
+  const shouldFetchQuota =
+    forceAllowed ||
+    (Boolean(usageOpen) &&
+      now >= (view.quotaRetryAt || 0) &&
+      (quotaPolled === 0 || now - quotaPolled >= QUOTA_TTL_MS));
+  const shouldReadCache =
+    (!view.cacheChecked && !view.quotaUpdatedAt) ||
+    (Boolean(view.cacheChecked) &&
+      now - view.cacheChecked >= QUOTA_TTL_MS &&
+      !view.isFetchingQuota &&
+      !shouldFetchQuota);
+  return { forceAllowed, shouldReadCache, shouldFetchQuota };
+}
+
+export async function readCachedQuotaFor(view, hooks) {
+  view.cacheChecked = Date.now();
+  const data = await runCoalescedOrkJson(view, hooks, QUOTA_CACHED_READ, 7000);
+  if (isQuotaSnapshot(data)) {
+    applyQuotaPayload(view, data, { fromCache: true });
+  } else if (view.quotaRaw === undefined) {
+    view.quotaRaw = null;
+  }
+}
+
+export function spawnQuotaRefreshFor(
+  view,
+  cx,
+  hooks,
+  { force = false, checkingFn, publishFn } = {},
+) {
+  const seq = (view.quotaReadSeq = (view.quotaReadSeq || 0) + 1);
+  view.isFetchingQuota = true;
+  view.quotaActive = (view.quotaActive || 0) + 1;
+  const args = force ? QUOTA_REFRESH_READ : QUOTA_AUTO_READ;
+  cx.spawn(async (quotaCx) => {
+    try {
+      const data = await runCoalescedOrkJson(view, hooks, args, QUOTA_TIMEOUT_MS);
+      if (view.isDisposed || seq < (view.quotaAppliedSeq || 0)) return;
+      view.quotaAppliedSeq = seq;
+      if (isQuotaSnapshot(data)) {
+        applyQuotaPayload(view, data, { fromCache: false });
+      } else {
+        markQuotaFailure(view);
+      }
+      if (!checkingFn?.() && !view.isDisposed) publishFn?.(view);
+    } catch {
+      if (!view.isDisposed && seq >= (view.quotaAppliedSeq || 0)) {
+        view.quotaAppliedSeq = seq;
+        markQuotaFailure(view);
+        if (!checkingFn?.()) publishFn?.(view);
+      }
+    } finally {
+      view.quotaActive = Math.max(0, (view.quotaActive || 1) - 1);
+      view.isFetchingQuota = view.quotaActive > 0;
+      if (!view.isDisposed) quotaCx.notify();
+    }
+  });
+}
+
 export function publishTelemetryFor(view, { setSharedFn, terminalsFn }) {
   const termList = terminalsFn();
   const snapshot = buildTelemetrySnapshot(view.statusData, view.quotaAccounts, termList);
@@ -179,9 +361,10 @@ export async function deliverAgentMessage(
 ) {
   const text = String(rawText || "").trim();
   if (!row || !text) return { ok: false, message: "" };
+  const isRemote = isRemoteTerminal(row);
 
   if (row.kind === "run" || (row.runId != null && !row.session)) {
-    if (row.machine || row.terminal?.includes("/")) {
+    if (isRemote) {
       return { ok: false, message: "Cannot steer a run on another machine." };
     }
     const res = await execOrkFor(
@@ -198,14 +381,21 @@ export async function deliverAgentMessage(
     return { ok: true, message: note || `Steered ${row.shortName}` };
   }
 
-  let useMail = Boolean(mailOnly || !row.terminal);
+  let useMail = !isRemote && Boolean(mailOnly || !row.terminal);
   if (!useMail) {
+    if (!row.terminal) {
+      return { ok: false, message: "Agent busy. Open the session to respond." };
+    }
     const res = await hcFn(["send", "--if", "idle", "--json", "--", row.terminal, text]);
     useMail = res?.code !== 0;
   }
 
   if (!useMail) {
     return { ok: true, message: `Sent to ${row.shortName}` };
+  }
+
+  if (isRemote) {
+    return { ok: false, message: "Agent busy. Open the session to respond." };
   }
 
   const recipient = row.session || row.name || row.fullName;
@@ -222,14 +412,15 @@ export async function deliverAgentMessage(
   );
   const receipt = cleanText(res?.stdout || "", 240);
   if (res?.code !== 0) {
-    const errText = cleanText(res?.stderr || receipt || "Mailbox delivery failed. Draft kept.", 240);
+    const fallback = "Mailbox delivery failed. Draft kept.";
+    const errText = cleanText(res?.stderr || receipt || fallback, 240);
     return { ok: false, message: errText };
   }
   return { ok: true, message: receipt || `Mailed to ${row.shortName}` };
 }
 
 export function followWorkerRun(view, { runFn, homeDir }, row, folder = "") {
-  if (row?.machine || row?.terminal?.includes("/") || row?.runId == null) return false;
+  if (isRemoteTerminal(row) || row?.runId == null) return false;
   const orkBin = resolveOrkBin(view, homeDir);
   const targetFolder = row.cwd || folder || undefined;
   runFn("terminal.open", {

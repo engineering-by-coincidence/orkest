@@ -1,4 +1,4 @@
-// Derived from Herdr's sheet-tabs mod (Apache-2.0).
+// Derived from Herdr's sheet-tabs mod (Apache-2.0); changed.
 // Shared sidebar and tab-bar layout helpers for `ork-tabs` (and alternate skins).
 
 import { window as herdrWindow, layout, layoutOptions, run, setShared, shared, terminals } from "herdr";

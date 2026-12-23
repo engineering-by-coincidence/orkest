@@ -1,9 +1,12 @@
 # Herdr Desktop Plugin (`adapters/herdr`)
 
-Plain-look Herdr Desktop integration for `ork`. It ships three GPUI mods and one workspace layout:
+Herdr Desktop integration for `ork`, shipping two workspace looks on one shared data and action
+layer (`adapters/herdr/shared/*.js`):
 
-- **`ork`** — right-hand dock panel (or floating window) showing all agent sessions across spaces
-  and connected machines (`Needs you`, `Recent completions`, `In progress`, `Earlier completions`,
+### Plain Look (`layouts/ork.json`)
+
+- **`ork`** — right-hand dock panel (or floating window) showing agent sessions across spaces and
+  connected machines (`Needs you`, `Recent completions`, `In progress`, `Earlier completions`,
   `Idle`, `Snoozed`), sub-agents from `ork status` and Herdr terminal records, direct harness
   launching (`claude`, `codex --no-daemon`, `agy`, `opencode`, `kiro-cli`), direct idle typing or
   `ork mail send` delivery, delegated worker `Follow` / `Steer` controls, and the `Usage` drawer
@@ -18,14 +21,29 @@ Plain-look Herdr Desktop integration for `ork`. It ships three GPUI mods and one
 - **`layouts/ork.json` and `layouts/ork.svg`** — workspace layout and preview wiring `ork`,
   `ork-pane`, and `ork-tabs` together.
 
-Shared pure modules and controllers live in `adapters/herdr/shared/*.js`. Because Herdr mods cannot
-import across sibling mod directories, `install.sh` copies each mod's required `shared/*.js` files
-into `mods/<mod>/shared/`.
+### Winamp Look (`layouts/ork-amp.json`)
+
+- **`ork-amp`** — brushed-steel Winamp rack panel and bottom VFD `usage-dock` (`role: "usage-dock"`),
+  with continuous sub-agent tree rails, 6-column static EQ quota tray, and VFD `QUOTA MONITOR`.
+- **`ork-amp-pane`** — Winamp terminal deck with `WindowShade` (30px), full (54px), and expanded
+  (104px) modes, 5 VFD visualizers (`spectrum`, `wave`, `vu`, `spark`, `off`), phosphor presets,
+  VFD fuel matrix, and `Resume <name>` on exited shell panes.
+- **`ork-amp-tabs`** — beveled tab rack with mini streaming EQ pip and `ORKEST` dock switch.
+- **`ork-amp-side`** — brushed-metal sidebar for spaces, worktrees, machines, pinned agents, and
+  custom drag-ordered agent lists.
+- **`ork-amp-toast`** — VFD notification toast (falls back to plain styling outside `ork-amp`).
+- **`ork-amp-deck`** — optional compact sidebar VFD mini-deck (`HERDR AMP`) installed alongside
+  the layout; not mounted in `layouts/ork-amp.json` by default, available for custom layouts.
+- **Themes** — `themes/ork-amp-silver.json` (light), `themes/ork-amp-subtle.json` (dark), and
+  `themes/ork-amp-amber.json` (warm amber dark).
+
+Because Herdr mods cannot import across sibling mod directories, `install.sh` copies each mod's
+required `shared/*.js` files into `mods/<mod>/shared/`.
 
 ## Install and Update
 
-`install.sh` is POSIX `sh` (no Python or Node required). By default it targets
-`~/.config/herdr-app`, or `$HERDR_APP_HOME` when set:
+`install.sh` is POSIX `sh` (no Python or Node required) and installs both looks. By default it
+targets `~/.config/herdr-app`, or `$HERDR_APP_HOME` when set:
 
 ```sh
 ./adapters/herdr/install.sh
@@ -40,54 +58,50 @@ If `ork` is not on your default `PATH` (or is installed under another path such 
 
 `install.sh` resolves `--ork` (or `ork` on `PATH`) to an absolute path and writes it into the
 installed `shared/ork-bin.js` copies so Herdr Desktop finds the binary even with a minimal GUI
-`PATH`.
-
-To preview what an install or update would change without touching Herdr's home:
+`PATH`. Preview changes without writing anything with `--check`:
 
 ```sh
 ./adapters/herdr/install.sh --check
 ```
 
-Re-run `./adapters/herdr/install.sh` at any time to update untouched files to the latest version.
 `install.sh` never follows symbolic links inside Herdr's home and never modifies `settings.json`,
 `keys.json`, or `programs.json`.
 
-## Select the Layout
+## Select a Layout
 
-`install.sh` never switches your active layout automatically. To activate the layout in Herdr:
+`install.sh` never switches your active layout automatically:
 
-1. Open the command palette in Herdr and run **`Orkest: Switch to Orkest Layout`** (or choose
-   **`ork`** under **Settings → Look → Layout**).
-2. Click **`Orkest`** at the right end of the tab bar (or run **`Orkest: Toggle Dock Panel`**) to
-   open the agents and usage dock.
+- **Plain look:** run **`Orkest: Switch to Orkest Layout`** from the command palette (or pick
+  **`ork`** under **Settings → Look → Layout**), then click **`Orkest`** in the tab bar (or run
+  **`Orkest: Toggle Dock Panel`**) to open the agents and usage dock.
+- **Winamp look:** run **`Orkest Amp: Switch to Orkest Amp Layout`** from the command palette (or
+  pick **`ork-amp`** under **Settings → Look → Layout**). `layouts/ork-amp.json` pairs
+  `ork-amp-subtle` (dark) and `ork-amp-silver` (light) automatically, or you can pick
+  `ork-amp-amber` under **Settings → Look → Theme**. Click **`ORKEST`** in the tab bar to toggle
+  the right-hand panel, or the bottom-right eject key to open the `usage-dock` quota monitor.
 
 ## Customize Without Losing Changes
 
 `install.sh` records the SHA-256 checksum of every file it writes in
 `$HERDR_APP_HOME/.ork-manifest`:
 
-- **Direct edits are preserved.** If you edit an installed file in `~/.config/herdr-app/mods/ork*`
-  or `layouts/ork.json`, later runs of `install.sh` (and `install.sh --remove`) detect that its
-  checksum changed, leave your file untouched, and print `keep modified: <path>` while updating all
-  other unmodified files.
-- **Foreign files are preserved.** Any file in Herdr's home that was not written by `install.sh` is
-  left alone and reported as `keep foreign: <path>` on collision.
-- **Cloning in Herdr.** You can also duplicate a mod or layout inside Herdr (`mod.clone` /
-  `layout.clone`) under a new name so `ork` updates continue cleanly alongside your custom copy.
+- **Direct edits are preserved.** Edited files under `~/.config/herdr-app/mods/ork*`, `layouts/`,
+  or `themes/` are left untouched (`keep modified: <path>`) while unmodified files update.
+- **Foreign files are preserved.** Any file not written by `install.sh` is left alone and reported
+  as `keep foreign: <path>` on collision.
+- **Cloning in Herdr.** Duplicate a mod or layout (`mod.clone` / `layout.clone`) under a custom
+  name — or add `ork-amp-deck` as a sidebar block in a cloned layout — so updates continue cleanly.
 
 ## Remove
 
-To remove every unmodified file written by `install.sh` while leaving user-edited and foreign files
-in place:
+Remove every unmodified file written by `install.sh` (add `--check` to preview first):
 
 ```sh
 ./adapters/herdr/install.sh --remove
 ```
 
-Add `--check` (`./adapters/herdr/install.sh --remove --check`) to preview removals first.
-
 ## Attribution
 
-`mods/ork-tabs/*` and `shared/sidebar.js` derive from Herdr's `sheet-tabs` mod, and
-`layouts/ork.json` clones Herdr's `main` layout. Herdr is licensed under Apache-2.0; the text is in
-[LICENSE-APACHE](LICENSE-APACHE).
+[LICENSE-APACHE](LICENSE-APACHE) (Apache-2.0) covers `mods/ork-tabs/*`, `mods/ork-amp-tabs/*`,
+`mods/ork-amp-side/*`, `shared/sidebar.js`, `layouts/ork.json`, and `layouts/ork-amp.json`, which
+derive from Herdr's `sheet-tabs` and `sheet-side` mods and `main` layout and have been changed.
