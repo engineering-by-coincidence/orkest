@@ -1,8 +1,9 @@
 //! What xtask learns from its surroundings, captured once.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub(crate) struct Context {
     /// The repository root.
     pub(crate) root: PathBuf,
@@ -12,6 +13,10 @@ pub(crate) struct Context {
     pub(crate) ci: bool,
     /// The user's home directory, for paths in git configuration that start with a tilde.
     pub(crate) user_home: Option<PathBuf>,
+    /// Inherited `GIT_*` variable names, captured so git hooks can scrub them when starting cargo.
+    pub(crate) git_variables: Vec<OsString>,
+    /// Variable names removed when starting cargo.
+    pub(crate) cargo_without: Vec<OsString>,
 }
 
 impl Context {
@@ -21,6 +26,10 @@ impl Context {
     )]
     pub(crate) fn capture() -> Self {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let git_variables = std::env::vars_os()
+            .map(|(name, _)| name)
+            .filter(|name| is_git_variable(name))
+            .collect();
         Self {
             root: manifest
                 .ancestors()
@@ -30,6 +39,20 @@ impl Context {
             cargo: std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")),
             ci: std::env::var_os("CI").is_some_and(|value| value == "true"),
             user_home: std::env::home_dir(),
+            git_variables,
+            cargo_without: Vec::new(),
         }
     }
+
+    /// A copy whose `cargo` invocations do not inherit any `GIT_*` variable.
+    pub(crate) fn without_git_for_cargo(&self) -> Self {
+        Self {
+            cargo_without: self.git_variables.clone(),
+            ..self.clone()
+        }
+    }
+}
+
+pub(crate) fn is_git_variable(name: &OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b"GIT_")
 }

@@ -70,13 +70,18 @@ impl Status {
         let is_you = self.you.as_ref() == Some(&session.name);
         let (activity, since) = session.activity();
         let age = age(self.now.saturating_sub(since));
+        let agents = match session.agents.len() {
+            0 => String::new(),
+            1 => " (1 sub-agent)".to_owned(),
+            count => format!(" ({count} sub-agents)"),
+        };
         let account = session.home.as_deref().and_then(|home| home.file_name());
         let account = account.map(|name| format!(" ({})", name.to_string_lossy()));
         [
             session.name.clone() + if is_you { " (you)" } else { "" },
-            format!("{activity} {age}"),
+            format!("{activity} {age}{agents}"),
             session.harness.clone() + &account.unwrap_or_default(),
-            session.model.clone().unwrap_or_else(|| "-".to_owned()),
+            model(session.model.as_deref(), session.effort.as_deref()),
             session.worktree.display().to_string(),
             session.focus.clone().unwrap_or_default(),
         ]
@@ -94,9 +99,15 @@ impl Status {
             format!("run {}", record.id),
             format!("working {}", age(self.now.saturating_sub(record.started))),
             order.harness.clone(),
-            order.model.clone(),
+            model(Some(&order.model), order.effort.as_deref()),
             order.directory.display().to_string(),
             format!("{what}{caller}"),
         ]
     }
+}
+
+fn model(model: Option<&str>, effort: Option<&str>) -> String {
+    let model = model.filter(|it| !it.is_empty()).unwrap_or("-");
+    let effort = effort.map(|effort| format!(" ({effort})"));
+    model.to_owned() + &effort.unwrap_or_default()
 }

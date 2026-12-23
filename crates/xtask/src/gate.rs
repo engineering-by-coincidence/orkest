@@ -44,7 +44,13 @@ pub(crate) fn test(context: &Context) -> bool {
 }
 
 pub(crate) fn bless(context: &Context) -> bool {
-    process::run(context, &context.cargo, TEST, &[("ORK_BLESS", "1")])
+    process::run_without(
+        context,
+        &context.cargo,
+        TEST,
+        &[("ORK_BLESS", "1")],
+        &context.cargo_without,
+    )
 }
 
 pub(crate) fn fix(context: &Context) -> bool {
@@ -54,7 +60,13 @@ pub(crate) fn fix(context: &Context) -> bool {
 }
 
 fn cargo(context: &Context, arguments: &[&str]) -> bool {
-    process::run(context, &context.cargo, arguments, &[])
+    process::run_without(
+        context,
+        &context.cargo,
+        arguments,
+        &[],
+        &context.cargo_without,
+    )
 }
 
 fn audit(context: &Context) -> bool {

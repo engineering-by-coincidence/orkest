@@ -53,7 +53,8 @@ Seen in interactive sessions, with a stand-in for the model.
 | ---------------------------------------------------------- | ------------------------------------------------------------- |
 | It opens or is resumed                                     | None                                                          |
 | Its first prompt, also after `/new`, `/clear` or a resume  | `SessionStart`, then `UserPromptSubmit`                       |
-| A later prompt                                             | `UserPromptSubmit`                                            |
+| A later prompt, also while the agent works                 | `UserPromptSubmit`                                            |
+| A sub-agent starts or ends                                 | `SubagentStart` or `SubagentStop`                             |
 | The agent is done                                          | `Stop`                                                        |
 | The request to the model fails                             | None                                                          |
 | The user presses `Esc`                                     | `Interrupt`, and no `Stop`                                    |
@@ -68,8 +69,12 @@ Seen in interactive sessions, with a stand-in for the model.
 - The `source` of `SessionStart` is `startup`, `clear` or `resume`. After a resume the
   `session_id` is the old one, otherwise it is new.
 - Every event has `session_id`, `cwd` and `transcript_path`, and all but `SessionEnd` have `model`.
+- Hook events send no effort. When `UserPromptSubmit` runs, the file at `transcript_path` already has a
+  `turn_context` line near its end (`{"type":"turn_context","payload":{"model":"…","effort":"high",…}}`)
+  for that turn; `"effort": null` means the default effort.
 - **A sub-agent sends its own events,** with the `session_id` of its parent, and with `agent_id` and
-  `agent_type` besides. Its parent can send `Stop` while it still runs, and does not say so there.
+  `agent_type` besides. Its parent can send `Stop` while it still runs, and does not say so there. No
+  event says when the user has interrupted a sub-agent.
 - **The parent process of a hook outlives the session.** All windows with the same `CODEX_HOME` share
   one app server, which calls the hooks and keeps running when they close. `codex exec` calls its
   hooks itself and sends `SessionEnd` when it is done. A shell runs the command, and with `exec` in
@@ -158,12 +163,19 @@ sandbox: with that mode set, one could write to a directory that a command could
 - **`ork setup` names `ORK_HOME` and `ORK_RUN` in `env_vars`.** Without them the server would look for
   its files in the usual place, and take a worker for a session. `codex doctor` warns that they are not
   set. Leave them so: with `ORK_RUN` set, every session would count as a worker.
+- **Effort comes from the last 256 KB of `transcript_path`** at `UserPromptSubmit`, and is cleared when
+  `turn_context` has `null`.
+- **Running sub-agents** come from their events up to `SubagentStop`. Because interrupting one sends no
+  event, a prompt that begins a new turn (when the session was not working) empties the list, and
+  those still working come back on their next event.
 - **A session is gone** after its `SessionEnd`, or when the app server has ended. An update of Codex
   takes every session off the list until its next prompt. Mail from before waits for it, and nobody
   can send it more until then.
 - **After a failed request a session looks as if it were working,** until its next event.
-- **After `/new` or `/clear` the old session is listed for another minute.** The text that lists the
-  others to the new one says so.
+- **At `SessionStart` with `source` `clear`,** `ork` takes over the name, model, effort and unread mail
+  when that process has exactly one open, non-working session in the same directory, unless the event
+  names another model; otherwise it is a new one. After `/new`, or when it could not take over, the old
+  session stays listed for another minute, and the text for the new one says so.
 - **A question shows until the next event of the agent that asked.** One of a sub-agent does not show,
   because nothing would end it when the user refuses.
 - **Only an idle session is woken.** One that works gets its mail from a hook, and a text in its queue

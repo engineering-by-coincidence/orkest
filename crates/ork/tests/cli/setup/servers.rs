@@ -232,7 +232,7 @@ fn what_the_previous_tool_did_for_the_same_jobs_goes() {
         "PreToolUse": [gate],
         "Stop": [mail, other],
         // ork has no hooks for these.
-        "SubagentStart": [mail],
+        "Notification": [mail],
         "PreCompact": [other],
     } });
     machine.write(".claude/settings.json", &hooks.to_string());
@@ -279,7 +279,7 @@ fn what_the_previous_tool_did_for_the_same_jobs_goes() {
             std::slice::from_ref(&other),
             "{file}"
         );
-        assert!(groups(file, "SubagentStart").is_empty(), "{file}");
+        assert!(groups(file, "Notification").is_empty(), "{file}");
     }
     assert_eq!(
         groups(".claude/settings.json", "Stop").first(),

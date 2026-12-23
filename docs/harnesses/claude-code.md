@@ -46,62 +46,55 @@ A command that runs in the background sends the same event. So does one from a s
 session a call is refused when one of its PreToolUse hooks times out". What sets such a session apart is
 not known. In nine others the command ran.
 
-A refusal:
+A refusal, whose reason the agent sees after `PreToolUse:Bash hook error:` (so write a full sentence):
 
 ```json
-{
-  "hookSpecificOutput": {
-    "hookEventName": "PreToolUse",
-    "permissionDecision": "deny",
-    "permissionDecisionReason": "why, and what to run instead"
-  }
-}
+{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "why, and what to run instead" } }
 ```
-
-The agent sees the reason after the words `PreToolUse:Bash hook error:`, so write it as a full
-sentence that makes sense there.
 
 ## The life of a session
 
 Seen in interactive sessions.
 
-| What happens                                             | Events                                                                          |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| It opens                                                 | `SessionStart` with the `source` `startup`                                      |
-| It is resumed                                            | `SessionStart` with the `source` `resume` and the same `session_id`             |
-| `/clear`                                                 | `SessionEnd`, then `SessionStart` with the `source` `clear` and a new id         |
-| `/compact`                                               | `SessionStart` with the `source` `compact` and the same id                      |
-| The user sends a prompt, also while the agent works      | `UserPromptSubmit`                                                              |
-| The agent goes on because background work has ended      | `UserPromptSubmit`                                                              |
-| The agent is done                                        | `Stop`                                                                          |
-| The request to the model fails                           | `StopFailure`, and no `Stop`                                                    |
-| The user presses `Esc`                                   | `Interrupt`, and no `Stop`                                                      |
-| The agent asks for permission or asks a question         | `PermissionRequest`, and `Notification` 6 seconds later                         |
-| The user allows it, or answers                           | `PostToolUse` or `PostToolUseFailure`, when the tool has run                    |
-| The user refuses it with `Esc`                           | `Interrupt`. For a sub-agent, its `SubagentStop`                                |
-| The user refuses it with a comment                       | None. The agent goes on with the comment                                        |
-| Another hook blocks the prompt                           | `UserPromptSubmit`, and nothing after it                                        |
-| It is closed, by `/exit`, a signal or a closed terminal  | `SessionEnd`                                                                    |
-| It is killed with `kill -9`                              | None                                                                            |
+| What happens                                             | Events                                                                               |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| It opens                                                 | `SessionStart` with the `source` `startup`                                           |
+| It is resumed                                            | `SessionStart` with the `source` `resume` and the same `session_id`                  |
+| `/clear`                                                 | `SessionEnd` (`reason` `clear`), then `SessionStart` (`source` `clear` and a new id) |
+| `/compact`                                               | `SessionStart` with the `source` `compact` and the same id                           |
+| The user sends a prompt, also while the agent works      | `UserPromptSubmit`                                                                   |
+| The agent goes on because background work has ended      | `UserPromptSubmit`                                                                   |
+| A sub-agent starts or ends                               | `SubagentStart` or `SubagentStop`                                                    |
+| The agent is done                                        | `Stop`                                                                               |
+| The request to the model fails                           | `StopFailure`, and no `Stop`                                                         |
+| The user presses `Esc`                                   | `Interrupt`, and no `Stop`                                                           |
+| The agent asks for permission or asks a question         | `PermissionRequest`, and `Notification` 6 seconds later                              |
+| The user allows it, or answers                           | `PostToolUse` or `PostToolUseFailure`, when the tool has run                         |
+| The user refuses it with `Esc`                           | `Interrupt`. For a sub-agent, its `SubagentStop`                                     |
+| The user refuses it with a comment                       | None. The agent goes on with the comment                                             |
+| Another hook blocks the prompt                           | `UserPromptSubmit`, and nothing after it                                             |
+| It is closed, by `/exit`, a signal or a closed terminal  | `SessionEnd`                                                                         |
+| It is killed with `kill -9`                              | None                                                                                 |
 
-- Every event has `session_id`, `cwd` and `transcript_path`. The events that end a turn have `model`
-  too. `SessionStart` can lack it, and `UserPromptSubmit` always does.
-- `Stop` lists in `background_tasks` what still runs, each with a `type`, `shell` or `subagent`, and
-  a `status`. When a sub-agent there ends, the session goes on.
-- **A sub-agent sends its own events,** with the `session_id` of its parent and an `agent_id`. Its
-  parent can send `Stop` while it asks the user something.
-- A `SubagentStop` without an `agent_type` can follow an ordinary turn.
+- Every event has `session_id`, `cwd` and `transcript_path`. Most have `model` (including those that
+  end a turn) and `{"effort": {"level": "high"}}`; `SessionStart` lacks `effort` and can lack `model`,
+  and `UserPromptSubmit` lacks both. `SessionStart` has `session_title` when the session has a title.
+- `Stop` lists in `background_tasks` what still runs, each with an `id`, a `type` (`shell` or
+  `subagent`) and a `status`. When a sub-agent there ends, the session goes on.
+- **A sub-agent sends its own events,** with the `session_id` of its parent, `agent_id`, and (on
+  `SubagentStart`, `SubagentStop` and most others) `agent_type`. Its parent can send `Stop` while it
+  asks the user something. A `SubagentStop` without an `agent_type` can follow an ordinary turn.
 - A second window with the same session has the same `session_id`. It sends `SessionStart` and, when
   it closes, `SessionEnd`, while the first one goes on.
 - The parent process of a hook is the `claude` process of its session, also in the background
   (`claude --bg`) and in a headless run. That needs `exec` in front of the command: a shell runs it,
   and some shells stay in between.
-- A `SessionEnd` hook has 1.5 seconds, according to the documentation, unless its entry has a
-  `timeout`.
+- A `SessionEnd` hook has 1.5 seconds, according to the documentation, unless its entry has a `timeout`.
 
 ## Telling the agent something
 
-A hook can add a text to what the agent reads:
+A hook can add a text to what the agent reads, and at `SessionStart` set `"sessionTitle": "title"`
+alone or beside `additionalContext`:
 
 ```json
 { "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "text" } }
@@ -151,14 +144,14 @@ path in `CLAUDE_CODE_MESSAGING_SOCKET`. A message is one line of JSON:
 ## Tools of an MCP server
 
 - A user's servers are under `mcpServers` in `~/.claude.json`, or in the `.claude.json` inside the home
-  that `CLAUDE_CONFIG_DIR` names. According to a text in the program, that is so for `~/.claude` too when
-  the variable names it. An entry needs a `command` and `args`.
+  that `CLAUDE_CONFIG_DIR` names (for `~/.claude` too when the variable names it, according to a text
+  in the program). An entry needs a `command` and `args`.
 - An agent gets the names of the tools and the server's `instructions`. It has to search for a tool
-  before it can call it. One that was asked to call a tool first did the search, and forgot the call.
-- With `"anthropic/alwaysLoad": true` in its `_meta` a tool is there from the start.
+  before it can call it; one asked to call a tool first did the search and forgot the call. With
+  `"anthropic/alwaysLoad": true` in its `_meta` a tool is there from the start.
 - A call of 55 seconds was answered.
-- The client asks for `server/discover` first. If there is no such method, it goes on with
-  `initialize`. Those of Codex and Antigravity do the same.
+- The client asks for `server/discover` first, and goes on with `initialize` if there is no such
+  method. Those of Codex and Antigravity do the same.
 
 ## In the sandbox
 
@@ -169,29 +162,32 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 
 ## What follows for ork
 
-- **`ork hook` never exits 2.** That is the code for a usage error everywhere else in `ork`, and
-  here it would block every shell command of every session. It refuses with JSON and exit code 0.
-- **A crash lets the command through.** A panic ends the release build with a signal, and a debug
-  build with code 101.
-- **`ork hook` creates the gate's lock file** when it is missing. A command in the sandbox cannot.
-- **The hook before a command has a minute,** and the others 10 seconds. The one that was refused had
-  waited for 10, because macOS checked other new programs at that time.
-- **A session is gone** after its `SessionEnd`, or when its process has ended.
-- **A session whose `Stop` names a running sub-agent is still working.** One that only left a shell
-  command running is not, since that can be a server.
+- **`ork hook` never exits 2** (which would block every shell command), refusing with JSON and code 0.
+  **A crash lets the command through** (a signal in release builds, code 101 in debug builds).
+- **`ork hook` creates the gate's lock file** when missing, since a command in the sandbox cannot.
+- **The hook before a command has a minute,** and the others 10 seconds, because macOS checks new
+  programs and one hook that waited 10 seconds had its command refused.
+- **A session is gone** after a non-`clear` `SessionEnd`, or when its process has ended. **Across
+  `/clear` it keeps its name, model, effort and unread mail,** matched by the `claude` process.
+- **At `SessionStart` a session without `session_title` gets its name** as `sessionTitle`. One that
+  already has a title is never changed.
+- **Model and effort stay** from the last event of the session itself that named them, and across
+  `/clear` unless `SessionStart` names another.
+- **A session whose `Stop` names a running sub-agent is still working;** a background shell command
+  can be a server and does not count. **Running sub-agents** come from their events up to
+  `SubagentStop`, and `Stop` of the session drops any not still `running` in `background_tasks`.
 - **After a blocked prompt a session looks as if it were working,** until its next event. One that
   another `Stop` hook keeps going looks idle until its next tool call.
-- **A question shows until the next event of the agent that asked.** So a command that the user has
-  allowed still looks like a question until it has ended.
+- **A question shows until the next event of the agent that asked,** so an allowed command still looks
+  like a question until it has ended.
 - **Two windows with one session count as one.** It is gone when the one with the last prompt closes.
-- **One session makes another go on 8 times in ten minutes at most.** Later messages wait for something
-  else, so that two agents cannot answer each other for ever.
-- **At the ninth `Stop` in a row `ork hook` hands over nothing.** Mail starts a new turn then.
-- **Only an idle session is woken.** A message that waits behind a question would start the agent again
-  when the user presses `Esc` to stop it. One that works gets its mail from a hook.
+- **One session makes another go on 8 times in ten minutes at most;** later messages wait. **At the
+  ninth `Stop` in a row `ork hook` hands over nothing** and mail starts a new turn.
+- **Only an idle session is woken;** a message behind a question would start the agent on `Esc`, and a
+  working one gets mail from a hook.
 - **An MCP server knows its session by the process** that both belong to.
-- **Texts for an agent name the tools, not the commands.** A command in the sandbox may not write the
-  files of `ork`. If one fails for that reason, it names the tools.
+- **Texts for an agent name the tools, not the commands,** because the sandbox may forbid writing
+  `ork`'s files; a command that fails for that reason names the tools.
 
 ## Not tested
 

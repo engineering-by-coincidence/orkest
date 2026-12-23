@@ -6,11 +6,13 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::Harness;
+use crate::transcript::codex_effort;
 
 /// The event before a tool call. Every harness so far has the same name for it.
 pub(crate) const BEFORE_TOOL: &str = "PreToolUse";
 const PERMISSION: &str = "PermissionRequest";
 const AFTER_TOOL: &str = "PostToolUse";
+const START: &str = "SessionStart";
 const PROMPT: &str = "UserPromptSubmit";
 const STOP: &str = "Stop";
 
@@ -32,41 +34,68 @@ pub struct Command {
     /// The session whose agent can be told something now. None when a sub-agent runs the command, and
     /// in Antigravity, where nobody would read it.
     pub reader: Option<String>,
+    /// What this call says about the session or a sub-agent of it, if it names one.
+    pub session: Option<SessionEvent>,
 }
 
 pub struct SessionEvent {
     pub id: String,
     /// Which of its agents this is about. Its own one has the id of the session, a sub-agent another.
     pub agent: String,
+    /// What kind of sub-agent it is, if the event says so.
+    pub agent_kind: Option<String>,
     pub phase: Phase,
     pub directory: PathBuf,
     /// Not every event names it.
     pub model: Option<String>,
+    pub effort: Effort,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// What an event says about the effort of its session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Effort {
+    /// The event does not say, so what was known stays.
+    Unchanged,
+    /// The default effort, whose name is not known.
+    Default,
+    Named(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Phase {
-    Opened,
+    Opened {
+        is_clear: bool,
+        needs_title: bool,
+    },
     /// The agent is about to read a prompt, or what came of its last step.
     Prompt,
     /// The agent has asked its user something, and waits for the answer.
     Question,
     /// The agent has come further, so its user has answered if there was a question.
     Step,
+    /// A sub-agent has begun to work.
+    SubagentStart,
+    /// A sub-agent has ended.
+    SubagentStop,
     /// The agent has nothing more to say, but a sub-agent of it may still work.
     Stop {
-        has_sub_agent: bool,
+        /// The sub-agents that still run, where the harness lists them.
+        sub_agents: Option<Vec<String>>,
     },
     /// The turn failed.
     Failed,
     /// Its user has stopped the agent.
     Interrupted,
-    Ended,
+    Ended {
+        is_clear: bool,
+    },
 }
 
-/// When a hook can tell an agent something.
+/// When a hook answers a harness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Moment {
+    /// When a session opens.
+    Start,
     /// With a prompt, or with what came of its last step.
     Prompt,
     /// In the middle of its work, before a shell command.
@@ -80,11 +109,12 @@ impl Harness {
     pub(crate) fn events(self) -> &'static [&'static str] {
         match self {
             Self::ClaudeCode => &[
-                BEFORE_TOOL, PERMISSION, AFTER_TOOL, "PostToolUseFailure", "SubagentStop",
-                "SessionStart", PROMPT, STOP, "StopFailure", "Interrupt", "SessionEnd",
+                BEFORE_TOOL, PERMISSION, AFTER_TOOL, "PostToolUseFailure", "SubagentStart",
+                "SubagentStop", START, PROMPT, STOP, "StopFailure", "Interrupt", "SessionEnd",
             ],
             Self::Codex => &[
-                BEFORE_TOOL, PERMISSION, AFTER_TOOL, PROMPT, STOP, "Interrupt", "SessionEnd",
+                BEFORE_TOOL, PERMISSION, AFTER_TOOL, "SubagentStart", "SubagentStop", START,
+                PROMPT, STOP, "Interrupt", "SessionEnd",
             ],
             Self::Antigravity => &[BEFORE_TOOL, "PreInvocation", STOP],
         }
@@ -128,55 +158,92 @@ impl Harness {
             Self::ClaudeCode | Self::Codex => ("/hook_event_name", "/tool_input/command"),
             Self::Antigravity => ("/hookEventName", "/toolCall/args/CommandLine"),
         };
-        let is_shell = text(event, name)? == BEFORE_TOOL && self.tool(event)? == self.shell_tool();
+        let event_name = text(event, name)?;
+        let is_shell = event_name == BEFORE_TOOL && self.tool(event)? == self.shell_tool();
         let line = text(event, command).filter(|_| is_shell)?.to_owned();
+        let id = self.session_id(event);
+        let sub_agent = id.and_then(|id| self.sub_agent(id, event));
         let reader = match self {
-            Self::ClaudeCode | Self::Codex => text(event, "/session_id"),
+            Self::ClaudeCode | Self::Codex => id.filter(|_| sub_agent.is_none()),
             Self::Antigravity => None,
         };
-        let reader = reader.filter(|_| self.sub_agent(event).is_none());
         Some(Command {
             line,
             reader: reader.map(str::to_owned),
+            session: self.session_at(event_name, Phase::Step, event),
         })
     }
 
     /// What the event says about its session.
     fn session(self, event: &Value) -> Option<SessionEvent> {
-        let (name, id, model) = match self {
-            Self::ClaudeCode | Self::Codex => ("/hook_event_name", "/session_id", "/model"),
-            Self::Antigravity => ("/hookEventName", "/conversationId", "/modelName"),
+        let name = match self {
+            Self::ClaudeCode | Self::Codex => "/hook_event_name",
+            Self::Antigravity => "/hookEventName",
         };
-        let id = text(event, id)?;
-        let phase = self.phase(text(event, name)?, event)?;
-        let sub_agent = self.sub_agent(event);
-        (sub_agent.is_none() || self.tells_of_sub_agents(phase)).then_some(SessionEvent {
+        let event_name = text(event, name)?;
+        let phase = self.phase(event_name, event)?;
+        self.session_at(event_name, phase, event)
+    }
+
+    fn session_at(self, event_name: &str, phase: Phase, event: &Value) -> Option<SessionEvent> {
+        let id = self.session_id(event)?;
+        let sub_agent = self.sub_agent(id, event);
+        let model = match self {
+            Self::ClaudeCode | Self::Codex => "/model",
+            Self::Antigravity => "/modelName",
+        };
+        let is_own = sub_agent.is_none();
+        Some(SessionEvent {
             id: id.to_owned(),
             agent: sub_agent.unwrap_or(id).to_owned(),
+            agent_kind: self.agent_kind(event).filter(|_| !is_own),
             phase,
             directory: text(event, "/cwd")?.into(),
-            model: text(event, model).map(str::to_owned),
+            model: non_empty(event, model)
+                .filter(|_| is_own)
+                .map(str::to_owned),
+            effort: if is_own {
+                self.effort(event_name, event)
+            } else {
+                Effort::Unchanged
+            },
         })
     }
 
-    /// The sub-agent that sends the event, if it is one.
-    fn sub_agent(self, event: &Value) -> Option<&str> {
+    /// The id of the session that the event belongs to.
+    fn session_id(self, event: &Value) -> Option<&str> {
         match self {
-            Self::ClaudeCode | Self::Codex => text(event, "/agent_id"),
-            Self::Antigravity => {
-                let id = text(event, "/conversationId");
-                id.filter(|_| {
-                    text(event, "/rootConversationId").is_some_and(|root| Some(root) != id)
-                })
-            }
+            Self::ClaudeCode | Self::Codex => non_empty(event, "/session_id"),
+            Self::Antigravity => non_empty(event, "/rootConversationId")
+                .or_else(|| non_empty(event, "/conversationId")),
         }
     }
 
-    /// True if this says something about the session when a sub-agent of it sends it. Whether that works
-    /// says nothing. A question of it waits for the same user, but in Codex no event says that the user
-    /// has refused it, so it would seem to be open for ever.
-    fn tells_of_sub_agents(self, phase: Phase) -> bool {
-        self == Self::ClaudeCode && matches!(phase, Phase::Question | Phase::Step)
+    /// The sub-agent that sends the event, if it is one.
+    fn sub_agent<'a>(self, session_id: &str, event: &'a Value) -> Option<&'a str> {
+        let agent = match self {
+            Self::ClaudeCode | Self::Codex => non_empty(event, "/agent_id"),
+            Self::Antigravity => non_empty(event, "/conversationId"),
+        };
+        agent.filter(|agent| *agent != session_id)
+    }
+
+    fn agent_kind(self, event: &Value) -> Option<String> {
+        match self {
+            Self::ClaudeCode | Self::Codex => non_empty(event, "/agent_type").map(str::to_owned),
+            Self::Antigravity => None,
+        }
+    }
+
+    fn effort(self, event_name: &str, event: &Value) -> Effort {
+        match self {
+            Self::ClaudeCode => non_empty(event, "/effort/level")
+                .map_or(Effort::Unchanged, |level| Effort::Named(level.to_owned())),
+            Self::Codex if event_name == PROMPT => non_empty(event, "/transcript_path")
+                .and_then(codex_effort)
+                .unwrap_or(Effort::Unchanged),
+            Self::Codex | Self::Antigravity => Effort::Unchanged,
+        }
     }
 
     /// The tool that is called.
@@ -191,28 +258,49 @@ impl Harness {
     }
 
     fn phase(self, name: &str, event: &Value) -> Option<Phase> {
+        let is_clear = |field| text(event, field) == Some("clear");
         match (self, name) {
             // Claude Code also sends this when it has made room in the middle of its work.
-            (Self::ClaudeCode, "SessionStart") => {
-                (text(event, "/source") != Some("compact")).then_some(Phase::Opened)
+            (Self::ClaudeCode, START) => {
+                let needs_title = non_empty(event, "/session_title").is_none();
+                (text(event, "/source") != Some("compact")).then_some(Phase::Opened {
+                    is_clear: is_clear("/source"),
+                    needs_title,
+                })
             }
+            (Self::Codex, START) => Some(Phase::Opened {
+                is_clear: is_clear("/source"),
+                needs_title: false,
+            }),
             (Self::ClaudeCode | Self::Codex, PROMPT) | (Self::Antigravity, "PreInvocation") => {
                 Some(Phase::Prompt)
             }
             (Self::ClaudeCode | Self::Codex, PERMISSION) => Some(Phase::Question),
             (_, BEFORE_TOOL) => {
-                let question = self.question_tool()?;
-                (self.tool(event) == Some(question)).then_some(Phase::Question)
+                if self
+                    .question_tool()
+                    .is_some_and(|question| self.tool(event) == Some(question))
+                {
+                    return Some(Phase::Question);
+                }
+                let id = self.session_id(event)?;
+                self.sub_agent(id, event).map(|_| Phase::Step)
             }
             (Self::ClaudeCode | Self::Codex, AFTER_TOOL)
-            | (Self::ClaudeCode, "PostToolUseFailure" | "SubagentStop") => Some(Phase::Step),
+            | (Self::ClaudeCode, "PostToolUseFailure") => Some(Phase::Step),
+            (Self::ClaudeCode | Self::Codex, "SubagentStart") => Some(Phase::SubagentStart),
+            (Self::ClaudeCode | Self::Codex, "SubagentStop") => Some(Phase::SubagentStop),
             (Self::Antigravity, STOP) => Some(end_of_turn(event)),
-            (_, STOP) => Some(Phase::Stop {
-                has_sub_agent: waits_for_sub_agent(event),
+            (Self::ClaudeCode, STOP) => Some(Phase::Stop {
+                sub_agents: Some(running_sub_agents(event)),
             }),
+            (Self::Codex, STOP) => Some(Phase::Stop { sub_agents: None }),
             (Self::ClaudeCode, "StopFailure") => Some(Phase::Failed),
             (Self::ClaudeCode | Self::Codex, "Interrupt") => Some(Phase::Interrupted),
-            (Self::ClaudeCode | Self::Codex, "SessionEnd") => Some(Phase::Ended),
+            (Self::ClaudeCode, "SessionEnd") => Some(Phase::Ended {
+                is_clear: is_clear("/reason"),
+            }),
+            (Self::Codex, "SessionEnd") => Some(Phase::Ended { is_clear: false }),
             _ => None,
         }
     }
@@ -236,41 +324,63 @@ impl Harness {
         self != Self::ClaudeCode || stops <= MOST_STOPS
     }
 
-    /// The answer that tells the agent something.
-    pub fn tell(self, moment: Moment, text: &str) -> Value {
+    /// The answer that tells the agent something, or sets the title of its session.
+    pub fn answer(self, moment: Moment, text: Option<&str>, title: Option<&str>) -> Option<Value> {
+        let title = title.filter(|_| (self, moment) == (Self::ClaudeCode, Moment::Start));
+        if text.is_none() && title.is_none() {
+            return None;
+        }
         let event = match moment {
+            Moment::Start => START,
             Moment::Prompt => PROMPT,
             Moment::Command => BEFORE_TOOL,
             Moment::Stop => STOP,
         };
-        match (self, moment) {
-            (Self::Codex, Moment::Stop) => json!({ "decision": "block", "reason": text }),
-            (Self::ClaudeCode | Self::Codex, _) => json!({
-                "hookSpecificOutput": { "hookEventName": event, "additionalContext": text },
-            }),
-            (Self::Antigravity, Moment::Stop) => json!({ "decision": "continue", "reason": text }),
-            (Self::Antigravity, _) => json!({
+        Some(match (self, moment, text) {
+            (Self::Codex, Moment::Stop, Some(text)) => {
+                json!({ "decision": "block", "reason": text })
+            }
+            (Self::Antigravity, Moment::Stop, Some(text)) => {
+                json!({ "decision": "continue", "reason": text })
+            }
+            (Self::Antigravity, _, Some(text)) => json!({
                 "injectSteps": [{ "systemMessage": { "systemMessage": text } }],
             }),
-        }
+            (Self::ClaudeCode | Self::Codex, _, _) => {
+                let mut output = serde_json::Map::new();
+                output.insert("hookEventName".to_owned(), json!(event));
+                if let Some(text) = text {
+                    output.insert("additionalContext".to_owned(), json!(text));
+                }
+                if let Some(title) = title {
+                    output.insert("sessionTitle".to_owned(), json!(title));
+                }
+                json!({ "hookSpecificOutput": output })
+            }
+            (Self::Antigravity, _, None) => return None,
+        })
     }
 }
 
-/// The session goes on when the sub-agent is done. A shell command may be a server that never is.
-fn waits_for_sub_agent(event: &Value) -> bool {
+/// The sub-agents that still run in the background of a Claude Code session. A shell command may be a
+/// server that never ends, so it does not count.
+fn running_sub_agents(event: &Value) -> Vec<String> {
     let tasks = event.get("background_tasks").and_then(Value::as_array);
-    tasks.into_iter().flatten().any(|task| {
-        text(task, "/type") == Some("subagent") && text(task, "/status") == Some("running")
-    })
+    tasks
+        .into_iter()
+        .flatten()
+        .filter(|task| {
+            text(task, "/type") == Some("subagent") && text(task, "/status") == Some("running")
+        })
+        .filter_map(|task| non_empty(task, "/id").map(str::to_owned))
+        .collect()
 }
 
 /// Antigravity sends the same event when the agent is done, when its turn failed or reached a limit,
 /// and when the user has cancelled it.
 fn end_of_turn(event: &Value) -> Phase {
     match text(event, "/terminationReason") {
-        None | Some("NO_TOOL_CALL") => Phase::Stop {
-            has_sub_agent: false,
-        },
+        None | Some("NO_TOOL_CALL") => Phase::Stop { sub_agents: None },
         Some("USER_CANCELED") => Phase::Interrupted,
         Some(_) => Phase::Failed,
     }
@@ -280,11 +390,15 @@ fn text<'a>(event: &'a Value, pointer: &str) -> Option<&'a str> {
     event.pointer(pointer)?.as_str()
 }
 
+fn non_empty<'a>(event: &'a Value, pointer: &str) -> Option<&'a str> {
+    text(event, pointer).filter(|value| !value.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::BEFORE_TOOL;
+    use super::{BEFORE_TOOL, Moment};
     use crate::Harness;
 
     #[test]
@@ -296,5 +410,34 @@ mod tests {
                 assert!(phase.is_some(), "{harness:?}: {event}");
             }
         }
+    }
+
+    #[test]
+    fn claude_code_takes_a_title_alone_or_beside_a_text() {
+        let alone = Harness::ClaudeCode.answer(Moment::Start, None, Some("strorbel-04"));
+        assert_eq!(
+            alone,
+            Some(json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "sessionTitle": "strorbel-04",
+                }
+            }))
+        );
+        let both = Harness::ClaudeCode.answer(Moment::Start, Some("hello"), Some("strorbel-04"));
+        assert_eq!(
+            both,
+            Some(json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": "hello",
+                    "sessionTitle": "strorbel-04",
+                }
+            }))
+        );
+        assert_eq!(
+            Harness::Codex.answer(Moment::Start, None, Some("strorbel-04")),
+            None
+        );
     }
 }

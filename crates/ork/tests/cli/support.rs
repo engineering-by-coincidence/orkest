@@ -132,6 +132,11 @@ pub(crate) struct Invocation {
 }
 
 impl Invocation {
+    pub(crate) fn in_dir(mut self, directory: &Path) -> Self {
+        self.command.current_dir(directory);
+        self
+    }
+
     pub(crate) fn env(mut self, name: &str, value: impl AsRef<OsStr>) -> Self {
         self.command.env(name, value);
         self
