@@ -40,10 +40,12 @@ impl<'a> Places<'a> {
     }
 
     fn servers(&self, harness: Harness, home: &Path) -> PathBuf {
-        let is_usual = self.usual(harness).as_deref() == Some(home);
+        // Claude Code has the file beside its usual home, but inside any other. It is inside that one too
+        // when the variable names it.
+        let is_beside =
+            self.usual(harness).as_deref() == Some(home) && self.claude_home != Some(home);
         match (harness, self.user_home) {
-            // Claude Code has this one beside its usual home, but inside any other.
-            (Harness::ClaudeCode, Some(user_home)) if is_usual => user_home.join(".claude.json"),
+            (Harness::ClaudeCode, Some(user_home)) if is_beside => user_home.join(".claude.json"),
             (Harness::ClaudeCode, _) => home.join(".claude.json"),
             (Harness::Codex, _) => home.join("config.toml"),
             (Harness::Antigravity, _) => home.join("mcp_config.json"),
@@ -81,6 +83,8 @@ pub enum Task {
 pub struct Programs<'a> {
     /// The one that a harness is to call.
     pub ork: &'a Path,
+    /// The variables that ork reads as a server. Codex has to be told to pass them on.
+    pub variables: &'a [&'a str],
     /// Codex answers for its hooks and edits its servers itself.
     pub codex: Option<&'a Path>,
 }
@@ -153,7 +157,8 @@ impl Installation {
     ) -> Result<Outcome, SetupError> {
         if (self.harness, part) == (Harness::Codex, Part::Server) {
             let codex = programs.codex.ok_or(SetupError::NoCodex)?;
-            let outcome = servers::in_codex(codex, &self.home, task, programs.ork);
+            let Programs { ork, variables, .. } = programs;
+            let outcome = servers::in_codex(codex, &self.home, task, ork, variables);
             return outcome.map_err(SetupError::Codex);
         }
         let path = self.file(part);

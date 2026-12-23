@@ -73,13 +73,17 @@ pub(crate) fn in_codex(
     home: &Path,
     task: Task,
     ork: &Path,
+    variables: &[&str],
 ) -> std::result::Result<Outcome, CallError> {
     let mut codex = AppServer::start(Command::new(codex).env("CODEX_HOME", home))?;
     let settings = codex.ask("config/read", &json!({}))?;
     let server = |name: &str| settings.pointer(&format!("/config/mcp_servers/{name}"));
     let own = server(NAME);
     let (command, arguments) = (ork.to_string_lossy(), json!(arguments(Harness::Codex)));
-    let is_right = own.is_some_and(|own| own["command"] == *command && own["args"] == arguments);
+    let variables = passed_on(own, variables);
+    let is_right = own.is_some_and(|own| {
+        own["command"] == *command && own["args"] == arguments && own["env_vars"] == variables
+    });
     let is_current = is_right && server(PREVIOUS).is_none();
     let (state, edits) = match task {
         Task::Install if !is_current => {
@@ -87,6 +91,7 @@ pub(crate) fn in_codex(
                 edit(PREVIOUS, &Value::Null),
                 edit(&format!("{NAME}.command"), &json!(command)),
                 edit(&format!("{NAME}.args"), &arguments),
+                edit(&format!("{NAME}.env_vars"), &variables),
             ];
             (State::Installed, edits)
         }
@@ -106,6 +111,18 @@ pub(crate) fn in_codex(
         has_changed,
         obstacle: is_off.then_some(Obstacle::Off),
     })
+}
+
+/// The names of the variables that Codex is to pass on: those that the user has listed, and these.
+fn passed_on(own: Option<&Value>, variables: &[&str]) -> Value {
+    let listed = own.and_then(|own| own["env_vars"].as_array());
+    let mut names = listed.cloned().unwrap_or_default();
+    for name in variables.iter().map(|name| json!(name)) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Value::Array(names)
 }
 
 /// A change to the settings of a server, for Codex. Without a value it takes them out.

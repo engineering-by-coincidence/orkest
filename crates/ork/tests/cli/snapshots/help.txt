@@ -1,3 +1,4 @@
+$ ork --help
 Coordinates coding agents from several vendors on one codebase
 
 Usage: ork [OPTIONS] <COMMAND>
@@ -10,13 +11,269 @@ Commands:
   mail     Send mail to other sessions, and read theirs
   mcp      Serve presence and mail as MCP tools. Harnesses start this; people do not
   models   List the models that each CLI on this machine offers, by their exact names
-  paths    Show where ork keeps its state
+  paths    Show where this program keeps its state
   run      Hand a task to another model, which works here by itself
   setup    Install the hooks and the MCP server in every harness on this machine
   status   Show which sessions are open, what others do for them, and who is inside the gate
   help     Print this message or the help of the given subcommand(s)
 
 Options:
-      --json     Print the report as JSON
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork consult --help
+Ask another model, which can read here but change nothing
+
+Usage: ork consult [OPTIONS] <TEXT>...
+
+Arguments:
+  <TEXT>...  What to tell it. A "-" at the end adds what comes on standard input
+
+Options:
+      --harness <HARNESS>  The one to ask: claude-code, codex, antigravity, opencode or kiro
+      --json               Print the report as JSON, if the command has one
+      --model <MODEL>      The model, by a name that the command `models` lists
+      --effort <EFFORT>    How hard the model thinks, if it can be told
+      --after <NUMBER>     Go on with an earlier one, by its number. The harness, model, effort and directory stay the same, so leave them out
+      --in <DIRECTORY>     Where it works, if not in this directory
+      --limit <TIME>       Stop it after this time, such as 90s, 45m or 2h [default: 1h]
+  -h, --help               Print help
+  -V, --version            Print version
+
+$ ork focus --help
+Say what this session is doing, for the other agents
+
+Usage: ork focus [OPTIONS] <TEXT>...
+
+Arguments:
+  <TEXT>...  A few words. An empty text takes them away
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork gate --help
+Run a heavy command when no other one is running
+
+Usage: ork gate [OPTIONS] -- <COMMAND>...
+
+Arguments:
+  <COMMAND>...  The command and its arguments
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork hook --help
+Answer a harness hook. Harnesses call this; people do not
+
+Usage: ork hook [OPTIONS] <HARNESS>
+
+Arguments:
+  <HARNESS>  The harness that calls: claude-code, codex or antigravity
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork mail --help
+Send mail to other sessions, and read theirs
+
+Usage: ork mail [OPTIONS] <COMMAND>
+
+Commands:
+  ack   Mark messages as read, so that no hook shows them again
+  read  Show the messages that this session has not read
+  send  Send a message
+  wait  Wait until there is a message, and show it
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork mail ack --help
+Mark messages as read, so that no hook shows them again
+
+Usage: ork mail ack [OPTIONS] <IDS>...
+
+Arguments:
+  <IDS>...  The ids that the messages came with
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork mail read --help
+Show the messages that this session has not read
+
+Usage: ork mail read [OPTIONS]
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork mail send --help
+Send a message
+
+Usage: ork mail send [OPTIONS] <TO> <TEXT>...
+
+Arguments:
+  <TO>       The name of a session, or "project" for every other one in this project
+  <TEXT>...  The message, or "-" to take it from standard input
+
+Options:
+      --json     Print the report as JSON, if the command has one
+      --quiet    Only for news that can wait: an idle agent does not wake up for it. Never for an answer
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork mail wait --help
+Wait until there is a message, and show it
+
+Usage: ork mail wait [OPTIONS]
+
+Options:
+      --for <SECONDS>  How long to wait at most [default: 60]
+      --json           Print the report as JSON, if the command has one
+  -h, --help           Print help
+  -V, --version        Print version
+
+$ ork mcp --help
+Serve presence and mail as MCP tools. Harnesses start this; people do not
+
+Usage: ork mcp [OPTIONS] <HARNESS>
+
+Arguments:
+  <HARNESS>  The harness that starts it: claude-code, codex or antigravity
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork models --help
+List the models that each CLI on this machine offers, by their exact names
+
+Usage: ork models [OPTIONS] [HARNESS]
+
+Arguments:
+  [HARNESS]  Ask only this one: claude-code, codex, antigravity, opencode or kiro
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork paths --help
+Show where this program keeps its state
+
+Usage: ork paths [OPTIONS]
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork run --help
+Hand a task to another model, which works here by itself.
+
+It can take long, so let this run in the background. What the CLI of the worker refuses when nobody can be asked is not done.
+
+Usage: ork run [OPTIONS] <TEXT>...
+       ork run <COMMAND>
+
+Commands:
+  follow  Show what a worker does, until it has ended
+  steer   Interrupt a worker to tell it something. It remembers everything, and goes on
+  help    Print this message or the help of the given subcommand(s)
+
+Arguments:
+  <TEXT>...
+          What to tell it. A "-" at the end adds what comes on standard input
+
+Options:
+      --json
+          Print the report as JSON, if the command has one
+
+      --harness <HARNESS>
+          The one to ask: claude-code, codex, antigravity, opencode or kiro
+
+      --model <MODEL>
+          The model, by a name that the command `models` lists
+
+      --effort <EFFORT>
+          How hard the model thinks, if it can be told
+
+      --after <NUMBER>
+          Go on with an earlier one, by its number. The harness, model, effort and directory stay the same, so leave them out
+
+      --in <DIRECTORY>
+          Where it works, if not in this directory
+
+      --limit <TIME>
+          Stop it after this time, such as 90s, 45m or 2h
+
+          [default: 1h]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+$ ork run follow --help
+Show what a worker does, until it has ended
+
+Usage: ork run follow [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The number of the run
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork run steer --help
+Interrupt a worker to tell it something. It remembers everything, and goes on
+
+Usage: ork run steer [OPTIONS] <ID> <TEXT>...
+
+Arguments:
+  <ID>       The number of the run
+  <TEXT>...  What to tell it. A "-" at the end adds what comes on standard input
+
+Options:
+      --json     Print the report as JSON, if the command has one
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork setup --help
+Install the hooks and the MCP server in every harness on this machine
+
+Usage: ork setup [OPTIONS]
+
+Options:
+      --check    Change nothing, and fail if a part is missing or will not work
+      --json     Print the report as JSON, if the command has one
+      --remove   Take them out again
+  -h, --help     Print help
+  -V, --version  Print version
+
+$ ork status --help
+Show which sessions are open, what others do for them, and who is inside the gate
+
+Usage: ork status [OPTIONS]
+
+Options:
+      --json     Print the report as JSON, if the command has one
   -h, --help     Print help
   -V, --version  Print version

@@ -15,7 +15,7 @@ const MAX_COMMANDS: usize = 12;
 #[derive(Debug, Parser)]
 #[command(name = "ork", version, propagate_version = true)]
 pub(crate) struct Cli {
-    /// Print the report as JSON.
+    /// Print the report as JSON, if the command has one.
     #[arg(long, global = true)]
     pub(crate) json: bool,
 
@@ -62,7 +62,7 @@ pub(crate) enum Command {
         #[arg(value_parser = worker)]
         harness: Option<Worker>,
     },
-    /// Show where ork keeps its state.
+    /// Show where this program keeps its state.
     Paths,
     /// Hand a task to another model, which works here by itself.
     ///
@@ -94,7 +94,7 @@ pub(crate) struct Request {
     /// The one to ask: claude-code, codex, antigravity, opencode or kiro.
     #[arg(long, value_parser = worker, required_unless_present = "after")]
     pub(crate) harness: Option<Worker>,
-    /// The model, by a name that `ork models` lists.
+    /// The model, by a name that the command `models` lists.
     #[arg(long, required_unless_present = "after")]
     pub(crate) model: Option<String>,
     /// How hard the model thinks, if it can be told.

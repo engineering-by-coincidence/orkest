@@ -5,6 +5,7 @@ use std::fs;
 use serde_json::{Value, json};
 
 use super::Machine;
+use crate::harness::prompt;
 
 #[test]
 fn every_harness_gets_a_server_that_answers() {
@@ -18,7 +19,8 @@ fn every_harness_gets_a_server_that_answers() {
     assert_eq!(machine.json(".claude-work/.claude.json"), claude);
     let antigravity = json!({ "mcpServers": { "ork": server("antigravity") } });
     assert_eq!(machine.json(".gemini/config/mcp_config.json"), antigravity);
-    let codex = json!({ "ork": server("codex") });
+    let mut codex = json!({ "ork": server("codex") });
+    codex["ork"]["env_vars"] = json!(["ORK_HOME", "ORK_RUN"]);
     assert_eq!(machine.json(".codex/servers.json"), codex);
 
     let ork = machine.ork.to_str().unwrap();
@@ -80,11 +82,90 @@ fn a_server_that_starts_another_ork_is_out_of_date() {
 
     assert_eq!(machine.setup(&[]).code, Some(0));
     assert_eq!(machine.setup(&["--check"]).code, Some(0));
+    let server =
+        |harness: &str| json!({ "command": machine.ork, "timeout": 9, "args": ["mcp", harness] });
     let claude = &machine.json(".claude.json")["mcpServers"]["ork"];
-    let codex = &machine.json(".codex/servers.json")["ork"];
-    for (own, harness) in [(claude, "claude-code"), (codex, "codex")] {
-        let expected = json!({ "command": machine.ork, "timeout": 9, "args": ["mcp", harness] });
-        assert_eq!(own, &expected);
+    assert_eq!(claude, &server("claude-code"));
+    let mut codex = server("codex");
+    codex["env_vars"] = json!(["ORK_HOME", "ORK_RUN"]);
+    assert_eq!(machine.json(".codex/servers.json")["ork"], codex);
+}
+
+#[test]
+fn an_entry_for_codex_names_the_variables_that_the_server_reads() {
+    let machine = Machine::new();
+    assert_eq!(machine.setup(&[]).code, Some(0));
+    let mut servers = machine.json(".codex/servers.json");
+    let mixed = json!(["ORK_RUN", "TOKEN", "ORK_HOME"]);
+    for (names, code, after) in [
+        (json!(null), 1, json!(["ORK_HOME", "ORK_RUN"])),
+        (json!(["ORK_RUN"]), 1, json!(["ORK_RUN", "ORK_HOME"])),
+        (json!(["TOKEN"]), 1, json!(["TOKEN", "ORK_HOME", "ORK_RUN"])),
+        // The user may have added others.
+        (mixed.clone(), 0, mixed),
+    ] {
+        servers["ork"]["env_vars"] = names;
+        machine.write(".codex/servers.json", &servers.to_string());
+        let check = machine.setup(&["--check"]);
+        assert_eq!(check.code, Some(code), "{after}: {}", check.stdout);
+        let outdated = check.stdout.matches("server  out of date").count();
+        assert_eq!(outdated, usize::from(code == 1), "{after}");
+        assert_eq!(machine.setup(&[]).code, Some(0));
+        servers["ork"]["env_vars"] = after;
+        assert_eq!(machine.json(".codex/servers.json"), servers);
+    }
+}
+
+#[test]
+fn the_server_in_codex_knows_its_home_and_whether_it_is_for_a_worker() {
+    let machine = Machine::new();
+    assert_eq!(machine.setup(&[]).code, Some(0));
+    let servers = machine.json(".codex/servers.json");
+    // A server gets a variable that is set for Codex only if its entry names it.
+    let ask = |variable: &str, value: &str, request: &Value| {
+        let names = servers["ork"]["env_vars"].as_array();
+        let mut server = machine.sandbox.prepare(&["mcp", "codex"]);
+        if names.is_some_and(|names| names.contains(&json!(variable))) {
+            server = server.env(variable, value);
+        }
+        server.input(&format!("{request}\n")).run().stdout
+    };
+    let list = json!({ "id": 1, "method": "tools/list" });
+    let (session, worker) = (ask("OTHER", "1", &list), ask("ORK_RUN", "1", &list));
+    assert!(session.contains("mail_send"), "{session}");
+    assert!(worker.contains(r#""tools":[]"#), "{worker}");
+
+    let home = machine.path("state").display().to_string();
+    let hook = machine.sandbox.prepare(&["hook", "codex"]);
+    let event = prompt("codex", "own", "/").to_string();
+    let hook = hook.env("ORK_HOME", &home).input(&event).run();
+    assert_eq!(hook.code, Some(0), "{}", hook.stderr);
+    let call = json!({ "name": "status", "arguments": {} });
+    let status = json!({ "id": 1, "method": "tools/call", "params": call });
+    let status = ask("ORK_HOME", &home, &status);
+    assert!(status.contains("  working "), "{status}");
+}
+
+#[test]
+fn the_usual_home_has_its_servers_inside_when_the_variable_names_it() {
+    let machine = Machine::new();
+    assert_eq!(machine.setup(&[]).code, Some(0));
+    let beside = machine.read(".claude.json");
+    let before = r#"{ "startups": 12, "mcpServers": { "peer-mailbox": {} } }"#;
+    let server = json!({ "command": machine.ork, "args": ["mcp", "claude-code"] });
+    let after = json!({ "startups": 12, "mcpServers": { "ork": server } });
+    for end in ["", "/"] {
+        machine.write(".claude/.claude.json", before);
+        let home = machine.path(".claude").display().to_string() + end;
+        let setup = |arguments: &[&str]| {
+            let setup = machine.prepare(arguments);
+            setup.env("CLAUDE_CONFIG_DIR", &home).run().code
+        };
+        assert_eq!(setup(&["--check"]), Some(1), "{home}");
+        assert_eq!(setup(&[]), Some(0), "{home}");
+        assert_eq!(setup(&["--check"]), Some(0), "{home}");
+        assert_eq!(machine.json(".claude/.claude.json"), after, "{home}");
+        assert_eq!(machine.read(".claude.json"), beside, "{home}");
     }
 }
 
