@@ -207,6 +207,8 @@ fn is_ours(harness: Harness, command: &str, own: &str) -> bool {
 
 /// True for the hook of the previous tool that does something which ork does now.
 fn is_previous(command: &str) -> bool {
+    // Its path can be in quotes.
+    let command = command.replace("' ", " ");
     PREVIOUS.iter().any(|part| command.contains(part))
 }
 
@@ -260,6 +262,7 @@ mod tests {
     #[test]
     fn a_hook_goes_where_the_one_it_replaces_was() {
         let previous = group("/cache/ork-fast gate-hook --harness codex");
+        let quoted = group("'/my cache/ork-fast' gate-hook --harness codex");
         let (other, ours) = (group("other"), group(COMMAND));
         let renamed = group("/old/ork hook codex");
         let empty = json!({ "hooks": [] });
@@ -272,6 +275,7 @@ mod tests {
             (vec![&previous, &other], vec![&empty, &other, &ours]),
             (vec![&previous, &ours], vec![&empty, &ours]),
             (vec![&previous], vec![&ours]),
+            (vec![&quoted], vec![&ours]),
         ] {
             let before: Vec<_> = before.into_iter().cloned().collect();
             let result = groups(install, Codex, &before);

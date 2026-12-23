@@ -35,6 +35,10 @@ ork2 setup --check    # say whether every part is there and works
 ork2 setup --remove   # take them out again
 ```
 
+The `setup` commands cover `~/.claude` and every `~/.claude-*` that Claude Code has used, `~/.codex` and
+`~/.gemini/config`. When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a home elsewhere, each of them
+covers that one as well.
+
 The name is `ork2` until this replaces the previous `ork`. `ork2 setup` takes out what that tool had for
 the same jobs: its gate, its mailbox hooks and its server `peer-mailbox`.
 

@@ -130,6 +130,9 @@ text into the queue of an open session. That took 0.04 seconds.
   the setting out. It writes all of them in one step, which took 0.04 seconds. Comments and other
   settings stay as they are, and a link stays a link. It refuses a file that it cannot read, and a
   result that makes no sense. `config/read` returns what the file holds.
+- A server gets only a few of the variables that are set for Codex, such as `HOME` and `PATH`. It gets
+  others if the list `env_vars` in its entry names them. `codex exec` starts its servers itself, so they
+  have its values also while the shared app server runs. A name that is not set does no harm.
 - An agent finds them under `mcp__NAME`, with the server's `instructions` as the description.
 - A tool whose annotations say that it is neither destructive nor open to the world ran without a
   question to the user, also when they said that it is not read-only.
@@ -152,6 +155,9 @@ sandbox: with that mode set, one could write to a directory that a command could
   trusted it again.
 - `ork setup` puts its hook where the one it replaces was, and leaves an empty group when it takes
   one out that others follow.
+- **`ork setup` names `ORK_HOME` and `ORK_RUN` in `env_vars`.** Without them the server would look for
+  its files in the usual place, and take a worker for a session. `codex doctor` warns that they are not
+  set. Leave them so: with `ORK_RUN` set, every session would count as a worker.
 - **A session is gone** after its `SessionEnd`, or when the app server has ended. An update of Codex
   takes every session off the list until its next prompt. Mail from before waits for it, and nobody
   can send it more until then.

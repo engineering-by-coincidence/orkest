@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::support::{Run, Sandbox};
+use crate::support::{Invocation, Run, Sandbox};
 
 /// Another program's hook, which must stay as it is.
 const OTHER: &str = r#"{ "matcher": "*", "hooks": [{ "type": "command", "command": "other" }] }"#;
@@ -100,11 +100,16 @@ impl Machine {
     }
 
     fn setup(&self, arguments: &[&str]) -> Run {
-        let arguments = [&["setup"], arguments].concat();
-        let ork = self.ork.to_str().expect("the path is UTF-8");
-        let run = self.sandbox.program(ork, &arguments).run();
+        let run = self.prepare(arguments).run();
         self.edit_servers();
         run
+    }
+
+    /// The command before it runs, for a test that sets a variable.
+    fn prepare(&self, arguments: &[&str]) -> Invocation {
+        let arguments = [&["setup"], arguments].concat();
+        let ork = self.ork.to_str().expect("the path is UTF-8");
+        self.sandbox.program(ork, &arguments)
     }
 
     /// Changes the servers of Codex in the way that it was asked for, if it was.

@@ -49,6 +49,7 @@ pub(crate) fn run(task: Task, environment: &Environment) -> Result<Report, Error
     let codex = environment.find("codex");
     let programs = Programs {
         ork: &program,
+        variables: &[ork_home::VARIABLE, ork_delegation::VARIABLE],
         codex: codex.as_deref(),
     };
     let parts: Vec<_> = installations
