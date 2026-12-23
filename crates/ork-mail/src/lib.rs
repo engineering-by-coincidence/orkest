@@ -32,6 +32,10 @@ const BURST_TIME: Duration = Duration::from_mins(10);
 /// The messages that were read, inside a mailbox.
 const READ: &str = "read";
 
+/// Beside the mailboxes: the messages of which their recipients do not know yet. Each is an empty file
+/// that is called after the mailbox and the message.
+const UNTOLD: &str = "untold";
+
 /// The mailboxes of one ork home.
 pub struct Mail {
     directory: PathBuf,
@@ -142,6 +146,26 @@ impl Mail {
     /// True as long as nobody has read the message.
     pub fn is_unread(&self, mailbox: &str, id: &str) -> bool {
         self.directory.join(mailbox).join(file(id)).exists()
+    }
+
+    /// Leaves it to another program to tell a session about a message.
+    pub fn leave(&self, mailbox: &str, id: &str) -> io::Result<()> {
+        let untold = self.directory.join(UNTOLD);
+        ork_home::create_private(&untold)?;
+        fs::write(untold.join(format!("{mailbox}.{id}")), "")
+    }
+
+    /// Takes over what other programs have left, one after the other: a mailbox, and a message in it
+    /// that nobody has read.
+    pub fn take_over(&self) -> impl Iterator<Item = (String, Message)> {
+        let untold = entries(&self.directory.join(UNTOLD)).into_iter();
+        untold.filter_map(|path| {
+            // Of several that try, only one can.
+            fs::remove_file(&path).ok()?;
+            let (mailbox, id) = path.file_name()?.to_str()?.split_once('.')?;
+            let message = fs::read(self.directory.join(mailbox).join(file(id))).ok()?;
+            Some((mailbox.to_owned(), serde_json::from_slice(&message).ok()?))
+        })
     }
 
     /// Moves a message to those that were read. False when it was not there.

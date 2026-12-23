@@ -141,7 +141,9 @@ Antigravity can run an agent's commands in a sandbox, and did so in these runs. 
 
 - can change files in the workspace, in the temporary directories and in `~/.cache`;
 - can read the directories of common tools, such as `~/.local/bin`;
-- can read nothing else in the user's home, and for most of it `stat` fails too.
+- can read nothing else in the user's home, and for most of it `stat` fails too;
+- reaches no socket and no port of another program, not even the one of its own session, so
+  `agy agentapi` fails there.
 
 A lock on a file in `~/.cache` counts on both sides of the sandbox. A command there can ask with
 `kill(pid, 0)` whether a process exists, also one that it may not signal.
@@ -157,6 +159,8 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
 - **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the address
   and the token. So the first prompt comes with the request to run one, which a small model may
   ignore. Texts for an agent name the commands here, although it has the tools as well.
+- **A command in the sandbox wakes nobody.** It leaves that to the next hook, which runs outside of the
+  sandbox. Here that is `PreInvocation`, right after the command.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,
   `"decision": "allow"` also skips the question to the user.
 

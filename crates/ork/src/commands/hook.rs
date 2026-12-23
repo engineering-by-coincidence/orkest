@@ -10,7 +10,7 @@ use ork_mail::{Mail, Message};
 use ork_sessions::{Session, Sessions, Sighting, State};
 use serde_json::Value;
 
-use crate::commands::{home, note_route};
+use crate::commands::{home, mail, note_route};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::texts::{self, Access};
@@ -27,8 +27,9 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<
             let reader = command.reader.filter(|_| !environment.is_worker);
             let letters = reader.map(|id| {
                 let mailbox = ork_sessions::key(harness.name(), &id);
-                let access = Access::of(harness, program);
-                letters(&home(environment)?, &mailbox, access, |_| true)
+                let home = home(environment)?;
+                mail::catch_up(&home, &mailbox, environment);
+                letters(&home, &mailbox, Access::of(harness, program), |_| true)
             });
             (Moment::Command, letters.transpose()?.flatten())
         }
@@ -72,6 +73,7 @@ fn handle(
     match event.phase {
         Phase::Prompt => {
             let recorded = record(State::Working)?;
+            mail::catch_up(&home, &mailbox, environment);
             let newcomer = recorded.has_started.then_some(recorded.session);
             let welcome = newcomer.map(|own| welcome(&own, &sessions, access));
             let letters = letters(&home, &mailbox, access, |_| true)?;
@@ -88,6 +90,7 @@ fn handle(
             } else {
                 State::Idle
             })?;
+            mail::catch_up(&home, &mailbox, environment);
             let letters = letters(&home, &mailbox, access, |message| !message.is_quiet)?;
             if letters.is_some() {
                 let _ = record(State::Working);

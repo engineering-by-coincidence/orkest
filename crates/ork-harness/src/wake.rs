@@ -46,9 +46,22 @@ pub struct Notice<'a> {
 /// Why a session was not woken.
 #[derive(Debug)]
 pub enum WakeError {
+    /// A newer version of ork may know it.
+    NoHarness,
     /// Nobody has said how to reach it.
     NoRoute(Harness),
     Call(CallError),
+}
+
+impl WakeError {
+    /// True when another program could not wake the session either. A command of an agent can run in a
+    /// sandbox, where it reaches nobody.
+    pub fn is_final(&self) -> bool {
+        matches!(
+            self,
+            Self::NoHarness | Self::NoRoute(Harness::ClaudeCode | Harness::Antigravity)
+        )
+    }
 }
 
 impl From<CallError> for WakeError {
@@ -112,6 +125,7 @@ fn post(socket: &Path, notice: &Notice<'_>) -> io::Result<()> {
 impl fmt::Display for WakeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NoHarness => formatter.write_str("this version does not know its harness"),
             Self::NoRoute(Harness::ClaudeCode) => {
                 formatter.write_str("its hooks have not said where it takes messages")
             }
