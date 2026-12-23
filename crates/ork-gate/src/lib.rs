@@ -1,7 +1,7 @@
 //! One heavy command at a time, across every session on the machine.
 //!
-//! The gate is a lock on one file. The operating system releases it when its holder exits, so a
-//! crash cannot leave the gate shut.
+//! The gate is a lock on one file. The operating system releases it when nobody holds it any more,
+//! so a crash cannot leave the gate shut.
 
 mod kind;
 mod logs;
@@ -13,6 +13,7 @@ use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 
 use ork_home::{at, create_private};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,22 @@ use serde::{Deserialize, Serialize};
 pub use crate::kind::{Kind, heavy, kind};
 pub use crate::logs::Log;
 pub use crate::run::{Streams, run};
+
+/// Runs beside the command and shares the lock, so that the gate stays shut until the command has
+/// ended, even if this process is killed. Ctrl-C reaches all three, so this ignores it, and the
+/// command gets three seconds to end by itself.
+const WATCH: &str = r#"
+trap '' HUP INT QUIT TERM
+read -r _
+tenths=0
+while /bin/sleep 0.1 && kill -0 "$0" && [ $tenths -lt 90 ]; do
+    tenths=$((tenths + 1))
+    case $tenths in
+        30) kill -TERM "$0" ;;
+        80) kill -KILL "$0" ;;
+    esac
+done
+"#;
 
 /// The gate of one ork home.
 pub struct Gate {
@@ -49,9 +66,11 @@ pub struct Inside {
     pub holder: Option<Holder>,
 }
 
-/// The right to run a heavy command. It ends when this value is dropped or the process exits.
+/// The right to run a heavy command. It ends when this value is dropped, or with the command if this
+/// process is killed.
 pub struct Turn {
     lock: File,
+    watch: Option<Child>,
 }
 
 impl Gate {
@@ -80,7 +99,7 @@ impl Gate {
         }
         // The turn does not depend on this. Without it, those who wait see no name.
         let _ = sign(&mut lock, holder);
-        Ok(Turn { lock })
+        Ok(Turn { lock, watch: None })
     }
 
     /// Looks who is inside, without waiting for a turn.
@@ -130,10 +149,32 @@ impl Gate {
     }
 }
 
+impl Turn {
+    /// Keeps the gate shut until this command has ended. The command itself does not get the lock,
+    /// because something that it leaves in the background would keep it.
+    fn watch(&mut self, command: &Child) {
+        let start = |lock: File| {
+            Command::new("/bin/sh")
+                .args(["-c", WATCH, &command.id().to_string()])
+                .stdin(Stdio::piped())
+                .stdout(lock)
+                .stderr(Stdio::null())
+                .spawn()
+        };
+        // If this fails, the command runs all the same.
+        self.watch = self.lock.try_clone().and_then(start).ok();
+    }
+}
+
 impl Drop for Turn {
     fn drop(&mut self) {
         // The next holder writes its own entry; this only keeps a stale one from being shown.
         let _ = self.lock.set_len(0);
+        // This releases it for the one that watches too, so nobody has to wait for that.
+        let _ = self.lock.unlock();
+        if let Some(watch) = &mut self.watch {
+            let _ = watch.kill().and_then(|()| watch.wait());
+        }
     }
 }
 
