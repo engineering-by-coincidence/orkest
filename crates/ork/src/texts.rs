@@ -17,6 +17,10 @@ const ORIGIN: &str = "\
 /// What may help an agent that a program of another harness does not answer.
 pub(crate) const OUTSIDE: &str = "If that is not so outside of a sandbox, run this command there.";
 
+/// How many others an agent is told about that begins to work. A harness shows only the start of a long
+/// text, and the end of this one says what to do.
+const MOST_OTHERS: usize = 20;
+
 /// How an agent calls ork.
 #[derive(Clone, Copy)]
 pub(crate) enum Access<'a> {
@@ -94,16 +98,23 @@ pub(crate) fn welcome(own: &Session, others: &[Session], access: Access<'_>) -> 
     } else {
         ""
     };
-    let others = others.iter().map(|other| {
+    let shown = others.iter().take(MOST_OTHERS).map(|other| {
         let focus = other.focus.as_ref();
         let focus = focus.map_or_else(String::new, |focus| format!(": {focus}"));
         let (activity, _) = other.activity();
         format!("- {} ({}, {activity}){focus}\n", other.name, other.harness)
     });
+    let rest = match others.len().saturating_sub(MOST_OTHERS) {
+        0 => String::new(),
+        count => format!(
+            "- {count} more: see {}\n",
+            access.describe("status", "status")
+        ),
+    };
     format!(
-        "Other agent sessions are open in this worktree:\n{}{} Before you change what one of them \
-         works on, ask it with {}. An answer reaches you by itself.{hint}",
-        others.collect::<String>(),
+        "Other agent sessions are open in this worktree:\n{}{rest}{} Before you change what one of \
+         them works on, ask it with {}. An answer reaches you by itself.{hint}",
+        shown.collect::<String>(),
         request(own, access),
         access.send("<name>")
     )

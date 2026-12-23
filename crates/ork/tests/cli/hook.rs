@@ -124,8 +124,11 @@ fn the_gate_is_ready_again_after_its_directory_was_cleared() {
     let silent = (Some(0), String::new());
     assert_eq!(hook(&sandbox.path("home")), silent);
     assert!(sandbox.path("home/gate/lock").is_file());
-    // Nothing can be created inside a file.
-    assert_eq!(hook(&sandbox.path("home/gate/lock")), silent);
+    // Nothing can be created inside a file, and no mail is in there. The command runs all the same.
+    let (code, text) = hook(&sandbox.path("home/gate/lock"));
+    assert_eq!(code, Some(1));
+    let start = "error: could not open the mailbox: ";
+    assert!(text.starts_with(start), "{text}");
 }
 
 #[test]

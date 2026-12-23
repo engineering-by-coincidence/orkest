@@ -2,6 +2,7 @@
 
 mod limits;
 
+use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -132,6 +133,12 @@ fn an_agent_that_asks_its_user_gets_a_message_when_it_goes_on() {
     assert_eq!(sent, expected);
     let text = send(&sandbox, "claude-code", &command("claude-code", TO, "ls")).unwrap();
     assert!(text.contains("\n> stop\n"), "{text}");
+
+    // Now a sub-agent asks, and the agent itself has nothing to do.
+    send(&sandbox, "claude-code", &stop("claude-code", TO));
+    let question = event("PermissionRequest", TO, json!({ "agent_id": "a1" }));
+    send(&sandbox, "claude-code", &question);
+    assert_eq!(mail(&sandbox, &[&to, "wait"]).stdout, expected);
 }
 
 #[test]
@@ -261,6 +268,16 @@ fn mail_waits_for_a_session_that_is_closed_and_resumed() {
 }
 
 #[test]
+fn a_mailbox_that_cannot_be_read_is_not_empty() {
+    let sandbox = two("claude-code");
+    fs::write(sandbox.ork_home().join("mail"), "").unwrap();
+    let run = agent(&sandbox, "claude-code", TO, &["mail", "read"]).run();
+    assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""));
+    let start = "error: could not open the mailbox: ";
+    assert!(run.stderr.starts_with(start), "{}", run.stderr);
+}
+
+#[test]
 fn waiting_ends_with_a_message_or_when_the_time_is_over() {
     let sandbox = two("claude-code");
     let wait = |seconds: &str| {
@@ -357,8 +374,8 @@ fn a_message_can_come_from_standard_input() {
     for (text, problem) in [
         (" \n".to_owned(), "it is empty"),
         (
-            "x".repeat(6001),
-            "it has 6001 bytes, and 6000 fit; put it into a file and send the path",
+            "x".repeat(5999),
+            "its reader would get 6001 bytes, and 6000 fit; put it into a file and send the path",
         ),
     ] {
         let error = format!("error: could not send the message: {problem}\n");

@@ -345,9 +345,10 @@ impl Session {
         }
     }
 
-    /// True when its own agent cannot go on before its user answers.
+    /// True when it only goes on once its user has answered: its own agent, or one of its sub-agents
+    /// while there is nothing else to do.
     pub fn is_asking(&self) -> bool {
-        self.asking.contains_key(&self.id)
+        self.asking.contains_key(&self.id) || (self.state == State::Idle && !self.asking.is_empty())
     }
 
     fn is_open(&self, now: u64) -> bool {

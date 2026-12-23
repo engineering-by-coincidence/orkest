@@ -1,8 +1,9 @@
 //! Waking an idle session with a message: what its harness gets, and what the sender hears.
 
-use std::fs::{self, File, Permissions};
+mod hooks;
+
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::thread::sleep;
@@ -265,7 +266,7 @@ fn a_message_that_wakes_nobody_says_why() {
 /// What a sender hears when a hook has to try again.
 fn later(reason: &str) -> String {
     format!(
-        "was idle, and this command could not wake it: {reason}. A hook tries again in a moment. If \
+        "was idle, and this command could not wake it: {reason}. Hooks try again for a minute. If \
          that fails too, it reads this with its next prompt"
     )
 }
@@ -318,61 +319,9 @@ fn a_session_that_cannot_be_reached_reads_its_mail_later() {
 }
 
 #[test]
-fn a_hook_wakes_whom_a_command_in_a_sandbox_cannot() {
-    let sandbox = two("claude-code");
-    let socket = sandbox.path("socket");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let hook = agent(&sandbox, "claude-code", TO, &["hook", "claude-code"]);
-    let hook = with_route(hook, "claude-code", &socket);
-    hook.input(&stop("claude-code", TO).to_string()).run();
-
-    let forbid = |mode| fs::set_permissions(&socket, Permissions::from_mode(mode)).unwrap();
-    forbid(0o000);
-    let reason = "its harness could not be reached: Permission denied (os error 13)";
-    assert_eq!(outcome(&sandbox, mail(&sandbox, &[])), later(reason));
-    forbid(0o700);
-    // Any session will do, but not one that ork has started.
-    let ls = command("codex", FROM, "ls");
-    let worker = sandbox.prepare(&["hook", "codex"]).env("ORK_RUN", "1");
-    worker.input(&ls.to_string()).run();
-    send(&sandbox, "codex", &ls);
-    let line = next_line(&listener);
-    let text = line["message"]["content"].as_str().unwrap();
-    assert_notice(&sandbox, "claude-code", text);
-
-    // Once is enough.
-    send(&sandbox, "codex", &ls);
-    let error = listener.accept().unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::WouldBlock);
-}
-
-#[test]
-fn a_hook_does_not_keep_its_own_agent_waiting_for_long() {
-    let sandbox = two("codex");
-    send(&sandbox, "codex", &prompt("codex", "another", "/bin"));
-    send(&sandbox, "codex", &stop("codex", "another"));
-    for id in [TO, "another"] {
-        let command = ["mail", "send", &name(&sandbox, id), "hello"];
-        let said = agent(&sandbox, "codex", FROM, &command).run().stdout;
-        assert!(said.contains("A hook tries again"), "{said}");
-    }
-    let calls = sandbox.path("calls");
-    let slow = format!("echo \"$3\" >> '{}'\n/bin/sleep 0.6", calls.display());
-    sandbox.script("bin/codex", &slow);
-    let mut woken = [1, 2].map(|count| {
-        send(&sandbox, "codex", &command("codex", FROM, "ls"));
-        let calls = fs::read_to_string(&calls).unwrap();
-        assert_eq!(calls.lines().count(), count, "{calls}");
-        calls.lines().next_back().unwrap().to_owned()
-    });
-    woken.sort();
-    assert_eq!(woken, ["another", TO]);
-}
-
-#[test]
 fn a_session_that_begins_to_work_is_not_woken_as_well() {
     let sandbox = two("codex");
-    assert!(outcome(&sandbox, mail(&sandbox, &[])).contains("A hook tries again"));
+    assert!(outcome(&sandbox, mail(&sandbox, &[])).contains("Hooks try again"));
     program(&sandbox, "bin/codex", "");
     let text = send(&sandbox, "codex", &prompt("codex", TO, "/")).unwrap();
     assert!(text.contains("\n> hello\n"), "{text}");
