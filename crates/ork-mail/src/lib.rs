@@ -262,18 +262,16 @@ fn write_in<T>(directory: &Path, mut write: impl FnMut() -> io::Result<T>) -> io
 }
 
 fn create_directory(directory: &Path) -> io::Result<()> {
-    match ork_home::create_private(directory) {
-        Ok(()) => Ok(()),
-        Err(_) if directory.is_dir() => Ok(()),
-        // The directory was there when `mkdir` failed, and gone when `create_private` looked.
-        Err(error)
-            if error.kind() == io::ErrorKind::AlreadyExists
-                && directory.symlink_metadata().is_err() =>
-        {
-            Err(io::ErrorKind::NotFound.into())
+    ork_home::create_private(directory).map_err(|error| {
+        let is_taken = directory.symlink_metadata().is_ok_and(|it| !it.is_dir());
+        // The directory was there when `mkdir` failed, and gone when `create_private` looked. By
+        // now another program may have created it again.
+        if error.kind() == io::ErrorKind::AlreadyExists && !is_taken {
+            io::ErrorKind::NotFound.into()
+        } else {
+            error
         }
-        Err(error) => Err(error),
-    }
+    })
 }
 
 /// True when creating a file or directory may have raced with `remove_dir`. On macOS that can
