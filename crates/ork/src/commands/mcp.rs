@@ -98,7 +98,7 @@ impl Server<'_> {
             })),
             "ping" => Ok(json!({})),
             "tools/list" if is_worker => Ok(json!({ "tools": [] })),
-            "tools/list" => Ok(json!({ "tools": tools::list() })),
+            "tools/list" => Ok(json!({ "tools": tools::list(self.harness) })),
             _ => Err(NO_METHOD),
         }
     }

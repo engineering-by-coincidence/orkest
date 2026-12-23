@@ -133,7 +133,8 @@ A user's servers are under `mcpServers` in `~/.gemini/config/mcp_config.json`. O
 
 In the mode `auto` a harmless shell command ran without one. Of two commands that sent a text to
 another session, one ran and the other asked first. A tool of an MCP server ran if its annotations say
-that it only reads. Another one asked, and the user can allow it for good.
+that it only reads. Another one asked, and the user can allow it for good. With `mcp(NAME/*)` in
+`permissions.allow` all tools of the server NAME ran without a question.
 
 ## In the sandbox
 
@@ -160,6 +161,7 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
   and the token. So the first prompt comes with the request to run one, which a small model may
   ignore. Texts for an agent name the commands here, although it has the tools as well.
 - **What `ork mail read` shows counts as read.** `PreInvocation` comes before the agent could mark it.
+  So the server has no tool `mail_ack` here.
 - **A command in the sandbox wakes nobody.** It leaves that to the next hook, which runs outside of the
   sandbox. Here that is `PreInvocation`, right after the command.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,

@@ -44,8 +44,8 @@ Four things are yours to do, because they are decisions about trust:
   `/permissions`. The gate runs nothing but tests, builds, checks and scripts named after one of
   these, so this allows what a project's own tests can do.
 - Let them use the tools as well, with `mcp__ork` under `/permissions` in Claude Code. In Antigravity,
-  say so for good when it asks. Codex does not ask. The tools list the open sessions, set a caption
-  and pass on mail, nothing else.
+  allow `mcp(ork/*)`. Codex does not ask. The tools list the open sessions, set a caption and pass on
+  mail, nothing else.
 - Let them hand work to other models. What such a model reads goes to its vendor, and counts on the
   account that `ork2` names. It asks nobody: its CLI refuses what looks harmful, but OpenCode has no
   sandbox to stop the rest, and that of Kiro covers only its commands. The commands of `ork2` have to run
