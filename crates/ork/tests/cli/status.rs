@@ -5,54 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::harness::{agy_event, event, send, session, sessions};
 use crate::support::Sandbox;
 
 const ID: &str = "23718343-d197-4a8d-963a-859400756821";
-
-/// An event of Claude Code or Codex. The other fields come on top.
-fn event(name: &str, id: &str, other: Value) -> Value {
-    let mut event = json!({ "hook_event_name": name, "session_id": id, "cwd": "/" });
-    let fields = event.as_object_mut().expect("the event is an object");
-    if let Value::Object(other) = other {
-        fields.extend(other);
-    }
-    event
-}
-
-/// An event of Antigravity, from a conversation that the first of the two ids belongs to.
-fn agy_event(name: &str, root: &str, id: &str) -> Value {
-    json!({
-        "hookEventName": name,
-        "conversationId": id,
-        "rootConversationId": root,
-        "cwd": "/",
-        "modelName": "gemini-4-hydrogen-low",
-    })
-}
-
-/// Reports an event. The test itself is the harness that calls the hook, so it is still there after.
-fn send(sandbox: &Sandbox, harness: &str, event: &Value) {
-    let hook = sandbox.prepare(&["hook", harness]);
-    let run = hook.input(&event.to_string()).run();
-    let result = (run.code, run.stdout.as_str(), run.stderr.as_str());
-    assert_eq!(result, (Some(0), "", ""), "{event}");
-}
-
-fn sessions(sandbox: &Sandbox) -> Vec<Value> {
-    let run = sandbox.ork(&["status", "--json"]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let mut report: Value = serde_json::from_str(&run.stdout).expect("the report is JSON");
-    match report.get_mut("sessions").map(Value::take) {
-        Some(Value::Array(sessions)) => sessions,
-        other => panic!("not a list: {other:?}"),
-    }
-}
-
-fn session(sandbox: &Sandbox) -> Value {
-    let mut sessions = sessions(sandbox);
-    assert_eq!(sessions.len(), 1, "{sessions:?}");
-    sessions.remove(0)
-}
 
 #[test]
 fn a_session_is_listed_from_its_first_event_to_its_last() {
@@ -71,7 +27,8 @@ fn a_session_is_listed_from_its_first_event_to_its_last() {
     assert_eq!(idle["process"], std::process::id());
 
     let prompt = event("UserPromptSubmit", ID, json!({ "prompt": "go" }));
-    send(&sandbox, "claude-code", &prompt);
+    // It is alone, so there is nothing to tell its agent.
+    assert_eq!(send(&sandbox, "claude-code", &prompt), None);
     let working = session(&sandbox);
     assert_eq!(working["state"], "working");
     // This event does not name the model.

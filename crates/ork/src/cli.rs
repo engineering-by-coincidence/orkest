@@ -23,6 +23,12 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Say what this session is doing, for the other agents.
+    Focus {
+        /// A few words. An empty text takes them away.
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
     /// Run a heavy command when no other one is running.
     Gate {
         /// The command and its arguments.

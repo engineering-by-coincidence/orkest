@@ -7,7 +7,9 @@
     reason = "a panic in test support is a failed test, which is what it should be"
 )]
 
+mod focus;
 mod gate;
+mod harness;
 mod help;
 mod hook;
 mod paths;

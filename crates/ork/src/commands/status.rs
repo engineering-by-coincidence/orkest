@@ -3,10 +3,10 @@
 use std::fmt;
 
 use ork_gate::{Gate, Inside};
-use ork_sessions::{Session, Sessions, State};
+use ork_sessions::{Session, Sessions};
 use serde::Serialize;
 
-use crate::commands::home;
+use crate::commands::{home, running};
 use crate::environment::Environment;
 use crate::error::Error;
 use crate::table::Table;
@@ -14,6 +14,8 @@ use crate::table::Table;
 #[derive(Serialize)]
 pub(crate) struct Status {
     sessions: Vec<Session>,
+    /// The name of the session that asks.
+    you: Option<String>,
     gate: Inside,
     /// When this was so, in seconds since 1970.
     now: u64,
@@ -22,8 +24,10 @@ pub(crate) struct Status {
 pub(crate) fn run(environment: &Environment) -> Result<Status, Error> {
     let home = home(environment)?;
     let now = environment.now;
+    let sessions = Sessions::new(home.root());
     Ok(Status {
-        sessions: Sessions::new(home.root()).open(now).map_err(Error::Look)?,
+        sessions: sessions.open(now).map_err(Error::Look)?,
+        you: running(&sessions, environment).map(|session| session.name),
         gate: Gate::new(home.root()).inside().map_err(Error::Look)?,
         now,
     })
@@ -31,7 +35,8 @@ pub(crate) fn run(environment: &Environment) -> Result<Status, Error> {
 
 impl fmt::Display for Status {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let rows: Vec<_> = self.sessions.iter().map(|it| row(it, self.now)).collect();
+        let rows = self.sessions.iter().map(|it| self.row(it));
+        let rows: Vec<_> = rows.collect();
         if rows.is_empty() {
             writeln!(formatter, "no open sessions")?;
         } else {
@@ -45,20 +50,21 @@ impl fmt::Display for Status {
     }
 }
 
-fn row(session: &Session, now: u64) -> [String; 5] {
-    let state = match session.state {
-        State::Working => "working",
-        State::Idle => "idle",
-    };
-    let account = session.home.as_deref().and_then(|home| home.file_name());
-    let account = account.map(|name| format!(" ({})", name.to_string_lossy()));
-    [
-        session.name.clone(),
-        format!("{state} {}", age(now.saturating_sub(session.since))),
-        session.harness.clone() + &account.unwrap_or_default(),
-        session.model.clone().unwrap_or_else(|| "-".to_owned()),
-        session.worktree.display().to_string(),
-    ]
+impl Status {
+    fn row(&self, session: &Session) -> [String; 6] {
+        let is_you = self.you.as_ref() == Some(&session.name);
+        let age = age(self.now.saturating_sub(session.since));
+        let account = session.home.as_deref().and_then(|home| home.file_name());
+        let account = account.map(|name| format!(" ({})", name.to_string_lossy()));
+        [
+            session.name.clone() + if is_you { " (you)" } else { "" },
+            format!("{} {age}", session.state.name()),
+            session.harness.clone() + &account.unwrap_or_default(),
+            session.model.clone().unwrap_or_else(|| "-".to_owned()),
+            session.worktree.display().to_string(),
+            session.focus.clone().unwrap_or_default(),
+        ]
+    }
 }
 
 /// A duration in its largest unit.

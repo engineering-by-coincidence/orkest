@@ -1,5 +1,6 @@
 //! One module per command. A command returns a typed report, or passes on what it runs.
 
+mod focus;
 mod gate;
 mod hook;
 mod paths;
@@ -9,6 +10,7 @@ mod status;
 use std::process::ExitCode;
 
 use ork_home::Home;
+use ork_sessions::{Session, Sessions};
 
 use crate::cli::{Cli, Command};
 use crate::environment::Environment;
@@ -18,6 +20,10 @@ use crate::output::{self, Format};
 pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Error> {
     let format = Format::from_json_flag(cli.json);
     match &cli.command {
+        Command::Focus { text } => {
+            output::emit(&focus::run(text, environment)?, format)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Gate { command } => gate::run(command, environment),
         Command::Hook { harness } => {
             if let Some(answer) = hook::run(*harness, environment)? {
@@ -48,6 +54,22 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// The session whose agent runs this command.
+fn own(sessions: &Sessions, environment: &Environment) -> Result<Session, Error> {
+    if environment.sessions.is_empty() {
+        return Err(Error::NoSession);
+    }
+    let own = running(sessions, environment);
+    own.ok_or_else(|| Error::UnknownSession(environment.program.clone()))
+}
+
+/// The same, if there is one and its hooks have reported it.
+fn running(sessions: &Sessions, environment: &Environment) -> Option<Session> {
+    let ids = environment.sessions.iter();
+    let ids: Vec<_> = ids.map(|(it, id)| (it.name(), id.as_str())).collect();
+    sessions.innermost(&ids, environment.now)
 }
 
 fn home(environment: &Environment) -> Result<Home, Error> {

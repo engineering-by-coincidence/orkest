@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ork_gate::Gate;
 use ork_harness::{Event, Harness, Phase, SessionEvent};
-use ork_sessions::{Sessions, Sighting, State};
+use ork_sessions::{Session, Sessions, Sighting, State};
 use serde_json::Value;
 
 use crate::commands::home;
@@ -22,21 +22,32 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<
             Ok(heavy.map(|command| harness.refusal(&reason(&command, program))))
         }
         Event::Session(event) => {
-            record(harness, event, environment)?;
-            Ok(None)
+            let text = record(harness, event, environment)?;
+            Ok(text.map(|text| harness.addition(&text)))
         }
         Event::Other => Ok(None),
     }
 }
 
-fn record(harness: Harness, event: SessionEvent, environment: &Environment) -> Result<(), Error> {
+/// Notes what the session does. Returns what its agent has to know, if it is about to read.
+fn record(
+    harness: Harness,
+    event: SessionEvent,
+    environment: &Environment,
+) -> Result<Option<String>, Error> {
     let sessions = Sessions::new(home(environment)?.root());
     let state = match event.phase {
-        Phase::Working => State::Working,
-        Phase::Idle => State::Idle,
+        Phase::Prompt
+        | Phase::Stop {
+            has_sub_agent: true,
+        } => State::Working,
+        Phase::Idle
+        | Phase::Stop {
+            has_sub_agent: false,
+        } => State::Idle,
         Phase::Ended => {
             let ended = sessions.end(harness.name(), &event.id);
-            return ended.map_err(Error::Record);
+            return ended.map(|()| None).map_err(Error::Record);
         }
     };
     let user_home = environment.user_home.as_deref();
@@ -50,9 +61,31 @@ fn record(harness: Harness, event: SessionEvent, environment: &Environment) -> R
         process: environment.parent,
         lock: user_home.and_then(|user_home| harness.lock(user_home, &event.id)),
     };
-    sessions
-        .record(seen, environment.now)
-        .map_err(Error::Record)
+    let recorded = sessions.record(seen, environment.now);
+    let recorded = recorded.map_err(Error::Record)?;
+    if event.phase != Phase::Prompt || !recorded.has_started {
+        return Ok(None);
+    }
+    let own = recorded.session;
+    let mut others = sessions.open(environment.now).map_err(Error::Look)?;
+    others.retain(|other| other.worktree == own.worktree && other.name != own.name);
+    Ok((!others.is_empty()).then(|| neighbours(&own, &others, &environment.program)))
+}
+
+/// What a session has to know that starts where others are open.
+fn neighbours(own: &Session, others: &[Session], program: &str) -> String {
+    let others = others.iter().map(|other| {
+        let focus = other.focus.as_ref();
+        let focus = focus.map_or_else(String::new, |focus| format!(": {focus}"));
+        let state = other.state.name();
+        format!("- {} ({}, {state}){focus}\n", other.name, other.harness)
+    });
+    format!(
+        "Other agent sessions are open in this worktree:\n{}This session is called {}. Say in a few \
+         words what you do, so that they can see it too: `{program} focus \"...\"`",
+        others.collect::<String>(),
+        own.name
+    )
 }
 
 /// The command may need the gate in a sandbox where it cannot create the lock. `ork setup` did, in
