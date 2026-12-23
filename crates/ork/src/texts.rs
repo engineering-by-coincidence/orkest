@@ -3,7 +3,7 @@
 use ork_delegation::Kind;
 use ork_harness::Harness;
 use ork_mail::Message;
-use ork_sessions::Session;
+use ork_sessions::{Session, State};
 
 use crate::age::age;
 use crate::environment;
@@ -84,15 +84,25 @@ pub(crate) fn request(own: &Session, access: Access<'_>) -> String {
 
 /// The same for a session that starts where others are.
 pub(crate) fn welcome(own: &Session, others: &[Session], access: Access<'_>) -> String {
+    // Codex says that its user has left a session a minute after that.
+    let is_codex = |it: &Session| it.harness == Harness::Codex.name();
+    let mut others_like_it = others
+        .iter()
+        .filter(|other| is_codex(own) && is_codex(other));
+    let hint = if others_like_it.any(|other| other.state == State::Idle) {
+        " One that your user has just left with /clear or /new is still listed, and needs no question."
+    } else {
+        ""
+    };
     let others = others.iter().map(|other| {
         let focus = other.focus.as_ref();
         let focus = focus.map_or_else(String::new, |focus| format!(": {focus}"));
-        let state = other.state.name();
-        format!("- {} ({}, {state}){focus}\n", other.name, other.harness)
+        let (activity, _) = other.activity();
+        format!("- {} ({}, {activity}){focus}\n", other.name, other.harness)
     });
     format!(
         "Other agent sessions are open in this worktree:\n{}{} Before you change what one of them \
-         works on, ask it with {}. An answer reaches you by itself.",
+         works on, ask it with {}. An answer reaches you by itself.{hint}",
         others.collect::<String>(),
         request(own, access),
         access.send("<name>")

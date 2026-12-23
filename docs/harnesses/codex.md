@@ -25,8 +25,8 @@ The agent sees a refusal after the words `Command blocked by PreToolUse hook:`.
 ## Where hooks are
 
 In `hooks.json` in `~/.codex`, or in the directory that `CODEX_HOME` names, in the form that Claude
-Code uses. `hooks = false` under `[features]` in `config.toml` switches all of them off. They are on
-without that line.
+Code uses. A matcher can name several tools, as in `Bash|request_user_input`. `hooks = false` under
+`[features]` in `config.toml` switches all hooks off. They are on without that line.
 
 An open session keeps the hooks it started with. One that starts after a change has the new ones, also
 in the same window.
@@ -58,6 +58,10 @@ Seen in interactive sessions, with a stand-in for the model.
 | The request to the model fails                             | None                                                          |
 | The user presses `Esc`                                     | `Interrupt`, and no `Stop`                                    |
 | The agent asks for permission                              | `PermissionRequest`                                           |
+| The user allows it                                         | `PostToolUse`, when the tool has run                          |
+| The user refuses it                                        | `Interrupt`. For a sub-agent, none                            |
+| The agent asks a question, which it can in the Plan mode   | `PreToolUse` for the tool `request_user_input`                |
+| The user answers it                                        | `PostToolUse`                                                 |
 | `/compact`                                                 | `PreCompact` and `PostCompact`                                |
 | `/new`, `/clear`, or its window is closed or killed        | `SessionEnd`, about 60 seconds later                          |
 
@@ -152,6 +156,10 @@ sandbox: with that mode set, one could write to a directory that a command could
   takes every session off the list until its next prompt. Mail from before waits for it, and nobody
   can send it more until then.
 - **After a failed request a session looks as if it were working,** until its next event.
+- **After `/new` or `/clear` the old session is listed for another minute.** The text that lists the
+  others to the new one says so.
+- **A question shows until the next event of the agent that asked.** One of a sub-agent does not show,
+  because nothing would end it when the user refuses.
 - **Only an idle session is woken.** One that works gets its mail from a hook, and a text in its queue
   would start another turn for nothing.
 - **Texts for an agent name the tools, not the commands.** A command in the sandbox may not write the

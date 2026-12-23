@@ -7,9 +7,9 @@ adding a command, a store or a harness.
 ## What ork does
 
 1. **Presence.** Every agent session on the machine is known by name, with its harness, account,
-   project and worktree, whether it is working, idle or gone, and a one-line caption of what it is
-   doing. A session registers through its harness's hooks, however it was started. A session that
-   starts in a worktree where another is already working is told so.
+   project and worktree, whether it is working, idle, asking its user or gone, and a one-line
+   caption of what it is doing. A session registers through its harness's hooks, however it was
+   started. A session that starts in a worktree where another is already working is told so.
 2. **Mail.** A session sends a message to another session, or to every session in a project,
    whatever harness or account either runs under. An idle recipient is woken through its harness's
    own queue, without the user relaying anything. Where that is not possible the message waits for
@@ -47,8 +47,8 @@ they offer nothing a command lacks.
 - **State is derived, not reported.** Working and idle come from hook events. Gone comes from the
   last of them, and from the operating system when a session was killed or its harness has no such
   event: the process has ended, or the lock that a harness holds on an open session is free. Who
-  shares a worktree comes from presence. Agents report none of it. "Waiting for the user" is shown
-  only for a harness that says so itself; a question asked in plain text looks the same as idle.
+  shares a worktree comes from presence. Agents report none of it. "Asking its user" is shown where a
+  harness has an event for it; a question asked in plain text looks the same as idle.
 - **A failing hook never stops an agent.** If `ork hook` breaks or runs out of time, the harness
   carries on as if it had not been called. Refusing a heavy command is an answer, not a failure.
 - **A coordinator is a session, not a subsystem.** It reads `ork status` and sends mail like any

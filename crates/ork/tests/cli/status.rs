@@ -1,11 +1,14 @@
 //! ork status, with sessions that harnesses report through ork hook.
 
 use std::fs::{self, File};
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::harness::{agy_event, event, send, session, sessions};
+use crate::harness::{
+    agent, agy_event, command, event, name, prompt, send, session, sessions, stop,
+};
 use crate::support::Sandbox;
 
 const ID: &str = "23718343-d197-4a8d-963a-859400756821";
@@ -115,6 +118,139 @@ fn every_harness_says_in_its_own_way_what_its_session_does() {
             "{harness}: {events:?}"
         );
     }
+}
+
+/// What the text says that the only session does.
+fn activity(sandbox: &Sandbox) -> String {
+    let text = sandbox.ork(&["status"]).stdout;
+    let column = text.split("  ").nth(1).expect("there is a second column");
+    let (activity, _age) = column.rsplit_once(' ').expect("it says since when");
+    activity.to_owned()
+}
+
+#[test]
+fn a_question_to_the_user_shows_until_its_agent_goes_on() {
+    const ASKING: &str = "asking its user";
+    // What a sub-agent does has its id in front.
+    for (harness, events, expected) in [
+        ("claude-code", "PermissionRequest", ASKING),
+        ("claude-code", "PermissionRequest PostToolUse", "working"),
+        (
+            "claude-code",
+            "PermissionRequest PostToolUseFailure",
+            "working",
+        ),
+        (
+            "claude-code",
+            "PermissionRequest UserPromptSubmit",
+            "working",
+        ),
+        ("claude-code", "PermissionRequest Interrupt", "interrupted"),
+        ("claude-code", "PermissionRequest Stop", "idle"),
+        ("claude-code", "a1/PermissionRequest PostToolUse", ASKING),
+        (
+            "claude-code",
+            "a1/PermissionRequest UserPromptSubmit",
+            ASKING,
+        ),
+        ("claude-code", "a1/PermissionRequest a2/PostToolUse", ASKING),
+        (
+            "claude-code",
+            "a1/PermissionRequest a1/PostToolUse",
+            "working",
+        ),
+        (
+            "claude-code",
+            "a1/PermissionRequest a1/SubagentStop",
+            "working",
+        ),
+        ("claude-code", "a1/PermissionRequest Stop", "idle"),
+        ("codex", "PermissionRequest", ASKING),
+        ("codex", "PermissionRequest PostToolUse", "working"),
+        ("codex", "a1/PermissionRequest", "working"),
+    ] {
+        let sandbox = Sandbox::new();
+        send(&sandbox, harness, &prompt(harness, ID, "/"));
+        for name in events.split(' ') {
+            let (agent, name) = match name.split_once('/') {
+                Some((agent, name)) => (json!({ "agent_id": agent }), name),
+                None => (Value::Null, name),
+            };
+            send(&sandbox, harness, &event(name, ID, agent));
+        }
+        assert_eq!(activity(&sandbox), expected, "{harness}: {events}");
+    }
+}
+
+#[test]
+fn a_tool_that_asks_the_user_counts_where_no_event_says_so() {
+    for (harness, tool) in [
+        ("codex", "request_user_input"),
+        ("antigravity", "ask_question"),
+    ] {
+        let sandbox = Sandbox::new();
+        send(&sandbox, harness, &prompt(harness, ID, "/"));
+        let mut call = command(harness, ID, "");
+        if harness == "codex" {
+            call["tool_name"] = json!(tool);
+        } else {
+            call["toolCall"]["name"] = json!(tool);
+        }
+        send(&sandbox, harness, &call);
+        assert_eq!(activity(&sandbox), "asking its user");
+        let session = session(&sandbox);
+        assert!(session["asking"][ID].is_u64(), "{session}");
+        // In Antigravity this comes before the next step.
+        send(&sandbox, harness, &prompt(harness, ID, "/"));
+        assert_eq!(activity(&sandbox), "working");
+    }
+}
+
+#[test]
+fn an_agent_that_another_hook_keeps_going_is_at_work() {
+    for harness in ["claude-code", "codex"] {
+        let sandbox = Sandbox::new();
+        let after = |event: &Value| {
+            send(&sandbox, harness, event);
+            activity(&sandbox)
+        };
+        let step = event("PostToolUse", ID, Value::Null);
+        let mut by_sub_agent = command(harness, ID, "ls");
+        by_sub_agent["agent_id"] = json!("a1");
+        after(&prompt(harness, ID, "/"));
+        assert_eq!(after(&stop(harness, ID)), "idle");
+        assert_eq!(after(&by_sub_agent), "idle");
+        assert_eq!(after(&command(harness, ID, "ls")), "working");
+        assert_eq!(after(&stop(harness, ID)), "idle");
+        assert_eq!(after(&step), "working");
+        after(&event("Interrupt", ID, Value::Null));
+        assert_eq!(after(&step), "interrupted");
+    }
+}
+
+#[test]
+fn a_second_window_does_not_take_a_session_off_the_list() {
+    let sandbox = Sandbox::new();
+    send(&sandbox, "claude-code", &prompt("claude-code", ID, "/"));
+    let focus = ["focus", "fixing the parser"];
+    assert_eq!(
+        agent(&sandbox, "claude-code", ID, &focus).run().code,
+        Some(0)
+    );
+    let before = session(&sandbox);
+    let ork = env!("CARGO_BIN_EXE_ork");
+    // The second window is a shell here, which calls the hook and ends.
+    let elsewhere = |name: &str| {
+        let window = sandbox.program("/bin/sh", &["-c", "\"$0\" hook claude-code; exit", ork]);
+        let event = event(name, ID, json!({ "source": "resume" }));
+        assert_eq!(window.input(&event.to_string()).run().code, Some(0));
+    };
+    elsewhere("SessionStart");
+    elsewhere("SessionEnd");
+    assert_eq!(session(&sandbox), before);
+    let end = event("SessionEnd", ID, Value::Null);
+    send(&sandbox, "claude-code", &end);
+    assert_eq!(sessions(&sandbox), [] as [Value; 0]);
 }
 
 #[test]
@@ -233,6 +369,24 @@ fn a_session_that_moves_keeps_its_name() {
     let (before, after) = (work_in(sandbox.path("bin").as_path()), work_in(&second));
     assert_eq!(after["name"], before["name"]);
     assert_eq!(after["project"], json!(main.join(".git")));
+}
+
+#[test]
+fn a_link_to_a_worktree_leads_to_the_same_one() {
+    let sandbox = Sandbox::new();
+    let (main, _) = sandbox.repository();
+    let link = sandbox.path("link");
+    symlink(&main, &link).unwrap();
+    let start = |id: &str, directory: &Path| {
+        let directory = directory.to_str().unwrap();
+        send(&sandbox, "codex", &prompt("codex", id, directory))
+    };
+    assert_eq!(start("first", &main), None);
+    let text = start("second", &link.join("src")).unwrap();
+    assert!(text.contains(&name(&sandbox, "first")), "{text}");
+    for session in sessions(&sandbox) {
+        assert_eq!(session["worktree"], json!(main), "{session}");
+    }
 }
 
 #[test]

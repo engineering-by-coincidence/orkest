@@ -59,7 +59,7 @@ impl Machine {
         machine.write(".codex/hooks.json", "{}");
         machine.write(".codex/servers.json", "{}");
         machine.write(".gemini/config/hooks.json", "{}");
-        machine.codex(true, &["trusted"; 5]);
+        machine.codex(true, &["trusted"; 7]);
         machine
     }
 
@@ -164,6 +164,10 @@ fn every_harness_gets_hooks_that_work() {
     let shell = |matcher: &str, harness: &str| json!([{ "matcher": matcher, "hooks": [hook(harness, 10)] }]);
     let claude = json!({ "hooks": {
         "PreToolUse": shell("Bash", "claude-code"),
+        "PermissionRequest": group("claude-code", 10),
+        "PostToolUse": group("claude-code", 10),
+        "PostToolUseFailure": group("claude-code", 10),
+        "SubagentStop": group("claude-code", 10),
         "SessionStart": group("claude-code", 10),
         "UserPromptSubmit": group("claude-code", 10),
         "Stop": group("claude-code", 10),
@@ -174,7 +178,9 @@ fn every_harness_gets_hooks_that_work() {
     assert_eq!(machine.json(".claude/settings.json"), claude);
     assert_eq!(machine.json(".claude-work/settings.json"), claude);
     let codex = json!({ "hooks": {
-        "PreToolUse": shell("Bash", "codex"),
+        "PreToolUse": shell("Bash|request_user_input", "codex"),
+        "PermissionRequest": group("codex", 10),
+        "PostToolUse": group("codex", 10),
         "UserPromptSubmit": group("codex", 10),
         "Stop": group("codex", 10),
         // Codex allows no more for these two.
@@ -183,7 +189,7 @@ fn every_harness_gets_hooks_that_work() {
     } });
     assert_eq!(machine.json(".codex/hooks.json"), codex);
     let antigravity = json!({ "ork": {
-        "PreToolUse": shell("run_command", "antigravity"),
+        "PreToolUse": shell("run_command|ask_question", "antigravity"),
         "PreInvocation": [hook("antigravity", 10)],
         "Stop": [hook("antigravity", 10)],
     } });
@@ -272,7 +278,8 @@ fn the_rest_of_a_file_stays_as_it_was() {
     let shell = group.replace("COMMAND", &machine.command("claude-code"));
     let group = shell.replace("\n                \"matcher\": \"Bash\",", "");
     let new = [
-        "SessionStart", "UserPromptSubmit", "StopFailure", "Interrupt", "SessionEnd",
+        "PermissionRequest", "PostToolUse", "PostToolUseFailure", "SubagentStop", "SessionStart",
+        "UserPromptSubmit", "StopFailure", "Interrupt", "SessionEnd",
     ];
     let new = new.map(|event| format!(",\n        \"{event}\": [\n            {group}\n        ]"));
     let after = SETTINGS

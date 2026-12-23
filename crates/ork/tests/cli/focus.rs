@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 
-use crate::harness::{HARNESSES, access, event, name, prompt, send, session, sessions};
+use crate::harness::{HARNESSES, access, event, name, prompt, send, session, sessions, stop};
 use crate::support::{Run, Sandbox};
 
 const ID: &str = "23718343-d197-4a8d-963a-859400756821";
@@ -173,6 +173,20 @@ fn a_session_that_starts_beside_others_is_told_so_once() {
         }
         assert_eq!(start("second", "/"), None);
         assert_eq!(start("first", "/"), None);
+    }
+}
+
+#[test]
+fn a_codex_session_that_its_user_may_have_just_left_needs_no_question() {
+    for (harness, is_idle) in [("codex", true), ("codex", false), ("claude-code", true)] {
+        let sandbox = Sandbox::new();
+        send(&sandbox, "codex", &prompt("codex", "first", "/"));
+        if is_idle {
+            send(&sandbox, "codex", &stop("codex", "first"));
+        }
+        let text = send(&sandbox, harness, &prompt(harness, "second", "/")).unwrap();
+        let is_said = text.contains("just left with /clear or /new");
+        assert_eq!(is_said, harness == "codex" && is_idle, "{text}");
     }
 }
 

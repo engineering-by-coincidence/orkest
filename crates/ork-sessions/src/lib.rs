@@ -10,10 +10,11 @@ mod name;
 mod place;
 mod route;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use ork_home::{at, create_private, replace};
+use ork_home::{at, beside, create_private, replace};
 use serde::{Deserialize, Serialize};
 
 pub use crate::focus::FocusError;
@@ -50,8 +51,7 @@ pub enum State {
 }
 
 impl State {
-    /// Its name in reports.
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             Self::Working => "working",
             Self::Idle => "idle",
@@ -78,6 +78,9 @@ pub struct Session {
     pub state: State,
     /// When it came into this state, in seconds since 1970.
     pub since: u64,
+    /// Which of its agents have asked its user something and got no answer yet, and when. Its own agent
+    /// has the id of the session here, a sub-agent another one.
+    pub asking: BTreeMap<String, u64>,
     /// When its agent began to work for the first time since the session was opened.
     pub started: Option<u64>,
     /// What it is doing, in the words of its agent.
@@ -123,6 +126,10 @@ impl Sessions {
         let place = Place::of(&seen.directory);
         let started = before.as_ref().and_then(|before| before.started);
         let has_started = started.is_none() && seen.state == State::Working;
+        let asking = before.as_ref().map(|before| before.asking.clone());
+        let mut asking = asking.unwrap_or_default();
+        // Its own agent has gone on or is done. A sub-agent can still wait while the session works.
+        asking.retain(|agent, _| agent != seen.id && seen.state == State::Working);
         let session = Session {
             // It keeps its name when it moves to another project.
             name: before.as_ref().map_or_else(
@@ -144,6 +151,7 @@ impl Sessions {
                 .as_ref()
                 .filter(|before| before.state == seen.state)
                 .map_or(now, |before| before.since),
+            asking,
             started: started.or(has_started.then_some(now)),
             focus: None,
             process: seen.process,
@@ -161,6 +169,45 @@ impl Sessions {
             session,
             has_started,
         })
+    }
+
+    /// Notes that an agent of a session has asked its user something.
+    pub fn asks(&self, harness: &str, id: &str, agent: &str, now: u64) -> io::Result<()> {
+        self.change(harness, id, now, |session| {
+            session.go_on(agent, now);
+            session.asking.insert(agent.to_owned(), now);
+        })
+    }
+
+    /// Notes that an agent of a session goes on with its work, so it waits for no answer.
+    pub fn goes_on(&self, harness: &str, id: &str, agent: &str, now: u64) -> io::Result<()> {
+        self.change(harness, id, now, |session| session.go_on(agent, now))
+    }
+
+    /// Changes what is on file about an open session. One that is not there comes with its next prompt.
+    fn change(
+        &self,
+        harness: &str,
+        id: &str,
+        now: u64,
+        change: impl FnOnce(&mut Session),
+    ) -> io::Result<()> {
+        let path = self.path(harness, id);
+        let Some(before) = read(&path).filter(|before| before.is_open(now)) else {
+            return Ok(());
+        };
+        let mut session = before.clone();
+        change(&mut session);
+        if session == before {
+            return Ok(());
+        }
+        replace(&path, &serde_json::to_vec(&session)?)
+    }
+
+    /// True when a session is open in another process than this one. Two windows can show the same.
+    pub fn is_elsewhere(&self, harness: &str, id: &str, process: u32, now: u64) -> bool {
+        let session = open(&self.path(harness, id), now);
+        session.is_some_and(|session| session.process != process)
     }
 
     /// Forgets a session that has ended.
@@ -193,7 +240,8 @@ impl Sessions {
     }
 
     /// The open session among these, each a harness and an id, that a command runs in. A harness
-    /// that was started from another one passes on that one's id as well. It began later.
+    /// that was started from another one passes on that one's id as well. It began later. When its hooks
+    /// have not reported it, or the outer one was resumed since, this is the outer one.
     pub fn innermost(&self, ids: &[(&str, &str)], now: u64) -> Option<Session> {
         let paths = ids.iter().map(|(harness, id)| self.path(harness, id));
         let sessions = paths.filter_map(|path| open(&path, now));
@@ -209,9 +257,21 @@ impl Sessions {
 
     /// Removes what the sessions left behind that could not say goodbye.
     fn prune(&self, now: u64) {
-        let files = KINDS.map(|kind| self.files(kind).unwrap_or_default());
-        for path in files.concat() {
-            if open(&path.with_extension(SESSION), now).is_none() {
+        let is_gone = |path: &&PathBuf| open(path, now).is_none();
+        let sessions = self.files(SESSION).unwrap_or_default();
+        for path in sessions.iter().filter(is_gone) {
+            // Its session may be opened again in this moment, and the file is a new one then. Under a
+            // name of its own nobody else replaces it, so what is in it now is certain.
+            let aside = beside(path);
+            let _ = fs::rename(path, &aside);
+            if open(&aside, now).is_some() {
+                let _ = fs::hard_link(&aside, path);
+            }
+            let _ = fs::remove_file(aside);
+        }
+        let others = [FOCUS, ROUTE].map(|kind| self.files(kind).unwrap_or_default());
+        for path in others.concat() {
+            if !path.with_extension(SESSION).exists() {
                 let _ = fs::remove_file(path);
             }
         }
@@ -245,6 +305,30 @@ impl Session {
     /// What the files about it are called, and its mailbox.
     pub fn key(&self) -> String {
         key(&self.harness, &self.id)
+    }
+
+    /// What it does, in the words of a report, and since when.
+    pub fn activity(&self) -> (&'static str, u64) {
+        let question = self.asking.values().min();
+        question.map_or((self.state.name(), self.since), |since| {
+            ("asking its user", *since)
+        })
+    }
+
+    /// One of its agents is at work, and has the answer if it has asked something.
+    fn go_on(&mut self, agent: &str, now: u64) {
+        self.asking.remove(agent);
+        // A hook of someone else can keep an agent going that was done, and no event says so. When its
+        // user has stopped it, only a prompt does that.
+        if agent == self.id && self.state == State::Idle {
+            self.state = State::Working;
+            self.since = now;
+        }
+    }
+
+    /// True when its own agent cannot go on before its user answers.
+    pub fn is_asking(&self) -> bool {
+        self.asking.contains_key(&self.id)
     }
 
     fn is_open(&self, now: u64) -> bool {

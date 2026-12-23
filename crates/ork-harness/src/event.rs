@@ -9,6 +9,8 @@ use crate::Harness;
 
 /// The event before a tool call. Every harness so far has the same name for it.
 pub(crate) const BEFORE_TOOL: &str = "PreToolUse";
+const PERMISSION: &str = "PermissionRequest";
+const AFTER_TOOL: &str = "PostToolUse";
 const PROMPT: &str = "UserPromptSubmit";
 const STOP: &str = "Stop";
 
@@ -16,7 +18,7 @@ const STOP: &str = "Stop";
 pub enum Event {
     /// A shell command is about to run.
     Command(Command),
-    /// A session starts, works, waits or ends.
+    /// A session starts, works, waits, asks or ends.
     Session(SessionEvent),
     /// Nothing.
     Other,
@@ -31,6 +33,8 @@ pub struct Command {
 
 pub struct SessionEvent {
     pub id: String,
+    /// Which of its agents this is about. Its own one has the id of the session, a sub-agent another.
+    pub agent: String,
     pub phase: Phase,
     pub directory: PathBuf,
     /// Not every event names it.
@@ -39,14 +43,19 @@ pub struct SessionEvent {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
+    Opened,
     /// The agent is about to read a prompt, or what came of its last step.
     Prompt,
+    /// The agent has asked its user something, and waits for the answer.
+    Question,
+    /// The agent has come further, so its user has answered if there was a question.
+    Step,
     /// The agent has nothing more to say, but a sub-agent of it may still work.
     Stop {
         has_sub_agent: bool,
     },
-    /// The session was opened, or its turn failed.
-    Idle,
+    /// The turn failed.
+    Failed,
     /// Its user has stopped the agent.
     Interrupted,
     Ended,
@@ -68,21 +77,37 @@ impl Harness {
     pub(crate) fn events(self) -> &'static [&'static str] {
         match self {
             Self::ClaudeCode => &[
-                BEFORE_TOOL, "SessionStart", "UserPromptSubmit", "Stop", "StopFailure",
-                "Interrupt", "SessionEnd",
+                BEFORE_TOOL, PERMISSION, AFTER_TOOL, "PostToolUseFailure", "SubagentStop",
+                "SessionStart", PROMPT, STOP, "StopFailure", "Interrupt", "SessionEnd",
             ],
             Self::Codex => &[
-                BEFORE_TOOL, "UserPromptSubmit", "Stop", "Interrupt", "SessionEnd",
+                BEFORE_TOOL, PERMISSION, AFTER_TOOL, PROMPT, STOP, "Interrupt", "SessionEnd",
             ],
-            Self::Antigravity => &[BEFORE_TOOL, "PreInvocation", "Stop"],
+            Self::Antigravity => &[BEFORE_TOOL, "PreInvocation", STOP],
         }
     }
 
+    /// The tools that ork has to be called before, in the form that a hook has them.
+    pub(crate) fn matcher(self) -> String {
+        let tools = [Some(self.shell_tool()), self.question_tool()];
+        let tools: Vec<_> = tools.into_iter().flatten().collect();
+        tools.join("|")
+    }
+
     /// The tool that runs shell commands.
-    pub(crate) fn shell_tool(self) -> &'static str {
+    fn shell_tool(self) -> &'static str {
         match self {
             Self::ClaudeCode | Self::Codex => "Bash",
             Self::Antigravity => "run_command",
+        }
+    }
+
+    /// The tool that asks the user something, if no other event says so.
+    fn question_tool(self) -> Option<&'static str> {
+        match self {
+            Self::ClaudeCode => None,
+            Self::Codex => Some("request_user_input"),
+            Self::Antigravity => Some("ask_question"),
         }
     }
 
@@ -96,21 +121,17 @@ impl Harness {
 
     /// The shell command that is about to run.
     fn command(self, event: &Value) -> Option<Command> {
-        let (name, tool, command) = match self {
-            Self::ClaudeCode | Self::Codex => {
-                ("/hook_event_name", "/tool_name", "/tool_input/command")
-            }
-            Self::Antigravity => (
-                "/hookEventName", "/toolCall/name", "/toolCall/args/CommandLine",
-            ),
+        let (name, command) = match self {
+            Self::ClaudeCode | Self::Codex => ("/hook_event_name", "/tool_input/command"),
+            Self::Antigravity => ("/hookEventName", "/toolCall/args/CommandLine"),
         };
-        let is_shell = text(event, name)? == BEFORE_TOOL && text(event, tool)? == self.shell_tool();
+        let is_shell = text(event, name)? == BEFORE_TOOL && self.tool(event)? == self.shell_tool();
         let line = text(event, command).filter(|_| is_shell)?.to_owned();
         let reader = match self {
             Self::ClaudeCode | Self::Codex => text(event, "/session_id"),
             Self::Antigravity => None,
         };
-        let reader = reader.filter(|_| !self.is_from_sub_agent(event));
+        let reader = reader.filter(|_| self.sub_agent(event).is_none());
         Some(Command {
             line,
             reader: reader.map(str::to_owned),
@@ -123,40 +144,70 @@ impl Harness {
             Self::ClaudeCode | Self::Codex => ("/hook_event_name", "/session_id", "/model"),
             Self::Antigravity => ("/hookEventName", "/conversationId", "/modelName"),
         };
+        let id = text(event, id)?;
         let phase = self.phase(text(event, name)?, event)?;
-        (!self.is_from_sub_agent(event)).then_some(SessionEvent {
-            id: text(event, id)?.to_owned(),
+        let sub_agent = self.sub_agent(event);
+        (sub_agent.is_none() || self.tells_of_sub_agents(phase)).then_some(SessionEvent {
+            id: id.to_owned(),
+            agent: sub_agent.unwrap_or(id).to_owned(),
             phase,
             directory: text(event, "/cwd")?.into(),
             model: text(event, model).map(str::to_owned),
         })
     }
 
-    /// What a sub-agent does says nothing about whether its session works or waits.
-    fn is_from_sub_agent(self, event: &Value) -> bool {
+    /// The sub-agent that sends the event, if it is one.
+    fn sub_agent(self, event: &Value) -> Option<&str> {
         match self {
-            Self::ClaudeCode | Self::Codex => text(event, "/agent_id").is_some(),
+            Self::ClaudeCode | Self::Codex => text(event, "/agent_id"),
             Self::Antigravity => {
-                let root = text(event, "/rootConversationId");
-                root.is_some_and(|root| text(event, "/conversationId") != Some(root))
+                let id = text(event, "/conversationId");
+                id.filter(|_| {
+                    text(event, "/rootConversationId").is_some_and(|root| Some(root) != id)
+                })
             }
         }
+    }
+
+    /// True if this says something about the session when a sub-agent of it sends it. Whether that works
+    /// says nothing. A question of it waits for the same user, but in Codex no event says that the user
+    /// has refused it, so it would seem to be open for ever.
+    fn tells_of_sub_agents(self, phase: Phase) -> bool {
+        self == Self::ClaudeCode && matches!(phase, Phase::Question | Phase::Step)
+    }
+
+    /// The tool that is called.
+    fn tool(self, event: &Value) -> Option<&str> {
+        text(
+            event,
+            match self {
+                Self::ClaudeCode | Self::Codex => "/tool_name",
+                Self::Antigravity => "/toolCall/name",
+            },
+        )
     }
 
     fn phase(self, name: &str, event: &Value) -> Option<Phase> {
         match (self, name) {
             // Claude Code also sends this when it has made room in the middle of its work.
             (Self::ClaudeCode, "SessionStart") => {
-                (text(event, "/source") != Some("compact")).then_some(Phase::Idle)
+                (text(event, "/source") != Some("compact")).then_some(Phase::Opened)
             }
             (Self::ClaudeCode | Self::Codex, PROMPT) | (Self::Antigravity, "PreInvocation") => {
                 Some(Phase::Prompt)
             }
+            (Self::ClaudeCode | Self::Codex, PERMISSION) => Some(Phase::Question),
+            (_, BEFORE_TOOL) => {
+                let question = self.question_tool()?;
+                (self.tool(event) == Some(question)).then_some(Phase::Question)
+            }
+            (Self::ClaudeCode | Self::Codex, AFTER_TOOL)
+            | (Self::ClaudeCode, "PostToolUseFailure" | "SubagentStop") => Some(Phase::Step),
             (Self::Antigravity, STOP) => Some(end_of_turn(event)),
             (_, STOP) => Some(Phase::Stop {
                 has_sub_agent: waits_for_sub_agent(event),
             }),
-            (Self::ClaudeCode, "StopFailure") => Some(Phase::Idle),
+            (Self::ClaudeCode, "StopFailure") => Some(Phase::Failed),
             (Self::ClaudeCode | Self::Codex, "Interrupt") => Some(Phase::Interrupted),
             (Self::ClaudeCode | Self::Codex, "SessionEnd") => Some(Phase::Ended),
             _ => None,
@@ -213,7 +264,7 @@ fn end_of_turn(event: &Value) -> Phase {
             has_sub_agent: false,
         },
         Some("USER_CANCELED") => Phase::Interrupted,
-        Some(_) => Phase::Idle,
+        Some(_) => Phase::Failed,
     }
 }
 

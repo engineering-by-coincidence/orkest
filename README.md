@@ -6,8 +6,9 @@ ground-up rewrite as a single Rust binary. It does four jobs, for Claude Code, C
 - **The gate.** Heavy commands such as full test suites and builds run one at a time across the
   machine. A hook refuses one that an agent starts outside the gate.
 - **Presence.** `ork2 status` lists the open sessions: which harness and model, in which worktree,
-  whether they work or wait, and what they are doing. Hooks report all but the last, which an agent
-  sets with `ork2 focus '...'`. A session that starts in a worktree where others are open is told so.
+  whether they work, wait or ask their user something, and what they are doing. Hooks report all but
+  the last, which an agent sets with `ork2 focus '...'`. A session that starts in a worktree where
+  others are open is told so.
 - **Mail.** `ork2 mail send <name> '...'` sends a message to another session, whatever its harness, and
   `ork2 mail send project '...'` to every other one in the project. Hooks hand it over
   while the other agent works. An idle session is woken, and the sender is told what came of it.

@@ -13,7 +13,7 @@ In `hooks.json`, as named groups. `ork` has a group of its own:
   "ork": {
     "PreToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "run_command|ask_question",
         "hooks": [
           { "type": "command", "command": "/path/to/ork hook antigravity", "timeout": 10 }
         ]
@@ -33,8 +33,8 @@ itself, without the level of the group.
 
 ## Before a shell command
 
-A `PreToolUse` hook with the matcher `run_command` runs once before each shell command. It gets one
-JSON object on standard input. The fields the gate needs:
+A `PreToolUse` hook runs once before each shell command, if its matcher names `run_command`. It gets
+one JSON object on standard input. The fields the gate needs:
 
 | Field                       | Holds                                    |
 | --------------------------- | ---------------------------------------- |
@@ -71,6 +71,9 @@ Seen in interactive sessions. The documentation calls a session a conversation.
 | Each call of the model                              | `PreInvocation`, and `PostInvocation` after it   |
 | The agent is done                                   | `Stop`                                           |
 | The agent asks the user a question                  | `PreToolUse` for the tool `ask_question`         |
+| The user answers it, or skips it with `Esc`         | `PostToolUse`, and later `PreInvocation`         |
+| The agent asks for permission                       | `PreToolUse` for the tool, before the question   |
+| The user refuses it                                 | None                                             |
 | The user presses `Esc`                              | None                                             |
 | `/clear`, `/exit`, or its process ends or is killed | None                                             |
 
@@ -156,7 +159,8 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
   not take turns here.
 - **A session is gone** when its lock is free or its process has ended. The lock counts only if it was
   held when a hook looked, so that `ork` still works when a later version drops it.
-- **After `Esc` a session looks as if it were working,** until its next event.
+- **After `Esc` a session looks as if it were working,** until its next event. So does one that asks for
+  permission, and one whose user has refused it.
 - **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the address
   and the token. So the first prompt comes with the request to run one, which a small model may
   ignore. Texts for an agent name the commands here, although it has the tools as well.
