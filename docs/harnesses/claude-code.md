@@ -73,6 +73,9 @@ Seen in interactive sessions.
 | The request to the model fails                           | `StopFailure`, and no `Stop`                                                    |
 | The user presses `Esc`                                   | `Interrupt`, and no `Stop`                                                      |
 | The agent asks for permission or asks a question         | `PermissionRequest`, and `Notification` 6 seconds later                         |
+| The user allows it, or answers                           | `PostToolUse` or `PostToolUseFailure`, when the tool has run                    |
+| The user refuses it with `Esc`                           | `Interrupt`. For a sub-agent, its `SubagentStop`                                |
+| The user refuses it with a comment                       | None. The agent goes on with the comment                                        |
 | Another hook blocks the prompt                           | `UserPromptSubmit`, and nothing after it                                        |
 | It is closed, by `/exit`, a signal or a closed terminal  | `SessionEnd`                                                                    |
 | It is killed with `kill -9`                              | None                                                                            |
@@ -81,7 +84,11 @@ Seen in interactive sessions.
   too. `SessionStart` can lack it, and `UserPromptSubmit` always does.
 - `Stop` lists in `background_tasks` what still runs, each with a `type`, `shell` or `subagent`, and
   a `status`. When a sub-agent there ends, the session goes on.
+- **A sub-agent sends its own events,** with the `session_id` of its parent and an `agent_id`. Its
+  parent can send `Stop` while it asks the user something.
 - A `SubagentStop` without an `agent_type` can follow an ordinary turn.
+- A second window with the same session has the same `session_id`. It sends `SessionStart` and, when
+  it closes, `SessionEnd`, while the first one goes on.
 - The parent process of a hook is the `claude` process of its session, also in the background
   (`claude --bg`) and in a headless run. That needs `exec` in front of the command: a shell runs it,
   and some shells stay in between.
@@ -166,7 +173,11 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 - **A session is gone** after its `SessionEnd`, or when its process has ended.
 - **A session whose `Stop` names a running sub-agent is still working.** One that only left a shell
   command running is not, since that can be a server.
-- **After a blocked prompt a session looks as if it were working,** until its next event.
+- **After a blocked prompt a session looks as if it were working,** until its next event. One that
+  another `Stop` hook keeps going looks idle until its next tool call.
+- **A question shows until the next event of the agent that asked.** So a command that the user has
+  allowed still looks like a question until it has ended.
+- **Two windows with one session count as one.** It is gone when the one with the last prompt closes.
 - **One session makes another go on 8 times in ten minutes at most.** What a hook hands over at the
   ninth `Stop` would be lost, so later messages wait for something else.
 - **Only an idle session is woken.** A message that waits behind a question would start the agent again

@@ -120,6 +120,21 @@ fn an_agent_at_work_gets_a_message_before_its_next_command() {
 }
 
 #[test]
+fn an_agent_that_asks_its_user_gets_a_message_when_it_goes_on() {
+    let sandbox = two("claude-code");
+    let to = name(&sandbox, TO);
+    // It was done, but a hook of someone else has kept it going.
+    send(&sandbox, "claude-code", &stop("claude-code", TO));
+    let question = event("PermissionRequest", TO, Value::Null);
+    send(&sandbox, "claude-code", &question);
+    let sent = mail(&sandbox, &[&to, "stop"]).stdout;
+    let expected = format!("{to} waits for its user, and reads this when it goes on\n");
+    assert_eq!(sent, expected);
+    let text = send(&sandbox, "claude-code", &command("claude-code", TO, "ls")).unwrap();
+    assert!(text.contains("\n> stop\n"), "{text}");
+}
+
+#[test]
 fn an_agent_that_is_done_goes_on_for_a_message() {
     let state = |sandbox: &Sandbox| {
         let sessions = crate::harness::sessions(sandbox);

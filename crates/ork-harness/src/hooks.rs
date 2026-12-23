@@ -33,7 +33,7 @@ const NAMES: [&str; 2] = ["ork", "ork2"];
 #[derive(Serialize)]
 struct Group<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    matcher: Option<&'a str>,
+    matcher: Option<String>,
     hooks: [Hook<'a>; 1],
 }
 
@@ -81,7 +81,7 @@ fn entry(harness: Harness, event: &str, command: &str, layout: &Layout<'_>) -> R
         command,
         timeout,
     };
-    let matcher = (event == BEFORE_TOOL).then_some(harness.shell_tool());
+    let matcher = (event == BEFORE_TOOL).then(|| harness.matcher());
     if harness == Harness::Antigravity && matcher.is_none() {
         return layout.value(3, &hook);
     }
@@ -241,7 +241,8 @@ mod tests {
     const COMMAND: &str = "exec /bin/ork2 hook codex";
 
     fn group(command: &str) -> Value {
-        json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": command, "timeout": 10 }] })
+        let hook = json!({ "type": "command", "command": command, "timeout": 10 });
+        json!({ "matcher": Codex.matcher(), "hooks": [hook] })
     }
 
     /// The groups before a tool call, after an edit of a file that has these.

@@ -71,6 +71,8 @@ pub(crate) struct Receipt {
 enum Outcome {
     /// The agent works, and reads it on the way.
     Working,
+    /// The agent has asked its user something, and reads it when it goes on.
+    Asking,
     /// The session was idle. It was woken, and has read it.
     Woken,
     /// The session was idle, and was told about it, but has not read it so far.
@@ -152,11 +154,12 @@ impl<'a> Desk<'a> {
     /// Tells a session about a message if that makes it read the message sooner.
     fn wake(&self, session: &Session, message: &Message, is_quiet: bool) -> Outcome {
         let reason = match session.state {
-            State::Working if !message.is_quiet => return Outcome::Working,
             _ if is_quiet => "quiet messages start no turn",
             _ if message.is_quiet => "it has got many from you in the last minutes",
+            State::Working if session.is_asking() => return Outcome::Asking,
+            State::Working => return Outcome::Working,
             State::Interrupted => "its user has interrupted it",
-            State::Working | State::Idle => return self.notify(session, message),
+            State::Idle => return self.notify(session, message),
         };
         Outcome::Waiting(reason.to_owned())
     }
@@ -308,6 +311,9 @@ impl fmt::Display for Receipt {
         match &self.outcome {
             Outcome::Working => {
                 formatter.write_str("is working, and reads this on the way or when its turn ends")
+            }
+            Outcome::Asking => {
+                formatter.write_str("waits for its user, and reads this when it goes on")
             }
             Outcome::Woken => formatter.write_str("was idle, and is reading this now"),
             Outcome::Told => {

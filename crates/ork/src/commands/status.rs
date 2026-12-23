@@ -68,12 +68,13 @@ impl fmt::Display for Status {
 impl Status {
     fn session(&self, session: &Session) -> [String; 6] {
         let is_you = self.you.as_ref() == Some(&session.name);
-        let age = age(self.now.saturating_sub(session.since));
+        let (activity, since) = session.activity();
+        let age = age(self.now.saturating_sub(since));
         let account = session.home.as_deref().and_then(|home| home.file_name());
         let account = account.map(|name| format!(" ({})", name.to_string_lossy()));
         [
             session.name.clone() + if is_you { " (you)" } else { "" },
-            format!("{} {age}", session.state.name()),
+            format!("{activity} {age}"),
             session.harness.clone() + &account.unwrap_or_default(),
             session.model.clone().unwrap_or_else(|| "-".to_owned()),
             session.worktree.display().to_string(),

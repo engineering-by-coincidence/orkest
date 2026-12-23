@@ -28,6 +28,9 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Option<
             let letters = reader.map(|id| {
                 let mailbox = ork_sessions::key(harness.name(), &id);
                 let home = home(environment)?;
+                let now = environment::now().as_secs();
+                let noted = Sessions::new(home.root()).goes_on(harness.name(), &id, &id, now);
+                noted.map_err(Error::Record)?;
                 mail::catch_up(&home, &mailbox, environment);
                 letters(&home, &mailbox, Access::of(harness, program), |_| true)
             });
@@ -52,25 +55,41 @@ fn handle(
     let home = home(environment)?;
     let access = Access::of(harness, &environment.program);
     let sessions = Sessions::new(home.root());
-    let mailbox = ork_sessions::key(harness.name(), &event.id);
+    let (name, id) = (harness.name(), &event.id[..]);
+    let mailbox = ork_sessions::key(name, id);
+    let now = environment::now().as_secs();
     let user_home = environment.user_home.as_deref();
     let record = |state| {
         let seen = Sighting {
-            harness: harness.name(),
-            id: &event.id,
+            harness: name,
+            id,
             home: environment.places().other(harness).map(Path::to_path_buf),
             model: event.model.clone(),
             directory: event.directory.clone(),
             state,
             process: environment.parent,
-            lock: user_home.and_then(|user_home| harness.lock(user_home, &event.id)),
+            lock: user_home.and_then(|user_home| harness.lock(user_home, id)),
         };
-        let recorded = sessions.record(seen, environment::now().as_secs());
-        let recorded = recorded.map_err(Error::Record)?;
+        let recorded = sessions.record(seen, now).map_err(Error::Record)?;
         note_route(&recorded.session, &sessions, environment);
         Ok(recorded)
     };
+    let nothing = (Moment::Stop, None);
     match event.phase {
+        // The user has the same session open in another window, and goes on there.
+        Phase::Opened | Phase::Ended
+            if sessions.is_elsewhere(name, id, environment.parent, now) =>
+        {
+            Ok(nothing)
+        }
+        Phase::Question => {
+            let noted = sessions.asks(name, id, &event.agent, now);
+            noted.map(|()| nothing).map_err(Error::Record)
+        }
+        Phase::Step => {
+            let noted = sessions.goes_on(name, id, &event.agent, now);
+            noted.map(|()| nothing).map_err(Error::Record)
+        }
         Phase::Prompt => {
             let recorded = record(State::Working)?;
             mail::catch_up(&home, &mailbox, environment);
@@ -97,11 +116,11 @@ fn handle(
             }
             Ok((Moment::Stop, letters))
         }
-        Phase::Idle => record(State::Idle).map(|_| (Moment::Stop, None)),
-        Phase::Interrupted => record(State::Interrupted).map(|_| (Moment::Stop, None)),
+        Phase::Opened | Phase::Failed => record(State::Idle).map(|_| nothing),
+        Phase::Interrupted => record(State::Interrupted).map(|_| nothing),
         Phase::Ended => {
-            let ended = sessions.end(harness.name(), &event.id);
-            ended.map(|()| (Moment::Stop, None)).map_err(Error::Record)
+            let ended = sessions.end(name, id);
+            ended.map(|()| nothing).map_err(Error::Record)
         }
     }
 }
