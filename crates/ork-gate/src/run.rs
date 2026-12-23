@@ -56,22 +56,25 @@ pub fn run(
     Ok(status)
 }
 
+/// Finds a command, takes assignments in front of it as a shell does, and reports a missing one as 127.
+const ENV: &str = "/usr/bin/env";
+
 /// Some sandboxes forbid a change of priority, and nice then complains on every run. So it is
-/// tried first on a command that does nothing. Both programs report a missing command as 127.
+/// tried first on a command that does nothing.
 fn at_low_priority(command: &[OsString]) -> Command {
     let nice = || {
         let mut nice = Command::new("/usr/bin/nice");
-        nice.args(["-n", NICENESS]);
+        nice.args(["-n", NICENESS, ENV]);
         nice
     };
     let is_allowed = nice()
-        .arg("/usr/bin/true")
+        .arg("true")
         .output()
         .is_ok_and(|trial| trial.status.success() && trial.stderr.is_empty());
     let mut runner = if is_allowed {
         nice()
     } else {
-        Command::new("/usr/bin/env")
+        Command::new(ENV)
     };
     runner.args(command);
     runner

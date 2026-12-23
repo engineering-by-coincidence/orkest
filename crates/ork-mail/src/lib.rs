@@ -25,8 +25,9 @@ const LONGEST: usize = 6_000;
 const FITS: usize = 9_000;
 
 /// Two agents could answer each other for ever. When one has sent the other this many messages within
-/// this time, the ones that follow start no turn.
-const BURST: usize = 10;
+/// this time, the ones that follow start no turn. Hooks can make Claude Code go on this often in a row,
+/// and what they hand over after that is lost.
+const BURST: usize = 8;
 const BURST_TIME: Duration = Duration::from_mins(10);
 
 /// The messages that were read, inside a mailbox.
@@ -88,7 +89,6 @@ impl Mail {
         }
         self.prune(now);
         let mailbox = self.directory.join(mailbox);
-        ork_home::create_private(&mailbox)?;
         let is_quiet = letter.is_quiet || is_burst(&mailbox, letter.from, now)?;
         let mut number = number(now);
         loop {
@@ -100,9 +100,12 @@ impl Mail {
                 sent: now.as_secs(),
                 is_quiet,
             };
+            ork_home::create_private(&mailbox)?;
             match place(&mailbox, &message) {
                 // Another message came in the same millisecond.
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+                // Another program has cleared the directory away, because it was empty.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 result => return Ok(result.map(|()| message)?),
             }
         }
@@ -170,18 +173,18 @@ impl Mail {
 
     /// Moves a message to those that were read. False when it was not there.
     fn mark(&self, mailbox: &str, id: &str) -> io::Result<bool> {
-        if !self.is_unread(mailbox, id) {
-            return Ok(false);
-        }
         let name = file(id);
         let message = self.directory.join(mailbox).join(&name);
-        // This may be the first one, or the directory was empty and was cleared away.
         let read = self.directory.join(mailbox).join(READ);
-        ork_home::create_private(&read)?;
-        match fs::rename(message, read.join(name)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            result => result.map(|()| true),
+        while self.is_unread(mailbox, id) {
+            ork_home::create_private(&read)?;
+            match fs::rename(&message, read.join(&name)) {
+                // Another program has moved it, or has cleared the directory away while it was empty.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                result => return result.map(|()| true),
+            }
         }
+        Ok(false)
     }
 
     /// Removes what is too old, and the mailboxes that are empty then.
@@ -220,11 +223,16 @@ fn file(id: &str) -> String {
     format!("{id}.json")
 }
 
-/// Puts the whole message in place in one step. Fails when another one is there.
+/// Puts the whole message in place in one step. Fails when another one has its number.
 fn place(mailbox: &Path, message: &Message) -> io::Result<()> {
-    let new = mailbox.join(format!("{}.{}", message.id, std::process::id()));
-    let result = fs::write(&new, serde_json::to_vec(message)?)
-        .and_then(|()| fs::hard_link(&new, mailbox.join(file(&message.id))));
+    let name = file(&message.id);
+    if mailbox.join(READ).join(&name).exists() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let path = mailbox.join(name);
+    let new = ork_home::beside(&path);
+    let result =
+        fs::write(&new, serde_json::to_vec(message)?).and_then(|()| fs::hard_link(&new, path));
     let _ = fs::remove_file(&new);
     result
 }
