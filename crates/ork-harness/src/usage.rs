@@ -5,6 +5,7 @@ mod claude;
 mod codex;
 mod dates;
 mod kiro;
+mod openrouter;
 #[cfg(test)]
 mod process_tests;
 
@@ -16,6 +17,8 @@ use serde_json::Value;
 
 use crate::process::{CallError, run_with};
 use crate::{Launcher, Worker};
+
+pub use openrouter::{ask as openrouter, key as openrouter_key};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Usage {
@@ -43,6 +46,7 @@ pub struct Window {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Credits {
     pub left: Option<f64>,
+    pub currency: Option<String>,
     pub unlimited: bool,
     pub resets: Option<u64>,
 }
@@ -55,13 +59,14 @@ impl Worker {
         now: u64,
         temporary: &Path,
     ) -> Result<Usage, CallError> {
-        match self {
+        let answer = match self {
             Self::ClaudeCode => claude::ask(launcher, now),
             Self::Codex => codex::ask(launcher),
             Self::Antigravity => antigravity::ask(launcher),
             Self::Kiro => kiro::ask(launcher, temporary),
-            Self::OpenCode => Err(missing("OpenCode has no quota of its own")),
-        }
+            Self::OpenCode => return Err(missing("OpenCode has no quota of its own")),
+        };
+        answer.map_err(|error| with_hint(self, error))
     }
 }
 
@@ -69,10 +74,43 @@ fn missing(reason: &str) -> CallError {
     CallError::Refused(reason.to_owned())
 }
 
-fn json(command: &mut std::process::Command, seconds: u64) -> Result<Value, CallError> {
-    command.env("ORK_RUN", "quota");
+fn unasked(worker: Worker) -> CallError {
+    let what = if worker == Worker::ClaudeCode {
+        "subscription quota"
+    } else {
+        "quota"
+    };
+    missing(&format!(
+        "nothing about its {what}; sign in with {}",
+        worker.program()
+    ))
+}
+
+fn with_hint(worker: Worker, error: CallError) -> CallError {
+    match error {
+        CallError::Refused(reason) if reason == "nothing about why" => missing(&format!(
+            "nothing about why; sign in with {}",
+            worker.program()
+        )),
+        other => other,
+    }
+}
+
+fn percent(left: f64) -> Option<f64> {
+    left.is_finite()
+        .then(|| (left.clamp(0.0, 100.0) * 10.0).round() / 10.0 + 0.0)
+}
+
+fn json(
+    command: &mut std::process::Command,
+    seconds: u64,
+    worker: Worker,
+) -> Result<Value, CallError> {
+    command
+        .env("ORK_RUN", "quota")
+        .env_remove("OPENROUTER_API_KEY");
     let output = run_with(command, "", Duration::from_secs(seconds))?;
-    serde_json::from_slice(&output).map_err(|_| missing("invalid usage JSON"))
+    serde_json::from_slice(&output).map_err(|_| unasked(worker))
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {

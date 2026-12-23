@@ -1,9 +1,11 @@
 //! ork quota: saved allowances, refreshed only when they are due.
 
 use std::fmt;
+use std::path::PathBuf;
 
-use ork_harness::{Launcher, Worker, usage};
-use ork_quota::{Account, Mode, Quota, Reading};
+use ork_harness::usage::{self, Credits, Usage};
+use ork_harness::{Launcher, Worker};
+use ork_quota::{Account, Mode, PaceNote, Quota, Reading, Window};
 use serde::Serialize;
 
 use crate::age::{age, until};
@@ -21,9 +23,14 @@ pub(crate) struct Report {
     now: u64,
 }
 
+enum Probe {
+    Cli(Launcher),
+    OpenRouter { curl: Option<PathBuf>, key: String },
+}
+
 pub(crate) fn run(refresh: bool, cached: bool, environment: &Environment) -> Result<Report, Error> {
     let installed = accounts(environment);
-    let accounts: Vec<_> = installed
+    let listed: Vec<_> = installed
         .iter()
         .map(|(account, _)| account.clone())
         .collect();
@@ -35,22 +42,15 @@ pub(crate) fn run(refresh: bool, cached: bool, environment: &Environment) -> Res
         Mode::Due
     };
     let ask = |account: &Account| {
-        let launcher = installed
+        let probe = installed
             .iter()
             .find(|(it, _)| it.harness == account.harness && it.account == account.account)
-            .map(|(_, launcher)| launcher)
+            .map(|(_, probe)| probe)
             .ok_or_else(|| "account disappeared".to_owned())?;
-        launcher
-            .worker
-            .usage(
-                launcher,
-                environment::now().as_secs(),
-                &environment.temporary,
-            )
-            .map_err(|error| error.to_string())
+        ask_probe(probe, environment)
     };
     let readings = Quota::new(home(environment)?.root()).read(
-        &accounts,
+        &listed,
         mode,
         || environment::now().as_secs(),
         ask,
@@ -64,12 +64,43 @@ pub(crate) fn run(refresh: bool, cached: bool, environment: &Environment) -> Res
     })
 }
 
-fn accounts(environment: &Environment) -> Vec<(Account, Launcher)> {
+fn ask_probe(probe: &Probe, environment: &Environment) -> Result<Usage, String> {
+    match probe {
+        Probe::Cli(launcher) => launcher
+            .worker
+            .usage(
+                launcher,
+                environment::now().as_secs(),
+                &environment.temporary,
+            )
+            .map_err(|error| error.to_string()),
+        Probe::OpenRouter {
+            curl: Some(curl),
+            key,
+        } => usage::openrouter(curl, environment.session_variables(), key)
+            .map_err(|error| error.to_string()),
+        Probe::OpenRouter { curl: None, .. } => Err("not on your PATH: curl".to_owned()),
+    }
+}
+
+fn accounts(environment: &Environment) -> Vec<(Account, Probe)> {
     let mut installed = Vec::new();
-    for worker in Worker::ALL
-        .into_iter()
-        .filter(|worker| *worker != Worker::OpenCode)
-    {
+    for worker in Worker::ALL {
+        if worker == Worker::OpenCode {
+            if let Some(key) = environment.openrouter_key() {
+                let account = Account {
+                    harness: worker.name().to_owned(),
+                    account: environment.usual_account(worker),
+                    name: "OpenRouter".to_owned(),
+                };
+                let probe = Probe::OpenRouter {
+                    curl: environment.find("curl"),
+                    key,
+                };
+                installed.push((account, probe));
+            }
+            continue;
+        }
         let Some(launcher) = environment.launcher(worker) else {
             continue;
         };
@@ -86,13 +117,13 @@ fn accounts(environment: &Environment) -> Vec<(Account, Launcher)> {
                 account: environment.account(&launcher),
                 name: name.to_owned(),
             };
-            installed.push((account, launcher));
+            installed.push((account, Probe::Cli(launcher)));
         }
     }
     installed
 }
 
-fn claude_accounts(environment: &Environment, base: &Launcher) -> Vec<(Account, Launcher)> {
+fn claude_accounts(environment: &Environment, base: &Launcher) -> Vec<(Account, Probe)> {
     let worker = Worker::ClaudeCode;
     let mut installed = Vec::new();
     for home in usage::claude_homes(&environment.places()) {
@@ -121,7 +152,7 @@ fn claude_accounts(environment: &Environment, base: &Launcher) -> Vec<(Account, 
             without: base.without.clone(),
             home: (usual.as_ref() != Some(&home)).then_some(home),
         };
-        installed.push((account, launcher));
+        installed.push((account, Probe::Cli(launcher)));
     }
     installed
 }
@@ -141,74 +172,109 @@ impl fmt::Display for Report {
     }
 }
 
-fn rows(reading: &Reading, now: u64) -> Vec<[String; 5]> {
+fn rows(reading: &Reading, now: u64) -> Vec<[String; 6]> {
     let name = &reading.account.name;
     let mut rows = Vec::new();
     for pool in &reading.pools {
         for window in &pool.windows {
-            let allowance = &window.allowance;
-            let label = pool.name.as_ref().map_or_else(
-                || allowance.name.clone(),
-                |pool| format!("{pool} {}", allowance.name),
-            );
-            rows.push([
-                name.clone(),
-                label,
-                format!("{:.1}% left", allowance.left),
-                reset(allowance.resets, now),
-                words(window.pace),
-            ]);
+            rows.push(window_row(
+                name,
+                pool.name.as_deref(),
+                window,
+                reading.read,
+                now,
+            ));
         }
     }
     if let Some(credits) = &reading.credits {
-        let left = if credits.unlimited {
-            "unlimited".to_owned()
-        } else {
-            credits
-                .left
-                .map_or_else(|| "unknown".to_owned(), |left| format!("{left:.2} left"))
-        };
         rows.push([
             name.clone(),
             "credits".to_owned(),
-            left,
+            credit_left(credits),
             reset(credits.resets, now),
+            String::new(),
             String::new(),
         ]);
     }
     if let Some(problem) = &reading.problem {
-        let old = reading.read.map_or_else(
-            || "no reading".to_owned(),
-            |read| format!("numbers {} old", age(now.saturating_sub(read))),
-        );
         rows.push([
             name.clone(),
             problem.clone(),
-            old,
+            String::new(),
+            String::new(),
             String::new(),
             String::new(),
         ]);
     }
+    if let Some(read) = reading.read {
+        let elapsed = now.saturating_sub(read);
+        if elapsed >= 60
+            && let Some([.., age_cell]) = rows.first_mut()
+        {
+            *age_cell = format!("{} ago", age(elapsed));
+        }
+    }
     rows
 }
 
-fn reset(time: Option<u64>, now: u64) -> String {
-    time.map_or_else(
-        || "unknown reset".to_owned(),
-        |time| {
-            if time <= now {
-                "reset due".to_owned()
-            } else {
-                format!("in {}", until(time - now))
-            }
-        },
-    )
+fn window_row(
+    account: &str,
+    pool: Option<&str>,
+    window: &Window,
+    read: Option<u64>,
+    now: u64,
+) -> [String; 6] {
+    let allowance = &window.allowance;
+    let label = pool.map_or_else(
+        || allowance.name.clone(),
+        |pool| format!("{pool} {}", allowance.name),
+    );
+    let (left, note) = if allowance.left <= 0.0 {
+        ("used up".to_owned(), String::new())
+    } else {
+        (
+            format!("{:.0}% left", allowance.left),
+            words(window, read, now),
+        )
+    };
+    [
+        account.to_owned(),
+        label,
+        left,
+        reset(allowance.resets, now),
+        note,
+        String::new(),
+    ]
 }
 
-fn words(pace: Option<f64>) -> String {
-    match pace {
-        Some(pace) if pace >= 10.0 => format!("{pace:.0} points above even use"),
-        Some(pace) if pace <= -10.0 => format!("{:.0} points below even use", -pace),
-        _ => String::new(),
+fn credit_left(credits: &Credits) -> String {
+    if credits.unlimited {
+        return "unlimited".to_owned();
+    }
+    let Some(left) = credits.left else {
+        return "unknown".to_owned();
+    };
+    match credits.currency.as_deref() {
+        Some("USD") => format!("${left:.2} left"),
+        Some(currency) => format!("{left:.2} {currency} left"),
+        None => format!("{left:.2} left"),
+    }
+}
+
+fn reset(time: Option<u64>, now: u64) -> String {
+    time.map_or_else(String::new, |time| {
+        if time <= now {
+            "reset due".to_owned()
+        } else {
+            format!("in {}", until(time - now))
+        }
+    })
+}
+
+fn words(window: &Window, read: Option<u64>, now: u64) -> String {
+    match window.pace_note(read, now) {
+        Some(PaceNote::RunsOutEarly) => "runs out early at this pace".to_owned(),
+        Some(PaceNote::ExpiresUnused(percent)) => format!("{percent}% will expire unused"),
+        None => String::new(),
     }
 }

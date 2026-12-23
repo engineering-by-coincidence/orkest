@@ -1,7 +1,7 @@
 # orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
-ground-up rewrite as a single Rust binary. It does four jobs, for Claude Code, Codex and Antigravity:
+ground-up rewrite as a single Rust binary. It does five jobs, for Claude Code, Codex and Antigravity:
 
 - **The gate.** Heavy commands such as full test suites and builds run one at a time across the
   machine. A hook refuses one that an agent starts outside the gate: a whole run of Vitest, Jest,
@@ -21,6 +21,9 @@ ground-up rewrite as a single Rust binary. It does four jobs, for Claude Code, C
   whose account, and print the answer. With `--after <number>` they go on with a conversation.
   `ork2 run follow <number>` shows what a model does, and `ork2 run steer <number> '...'` tells it
   something meanwhile. `ork2 models` lists the exact names of the models that they offer.
+- **Quota.** `ork2 quota` shows what is left of each account, when it resets, and whether it lasts until
+  then: Claude Code in every home, Codex, Antigravity and Kiro, and the balance at OpenRouter if there is
+  a key for it. It asks their own CLIs again when its numbers are more than a minute old.
 
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
 commands.

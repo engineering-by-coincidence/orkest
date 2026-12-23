@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Credits, Usage, dates, missing, text};
+use super::{Credits, Usage, dates, text, unasked};
 use crate::app_server::AppServer;
-use crate::{CallError, Launcher};
+use crate::{CallError, Launcher, Worker};
 
 pub(super) fn ask(launcher: &Launcher, temporary: &Path) -> Result<Usage, CallError> {
     let directory = Empty::new(temporary).map_err(CallError::Broken)?;
@@ -19,6 +19,7 @@ pub(super) fn ask(launcher: &Launcher, temporary: &Path) -> Result<Usage, CallEr
         .args(["acp", "--agent-engine=v3", "--workspace-trust=untrusted"])
         .current_dir(&directory.0)
         .env("KIRO_AGENT_CONFIG_DIR", &directory.0)
+        .env_remove("OPENROUTER_API_KEY")
         .env("ORK_RUN", "quota");
     let mut server = AppServer::connect(&mut command, Duration::from_secs(15), true)?;
     server.ask(
@@ -33,16 +34,16 @@ pub(super) fn ask(launcher: &Launcher, temporary: &Path) -> Result<Usage, CallEr
 
 fn parse(value: &Value) -> Result<Usage, CallError> {
     if value.get("success").and_then(Value::as_bool) != Some(true) {
-        return Err(missing("usage unavailable; account may not be signed in"));
+        return Err(unasked(Worker::Kiro));
     }
-    let data = value.get("data").ok_or_else(|| missing("no usage data"))?;
+    let data = value.get("data").ok_or_else(|| unasked(Worker::Kiro))?;
     let credit = data
         .get("usageBreakdowns")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .find(|entry| entry.get("resourceType").and_then(Value::as_str) == Some("CREDIT"))
-        .ok_or_else(|| missing("no credit allowance"))?;
+        .ok_or_else(|| unasked(Worker::Kiro))?;
     let unlimited = credit.get("hasLimit").and_then(Value::as_bool) == Some(false);
     let mut left = if unlimited {
         0.0
@@ -71,6 +72,7 @@ fn parse(value: &Value) -> Result<Usage, CallError> {
         pools: Vec::new(),
         credits: Some(Credits {
             left: (!unlimited).then_some(left),
+            currency: None,
             unlimited,
             resets: data
                 .get("billingCycleReset")
@@ -87,8 +89,8 @@ fn remaining(entry: &Value, total: &str) -> Result<f64, CallError> {
             .and_then(Value::as_f64)
             .filter(|number| *number >= 0.0)
     };
-    let total = number(total).ok_or_else(|| missing("incomplete credit breakdown"))?;
-    let used = number("used").ok_or_else(|| missing("incomplete credit breakdown"))?;
+    let total = number(total).ok_or_else(|| unasked(Worker::Kiro))?;
+    let used = number("used").ok_or_else(|| unasked(Worker::Kiro))?;
     Ok((total - used).max(0.0))
 }
 

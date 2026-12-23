@@ -19,8 +19,10 @@ pub(crate) struct Environment {
     /// From HOME alone. The standard library would fall back to the account database, so a
     /// process with a scrubbed environment would reach the real home without being told to.
     pub(crate) user_home: Option<PathBuf>,
+    xdg_data_home: Option<PathBuf>,
     claude_home: Option<PathBuf>,
     codex_home: Option<PathBuf>,
+    openrouter_key: Option<String>,
     path: OsString,
     pub(crate) temporary: PathBuf,
     /// This binary.
@@ -99,8 +101,10 @@ impl Environment {
                 .collect(),
             ork_home: std::env::var_os(ork_home::VARIABLE),
             user_home: directory("HOME").filter(|home| home.is_absolute()),
+            xdg_data_home: directory("XDG_DATA_HOME").filter(|path| path.is_absolute()),
             claude_home: directory("CLAUDE_CONFIG_DIR"),
             codex_home: directory("CODEX_HOME"),
+            openrouter_key: text("OPENROUTER_API_KEY"),
             path: std::env::var_os("PATH").unwrap_or_default(),
             temporary: std::env::temp_dir(),
             executable: std::env::current_exe().ok(),
@@ -152,12 +156,35 @@ impl Environment {
         if let Some(variable) = preferred.find(|it| self.account_variables.contains(it)) {
             return (*variable).to_owned();
         }
-        let usual = || {
-            let user_home = self.user_home.as_deref().unwrap_or(Path::new("~"));
-            user_home.join(launcher.worker.usual_home())
-        };
-        let home = launcher.home.clone().unwrap_or_else(usual);
-        home.display().to_string()
+        launcher.home.as_ref().map_or_else(
+            || self.usual_account(launcher.worker),
+            |home| home.display().to_string(),
+        )
+    }
+
+    /// The usual home that names a worker's account when no variable overrides it.
+    pub(crate) fn usual_account(&self, worker: Worker) -> String {
+        let user_home = self.user_home.as_deref().unwrap_or(Path::new("~"));
+        user_home.join(worker.usual_home()).display().to_string()
+    }
+
+    /// The variables that belong to a calling session and must not leak into a probe.
+    pub(crate) fn session_variables(&self) -> &[OsString] {
+        &self.session_variables
+    }
+
+    /// The key from `OPENROUTER_API_KEY` or `auth.json` in the `opencode` data directory.
+    pub(crate) fn openrouter_key(&self) -> Option<String> {
+        let data = self
+            .xdg_data_home
+            .clone()
+            .or_else(|| {
+                self.user_home
+                    .as_ref()
+                    .map(|home| home.join(".local/share"))
+            })
+            .map(|base| base.join("opencode"));
+        ork_harness::usage::openrouter_key(self.openrouter_key.as_deref(), data.as_deref())
     }
 
     /// Where a shell finds this binary under the name it was started by. The path is not

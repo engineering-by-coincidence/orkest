@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::process::{CallError, Group, wait};
+use crate::process::{CallError, Group, all, collect, complaint, wait};
 
 /// How long all the answers may take. They took 0.03 seconds in a test, but Codex may have to ask its
 /// vendor for the models.
@@ -21,6 +21,7 @@ const GOODBYE: Duration = Duration::from_secs(1);
 pub(crate) struct AppServer {
     process: Child,
     answers: mpsc::Receiver<Value>,
+    complaints: mpsc::Receiver<Vec<u8>>,
     deadline: Instant,
     asked: u64,
     rpc: bool,
@@ -52,9 +53,10 @@ impl AppServer {
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         let mut process = command.spawn().map_err(CallError::Broken)?;
         let group = Some(Group::of(&process));
+        let complaints = collect(process.stderr.take());
         let (sender, answers) = mpsc::channel();
         let output = process.stdout.take();
         thread::spawn(move || {
@@ -69,6 +71,7 @@ impl AppServer {
         Ok(Self {
             process,
             answers,
+            complaints,
             deadline: Instant::now() + patience,
             asked: 0,
             rpc,
@@ -97,8 +100,13 @@ impl AppServer {
                 return Err(CallError::Slow);
             }
             let left = self.deadline.saturating_duration_since(Instant::now());
-            let message = self.answers.recv_timeout(left);
-            let mut message = message.map_err(|_| CallError::Slow)?;
+            let mut message = match self.answers.recv_timeout(left) {
+                Ok(message) => message,
+                Err(mpsc::RecvTimeoutError::Timeout) => return Err(CallError::Slow),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(CallError::Refused(complaint(b"", &all(&self.complaints))));
+                }
+            };
             if message.get("method").is_some()
                 || message.get("id").and_then(Value::as_u64) != Some(id)
             {

@@ -1,5 +1,8 @@
 //! Quota collection with private homes and stand-in CLIs only.
 
+mod openrouter;
+mod review;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
@@ -9,7 +12,7 @@ use crate::support::{Run, Sandbox, wait_until};
 
 const SESSION: &str = "Current session: 24% used · 2h of 5h · resets Jan 2 at 9:15pm (UTC)\nCurrent week (all models): 36% used\nCurrent week (Opus): 18% used";
 
-fn login(sandbox: &Sandbox, home: &str) {
+pub(super) fn login(sandbox: &Sandbox, home: &str) {
     fs::create_dir_all(sandbox.user_home().join(home)).expect("the test fixture is valid");
     let file = if home == ".claude" {
         ".claude.json".to_owned()
@@ -23,7 +26,7 @@ fn login(sandbox: &Sandbox, home: &str) {
     .expect("the test fixture is valid");
 }
 
-fn claude(sandbox: &Sandbox, text: &str) {
+pub(super) fn claude(sandbox: &Sandbox, text: &str) {
     login(sandbox, ".claude");
     let value = json!({"is_error": false, "result": text});
     let script = format!(
@@ -41,7 +44,7 @@ printf '%s\n' '{value}'
     sandbox.script("bin/claude", &script);
 }
 
-fn codex(sandbox: &Sandbox, limits: &Value) {
+pub(super) fn codex(sandbox: &Sandbox, limits: &Value) {
     let response = json!({"id": 2, "result": limits});
     let script = format!(
         r#"
@@ -61,7 +64,7 @@ done
     sandbox.script("bin/codex", &script);
 }
 
-fn agy(sandbox: &Sandbox) {
+pub(super) fn agy(sandbox: &Sandbox) {
     let value = json!({"status":"SUCCESS","command":{"data":{"groups":[{
         "name":"Group Blue","buckets":[
             {"window":"weekly","remaining_fraction":0.65,"reset_time":"2028-03-04T12:30:00Z"},
@@ -83,7 +86,7 @@ printf '%s\n' '{value}'
     );
 }
 
-fn kiro(sandbox: &Sandbox, unlimited: bool) {
+pub(super) fn kiro(sandbox: &Sandbox, unlimited: bool) {
     let value = json!({"jsonrpc":"2.0","id":2,"result":{"success":true,"data":{
         "planName":"Example Plan", "billingCycleReset":"2028-04-01",
         "usageBreakdowns":[{"resourceType":"CREDIT","hasLimit":!unlimited,"limit":100,"used":20}],
@@ -111,12 +114,12 @@ done
     );
 }
 
-fn report(run: &Run) -> Value {
+pub(super) fn report(run: &Run) -> Value {
     assert_eq!(run.code, Some(0), "{}\n{}", run.stdout, run.stderr);
     serde_json::from_str(&run.stdout).expect("the test fixture is valid")
 }
 
-fn read(sandbox: &Sandbox, arguments: &[&str]) -> Value {
+pub(super) fn read(sandbox: &Sandbox, arguments: &[&str]) -> Value {
     report(&sandbox.ork(&[&["quota", "--json"], arguments].concat()))
 }
 
@@ -127,7 +130,7 @@ fn calls(sandbox: &Sandbox, cli: &str) -> usize {
         .count()
 }
 
-fn change_saved(sandbox: &Sandbox, change: impl FnOnce(&mut Value)) {
+pub(super) fn change_saved(sandbox: &Sandbox, change: impl FnOnce(&mut Value)) {
     let path = sandbox.ork_home().join("quota/readings.json");
     let mut value = serde_json::from_slice(&fs::read(&path).expect("the test fixture is valid"))
         .expect("the test fixture is valid");
@@ -161,24 +164,36 @@ fn each_harness_reports_its_numbers() {
         assert_eq!(account["problem"], Value::Null, "{account}");
     }
     check_claude(&accounts[0]);
-    assert_eq!(accounts[1]["plan"], "pro");
-    assert_eq!(accounts[1]["pools"][0]["windows"][0]["left"], 55.0);
-    assert!(accounts[1]["pools"][0]["windows"][0]["pace"].is_number());
-    assert_eq!(accounts[1]["pools"][1]["name"], "Example pool");
-    assert_eq!(accounts[1]["credits"]["left"], 123.25);
-    assert_eq!(
-        accounts[2]["pools"][0]["windows"].as_array().unwrap().len(),
-        2
-    );
-    assert_eq!(accounts[2]["pools"][0]["windows"][0]["left"], 65.0);
-    assert_eq!(
-        accounts[2]["pools"][0]["windows"][0]["resets"],
-        1_835_785_800u64
-    );
-    assert_eq!(accounts[3]["credits"]["left"], 117.5);
-    assert_eq!(accounts[3]["credits"]["resets"], 1_838_160_000u64);
+    check_codex_and_others(accounts);
     let directory = fs::read_to_string(sandbox.user_home().join("kiro-directory")).unwrap();
     assert!(!std::path::Path::new(directory.trim()).exists());
+}
+
+fn check_codex_and_others(accounts: &[Value]) {
+    let at = |index: usize, path: &str| {
+        accounts
+            .get(index)
+            .and_then(|account| account.pointer(path))
+            .expect("the reading has this field")
+    };
+    assert_eq!(at(1, "/plan"), "pro");
+    assert_eq!(at(1, "/pools/0/windows/0/left"), 55.0);
+    assert!(at(1, "/pools/0/windows/0/pace").is_number());
+    assert_eq!(at(1, "/pools/1/name"), "Example pool");
+    assert_eq!(at(1, "/credits/left"), 123.25);
+    assert_eq!(at(1, "/credits/currency"), &Value::Null);
+    assert_eq!(
+        at(2, "/pools/0/windows")
+            .as_array()
+            .expect("windows is an array")
+            .len(),
+        2
+    );
+    assert_eq!(at(2, "/pools/0/windows/0/left"), 65.0);
+    assert_eq!(at(2, "/pools/0/windows/0/resets"), 1_835_785_800u64);
+    assert_eq!(at(3, "/credits/left"), 117.5);
+    assert_eq!(at(3, "/credits/currency"), &Value::Null);
+    assert_eq!(at(3, "/credits/resets"), 1_838_160_000u64);
 }
 
 fn check_claude(claude: &Value) {
@@ -260,11 +275,8 @@ fn a_failed_try_keeps_the_old_reading_and_is_not_retried_immediately() {
     assert_eq!(read(&sandbox, &[]), failed);
     assert_eq!(calls(&sandbox, "claude"), 2);
     let text = sandbox.ork(&["quota", "--cached"]).stdout;
-    assert!(text.contains("76.0% left"), "{text}");
-    assert!(
-        text.contains("offline") && text.contains("numbers") && text.contains("old"),
-        "{text}"
-    );
+    assert!(text.contains("76% left"), "{text}");
+    assert!(text.contains("offline"), "{text}");
 }
 
 #[test]

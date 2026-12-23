@@ -10,7 +10,7 @@ use ork_harness::usage::Usage;
 use ork_home::{create_private, replace};
 use serde::{Deserialize, Serialize};
 
-pub use reading::{Reading, Window, pace};
+pub use reading::{PaceNote, Reading, Window, pace};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Account {

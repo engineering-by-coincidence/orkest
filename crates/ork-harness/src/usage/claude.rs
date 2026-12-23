@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Pool, Usage, Window, dates, json, missing};
+use super::{Pool, Usage, Window, dates, json, missing, percent, unasked};
 use crate::{CallError, Launcher, Worker};
 
 pub(super) fn ask(launcher: &Launcher, now: u64) -> Result<Usage, CallError> {
@@ -16,12 +16,17 @@ pub(super) fn ask(launcher: &Launcher, now: u64) -> Result<Usage, CallError> {
         "--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#, "--setting-sources", "",
         "--settings", r#"{"disableAllHooks":true}"#,
     ]);
-    parse(&json(&mut command, 90)?, now)
+    parse(&json(&mut command, 90, Worker::ClaudeCode)?, now)
 }
 
 fn parse(value: &Value, now: u64) -> Result<Usage, CallError> {
     if value.get("is_error").and_then(Value::as_bool) == Some(true) {
-        return Err(missing("usage request failed"));
+        let detail = value
+            .get("result")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|detail| !detail.is_empty());
+        return Err(detail.map_or_else(|| unasked(Worker::ClaudeCode), missing));
     }
     let text = value
         .get("result")
@@ -39,9 +44,7 @@ fn parse(value: &Value, now: u64) -> Result<Usage, CallError> {
         }
     }
     if usage.pools.is_empty() {
-        return Err(missing(
-            "no subscription usage; not signed in or no subscription",
-        ));
+        return Err(unasked(Worker::ClaudeCode));
     }
     Ok(usage)
 }
@@ -60,9 +63,7 @@ fn line_window(line: &str, now: u64) -> Option<(Option<String>, Window)> {
     };
     let (used, _) = rest.trim().split_once("% used")?;
     let used: f64 = used.parse().ok()?;
-    if !used.is_finite() || !(0.0..=100.0).contains(&used) {
-        return None;
-    }
+    let left = percent(100.0 - used)?;
     let resets = rest
         .split_once("resets ")
         .and_then(|(_, date)| dates::claude(date, now));
@@ -71,7 +72,7 @@ fn line_window(line: &str, now: u64) -> Option<(Option<String>, Window)> {
         Window {
             name: super::window_name(Some(minutes)),
             minutes: Some(minutes),
-            left: 100.0 - used,
+            left,
             resets,
         },
     ))
@@ -105,5 +106,15 @@ mod tests {
         assert_eq!(usage.pools.len(), 2);
         assert_eq!(usage.pools[0].windows.len(), 2);
         assert!(parse(&json!({"result": "Estimated cost: $0.00"}), 0).is_err());
+    }
+
+    #[test]
+    fn over_limit_and_negative_percentages_clamp_while_non_numbers_are_dropped() {
+        let (_, over) = line_window("Current session: 124% used", 0).unwrap();
+        assert_eq!(over.left, 0.0);
+        let (_, under) = line_window("Current week (all models): -5% used", 0).unwrap();
+        assert_eq!(under.left, 100.0);
+        assert!(line_window("Current session: inf% used", 0).is_none());
+        assert!(line_window("Current session: many% used", 0).is_none());
     }
 }

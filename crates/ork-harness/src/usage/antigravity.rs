@@ -2,13 +2,13 @@
 
 use serde_json::Value;
 
-use super::{Pool, Usage, Window, dates, json, missing, text};
-use crate::{CallError, Launcher};
+use super::{Pool, Usage, Window, dates, json, percent, text, unasked};
+use crate::{CallError, Launcher, Worker};
 
 pub(super) fn ask(launcher: &Launcher) -> Result<Usage, CallError> {
     let mut command = launcher.command();
     command.args(["-p", "/usage", "--output-format", "json"]);
-    parse(&json(&mut command, 60)?)
+    parse(&json(&mut command, 60, Worker::Antigravity)?)
 }
 
 fn parse(value: &Value) -> Result<Usage, CallError> {
@@ -17,7 +17,11 @@ fn parse(value: &Value) -> Result<Usage, CallError> {
         .and_then(Value::as_str)
         .is_some_and(|status| status != "SUCCESS")
     {
-        return Err(missing("usage request failed"));
+        let detail = text(value, "error")
+            .or_else(|| text(value, "response"))
+            .map(|detail| detail.trim().to_owned())
+            .filter(|detail| !detail.is_empty());
+        return Err(detail.map_or_else(|| unasked(Worker::Antigravity), CallError::Refused));
     }
     let groups = value
         .pointer("/command/data/groups")
@@ -34,7 +38,7 @@ fn parse(value: &Value) -> Result<Usage, CallError> {
         }
     }
     if pools.is_empty() {
-        return Err(missing("no quota windows"));
+        return Err(unasked(Worker::Antigravity));
     }
     Ok(Usage {
         pools,
@@ -47,9 +51,7 @@ fn window(bucket: &Value) -> Option<Window> {
         return None;
     }
     let left = bucket.get("remaining_fraction")?.as_f64()?;
-    if !(0.0..=1.0).contains(&left) {
-        return None;
-    }
+    let left = percent(left * 100.0)?;
     let name = text(bucket, "window")?;
     let minutes = match name.as_str() {
         "5h" => Some(300),
@@ -59,10 +61,38 @@ fn window(bucket: &Value) -> Option<Window> {
     Some(Window {
         name,
         minutes,
-        left: left * 100.0,
+        left,
         resets: bucket
             .get("reset_time")
             .and_then(Value::as_str)
             .and_then(dates::iso),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+    use serde_json::json;
+
+    #[test]
+    fn out_of_range_fractions_clamp_and_round_to_tenths() {
+        let usage = parse(&json!({
+            "status": "SUCCESS",
+            "command": {"data": {"groups": [{
+                "name": "Group Blue",
+                "buckets": [
+                    {"window": "weekly", "remaining_fraction": -0.15},
+                    {"window": "5h", "remaining_fraction": 0.1844},
+                    {"window": "5h", "remaining_fraction": 1.25},
+                    {"window": "5h", "remaining_fraction": "none"}
+                ]
+            }]}}
+        }))
+        .unwrap();
+        let windows = &usage.pools[0].windows;
+        assert_eq!(windows.len(), 3);
+        assert_eq!(windows[0].left, 0.0);
+        assert_eq!(windows[1].left, 18.4);
+        assert_eq!(windows[2].left, 100.0);
+    }
 }

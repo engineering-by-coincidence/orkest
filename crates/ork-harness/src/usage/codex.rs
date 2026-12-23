@@ -4,13 +4,16 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Credits, Pool, Usage, Window, missing, text, window_name};
+use super::{Credits, Pool, Usage, Window, percent, text, unasked, window_name};
 use crate::app_server::AppServer;
-use crate::{CallError, Launcher};
+use crate::{CallError, Launcher, Worker};
 
 pub(super) fn ask(launcher: &Launcher) -> Result<Usage, CallError> {
     let mut command = launcher.command();
-    command.env("ORK_RUN", "quota").current_dir("/");
+    command
+        .env("ORK_RUN", "quota")
+        .env_remove("OPENROUTER_API_KEY")
+        .current_dir("/");
     let mut server = AppServer::start_with(&mut command, Duration::from_secs(30))?;
     parse(&server.ask("account/rateLimits/read", &json!({}))?)
 }
@@ -29,9 +32,7 @@ fn parse(value: &Value) -> Result<Usage, CallError> {
         add(&mut usage, id, limit);
     }
     if usage.pools.is_empty() && usage.credits.is_none() {
-        return Err(missing(
-            "no rate limits or credits; account may not be signed in",
-        ));
+        return Err(unasked(Worker::Codex));
     }
     Ok(usage)
 }
@@ -68,6 +69,7 @@ fn add(usage: &mut Usage, id: &str, limit: &Value) {
                 };
                 Credits {
                     left,
+                    currency: None,
                     unlimited,
                     resets: None,
                 }
@@ -77,9 +79,7 @@ fn add(usage: &mut Usage, id: &str, limit: &Value) {
 
 fn window(value: &Value) -> Option<Window> {
     let used = value.get("usedPercent")?.as_f64()?;
-    if !(0.0..=100.0).contains(&used) {
-        return None;
-    }
+    let left = percent(100.0 - used)?;
     let minutes = value
         .get("windowDurationMins")
         .and_then(Value::as_u64)
@@ -88,7 +88,28 @@ fn window(value: &Value) -> Option<Window> {
     Some(Window {
         name: window_name(minutes),
         minutes,
-        left: 100.0 - used,
+        left,
         resets: value.get("resetsAt").and_then(Value::as_u64),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+    use serde_json::json;
+
+    #[test]
+    fn over_limit_windows_clamp_to_zero_and_non_numeric_windows_are_skipped() {
+        let usage = parse(&json!({
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 135, "windowDurationMins": 10080},
+                "secondary": {"usedPercent": "bad", "windowDurationMins": 300}
+            }
+        }))
+        .unwrap();
+        assert_eq!(usage.pools.len(), 1);
+        assert_eq!(usage.pools[0].windows.len(), 1);
+        assert_eq!(usage.pools[0].windows[0].left, 0.0);
+    }
 }

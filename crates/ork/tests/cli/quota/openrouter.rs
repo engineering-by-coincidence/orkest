@@ -1,0 +1,208 @@
+//! `OpenRouter` credit balance through a stand-in curl, checking key isolation and fallbacks.
+
+use std::fs;
+use std::path::Path;
+
+use serde_json::json;
+
+use super::{claude, read, report};
+use crate::support::Sandbox;
+
+fn curl(sandbox: &Sandbox, body: &str) {
+    let script = format!(
+        r#"
+printf '%s\n' "$@" > "$HOME/curl-args"
+/usr/bin/env > "$HOME/curl-env"
+/bin/cat > "$HOME/curl-stdin"
+printf '%s\n' '{body}'
+"#
+    );
+    sandbox.script("bin/curl", &script);
+}
+
+fn write_auth(directory: &Path, key: &str) {
+    let opencode = directory.join("opencode");
+    fs::create_dir_all(&opencode).expect("the test fixture is valid");
+    fs::write(
+        opencode.join("auth.json"),
+        json!({"openrouter": {"type": "api", "key": key}}).to_string(),
+    )
+    .expect("the test fixture is valid");
+}
+
+#[test]
+fn without_a_key_there_is_no_openrouter_account() {
+    let sandbox = Sandbox::new();
+    curl(
+        &sandbox,
+        r#"{"data":{"total_credits":50.0,"total_usage":12.25}}"#,
+    );
+    sandbox.script("bin/opencode", "exit 1");
+    assert_eq!(read(&sandbox, &[]), json!({"accounts": []}));
+    assert!(!sandbox.user_home().join("curl-args").exists());
+}
+
+#[test]
+fn openrouter_passes_the_key_only_on_curl_standard_input_and_formats_usd() {
+    let sandbox = Sandbox::new();
+    let secret = "or-fake-key-only-for-stdin-9182";
+    claude(&sandbox, "Current session: 20% used");
+    let claude_script = fs::read_to_string(sandbox.path("bin/claude")).unwrap();
+    sandbox.script(
+        "bin/claude",
+        &format!("/usr/bin/env > \"$HOME/claude-env\"\n{claude_script}"),
+    );
+    curl(
+        &sandbox,
+        r#"{"data":{"total_credits":50.0,"total_usage":12.25}}"#,
+    );
+
+    let json_run = sandbox
+        .prepare(&["quota", "--json"])
+        .env("OPENROUTER_API_KEY", secret)
+        .env("CLAUDE_CODE_SESSION_ID", "caller-session")
+        .run();
+    let value = report(&json_run);
+    let accounts = value["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), 2);
+    let openrouter = &accounts[1];
+    assert_eq!(openrouter["harness"], "opencode");
+    assert_eq!(openrouter["name"], "OpenRouter");
+    assert_eq!(
+        openrouter["account"],
+        sandbox
+            .user_home()
+            .join(".local/share/opencode")
+            .to_str()
+            .unwrap()
+    );
+    assert_eq!(openrouter["problem"], serde_json::Value::Null);
+    assert_eq!(
+        openrouter["credits"],
+        json!({
+            "left": 37.75,
+            "currency": "USD",
+            "unlimited": false,
+            "resets": null,
+        })
+    );
+
+    let text_run = sandbox
+        .prepare(&["quota", "--cached"])
+        .env("OPENROUTER_API_KEY", secret)
+        .run();
+    assert!(
+        text_run
+            .stdout
+            .contains("OpenRouter   credits  $37.75 left"),
+        "{}",
+        text_run.stdout
+    );
+
+    let saved = fs::read_to_string(sandbox.ork_home().join("quota/readings.json")).unwrap();
+    assert_curl_invocation(&sandbox, secret);
+    for exposed in [
+        &json_run.stdout, &json_run.stderr, &text_run.stdout, &text_run.stderr, &saved,
+    ] {
+        assert!(
+            !exposed.contains(secret),
+            "key leaked into output or cache: {exposed}"
+        );
+    }
+}
+
+fn assert_curl_invocation(sandbox: &Sandbox, secret: &str) {
+    let read_home = |file| {
+        fs::read_to_string(sandbox.user_home().join(file)).expect("the stand-in wrote its capture")
+    };
+    let captured = read_home("curl-args");
+    let arguments: Vec<_> = captured.lines().collect();
+    assert_eq!(arguments.first().copied(), Some("--disable"), "{captured}");
+    assert_eq!(
+        arguments,
+        [
+            "--disable", "--silent", "--show-error", "--fail", "--max-time", "10", "--proto",
+            "=https", "--config", "-",
+        ]
+    );
+    assert!(
+        !captured.contains("-L") && !captured.contains("--location"),
+        "{captured}"
+    );
+    assert!(!captured.contains(secret), "{captured}");
+
+    let curl_env = read_home("curl-env");
+    assert!(!curl_env.contains(secret), "{curl_env}");
+    assert!(!curl_env.contains("OPENROUTER_API_KEY"), "{curl_env}");
+    assert!(!curl_env.contains("CLAUDE_CODE_SESSION_ID"), "{curl_env}");
+
+    let claude_env = read_home("claude-env");
+    assert!(!claude_env.contains(secret), "{claude_env}");
+
+    let stdin = read_home("curl-stdin");
+    assert!(
+        stdin.contains("url = \"https://openrouter.ai/api/v1/credits\""),
+        "{stdin}"
+    );
+    assert!(
+        stdin.contains(&format!("header = \"Authorization: Bearer {secret}\"")),
+        "{stdin}"
+    );
+}
+
+#[test]
+fn openrouter_reads_auth_json_from_default_or_xdg_data_home_and_env_key_wins() {
+    let sandbox = Sandbox::new();
+    curl(
+        &sandbox,
+        r#"{"data":{"total_credits":20.0,"total_usage":4.5}}"#,
+    );
+
+    write_auth(
+        &sandbox.user_home().join(".local/share"),
+        "from-default-auth",
+    );
+    let value = read(&sandbox, &[]);
+    assert_eq!(value["accounts"][0]["credits"]["left"], 15.5);
+    let stdin = fs::read_to_string(sandbox.user_home().join("curl-stdin")).unwrap();
+    assert!(stdin.contains("Bearer from-default-auth"), "{stdin}");
+
+    let xdg = sandbox.path("custom-data");
+    write_auth(&xdg, "from-xdg-auth");
+    let xdg_run = sandbox
+        .prepare(&["quota", "--json", "--refresh"])
+        .env("XDG_DATA_HOME", &xdg)
+        .run();
+    assert_eq!(report(&xdg_run)["accounts"][0]["credits"]["left"], 15.5);
+    let stdin = fs::read_to_string(sandbox.user_home().join("curl-stdin")).unwrap();
+    assert!(stdin.contains("Bearer from-xdg-auth"), "{stdin}");
+
+    let env_run = sandbox
+        .prepare(&["quota", "--json", "--refresh"])
+        .env("XDG_DATA_HOME", &xdg)
+        .env("OPENROUTER_API_KEY", "from-env-override")
+        .run();
+    assert_eq!(report(&env_run)["accounts"][0]["credits"]["left"], 15.5);
+    let stdin = fs::read_to_string(sandbox.user_home().join("curl-stdin")).unwrap();
+    assert!(stdin.contains("Bearer from-env-override"), "{stdin}");
+}
+
+#[test]
+fn missing_curl_is_reported_on_the_openrouter_account() {
+    let sandbox = Sandbox::new();
+    let run = sandbox
+        .prepare(&["quota", "--json"])
+        .env("OPENROUTER_API_KEY", "made-up-key")
+        .run();
+    let value = report(&run);
+    assert_eq!(value["accounts"][0]["name"], "OpenRouter");
+    assert_eq!(value["accounts"][0]["read"], serde_json::Value::Null);
+    assert_eq!(value["accounts"][0]["problem"], "not on your PATH: curl");
+
+    let text = sandbox
+        .prepare(&["quota", "--cached"])
+        .env("OPENROUTER_API_KEY", "made-up-key")
+        .run()
+        .stdout;
+    assert_eq!(text, "OpenRouter  not on your PATH: curl\n");
+}
