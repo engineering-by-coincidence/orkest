@@ -1,5 +1,6 @@
 //! The tools: what a client is told about them, and what it sends for them.
 
+use ork_harness::Harness;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -46,8 +47,9 @@ impl Call {
     }
 }
 
-pub(crate) fn list() -> [Value; 5] {
-    [
+/// What an agent of this harness can call.
+pub(crate) fn list(harness: Harness) -> Vec<Value> {
+    let mut tools = vec![
         tool(
             "status",
             "Lists the agent sessions that are open on this machine: name, state, harness, model, \
@@ -109,23 +111,32 @@ pub(crate) fn list() -> [Value; 5] {
                 },
             }),
         ),
-        tool(
-            "mail_ack",
-            "Marks messages as read, so that no hook shows them again.",
-            false,
-            &json!({
-                "type": "object",
-                "properties": {
-                    "ids": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "The ids that the messages came with.",
-                    },
+    ];
+    // In Antigravity a message counts as read once its agent has seen it.
+    if harness != Harness::Antigravity {
+        tools.push(mail_ack());
+    }
+    tools
+}
+
+fn mail_ack() -> Value {
+    tool(
+        "mail_ack",
+        "Marks messages as read, so that no hook shows them again.",
+        false,
+        &json!({
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 1,
+                    "description": "The ids that the messages came with.",
                 },
-                "required": ["ids"],
-            }),
-        ),
-    ]
+            },
+            "required": ["ids"],
+        }),
+    )
 }
 
 fn tool(name: &str, description: &str, only_reads: bool, schema: &Value) -> Value {

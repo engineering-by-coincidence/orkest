@@ -198,6 +198,9 @@ impl<'a> Desk<'a> {
     }
 
     pub(crate) fn acknowledge(&self, ids: &[String]) -> Result<Report, Error> {
+        if ids.is_empty() {
+            return Err(Error::NoMessage(String::new()));
+        }
         for id in ids {
             let is_there = self.mail.acknowledge(&self.own.key(), id);
             if !is_there.map_err(Error::Mailbox)? {

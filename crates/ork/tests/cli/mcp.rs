@@ -134,10 +134,11 @@ fn a_client_learns_what_there_is() {
         assert_eq!(client.request("ping", &Value::Null), json!({}));
         let tools = client.request("tools/list", &json!({}))["tools"].take();
         let names = tools.as_array().unwrap().iter().map(|tool| &tool["name"]);
-        assert_eq!(
-            names.collect::<Vec<_>>(),
-            ["status", "focus", "mail_send", "mail_read", "mail_ack"]
-        );
+        let names: Vec<_> = names.collect();
+        let expected = ["status", "focus", "mail_send", "mail_read", "mail_ack"];
+        // In Antigravity a message is read once it is shown, so the last one has no use there.
+        let count = if harness == "antigravity" { 4 } else { 5 };
+        assert_eq!(names, expected[..count]);
     }
 }
 
@@ -220,6 +221,9 @@ fn two_sessions_write_to_each_other() {
             let read = Ok(format!("read: {id}"));
             assert_eq!(client.call(OWN, "mail_ack", &ids), read);
         }
+        let none = client.call(OWN, "mail_ack", &json!({ "ids": [] }));
+        let error = "error: this session has no message with the id ``";
+        assert_eq!(none, Err(error.to_owned()));
         assert_eq!(client.call(OWN, "mail_read", &json!({})), nothing);
 
         // Nobody else can start a turn for this one.
