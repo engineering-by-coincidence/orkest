@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "ork.quota",
+    "Name": "Ork Quota",
+    "Description": "Account quota and credit balances",
+    "Icon": "office-chart-bar",
+    "Category": "System Information",
+    "License": "MIT"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

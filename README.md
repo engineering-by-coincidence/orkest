@@ -79,6 +79,10 @@ Commands in a sandbox take turns too. If they may not write to `~/.cache/ork`, t
 name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWrite` in Claude Code's
 `settings.json`, or to `writable_roots` under `[sandbox_workspace_write]` in Codex's `config.toml`.
 
+- **Desktop quota.** The optional [macOS menu bar app](adapters/macos/README.md) and
+  [Plasma 6 widget](adapters/plasma/README.md) show `ork2 quota` on the desktop; `ork2 setup` does
+  not install them.
+
 ## Files for a worktree
 
 A linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart` in Claude
