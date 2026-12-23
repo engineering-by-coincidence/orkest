@@ -1,7 +1,7 @@
 # orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
-ground-up rewrite as a single Rust binary. It does five jobs, for Claude Code, Codex and Antigravity:
+ground-up rewrite as a single Rust binary. It does six jobs, for Claude Code, Codex and Antigravity:
 
 - **The gate.** Heavy commands such as full test suites and builds run one at a time across the
   machine. A hook refuses one that an agent starts outside the gate: a whole run of Vitest, Jest,
@@ -24,6 +24,8 @@ ground-up rewrite as a single Rust binary. It does five jobs, for Claude Code, C
 - **Quota.** `ork2 quota` shows what is left of each account, when it resets, and whether it lasts until
   then: Claude Code in every home, Codex, Antigravity and Kiro, and the balance at OpenRouter if there is
   a key for it. It asks their own CLIs again when its numbers are more than a minute old.
+- **Files for a worktree.** A session or a worker that starts in a linked worktree of Git gets the ignored
+  files that it needs from the main one, such as `.env`. [More about it below](#files-for-a-worktree).
 
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
 commands.
@@ -72,6 +74,21 @@ the setup is. The tools are there in a session that starts after the setup.
 Commands in a sandbox take turns too. If they may not write to `~/.cache/ork`, those who wait see no
 name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWrite` in Claude Code's
 `settings.json`, or to `writable_roots` under `[sandbox_workspace_write]` in Codex's `config.toml`.
+
+## Files for a worktree
+
+A linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart` in Claude
+Code, or at the first prompt in Codex and Antigravity — and before `ork2 run` starts a worker there,
+`ork2` copies from the main worktree:
+
+- every regular file in the root of the main worktree whose name begins with `.env` and that Git ignores;
+- every other regular file that Git ignores and that `.worktreeinclude` in the root of the main worktree
+  matches. `.worktreeinclude` uses `.gitignore` syntax, with `!` for exceptions.
+
+Existing files and links are never overwritten, copies get mode `0600` (new directories `0700`), and the
+agent's environment is untouched. At most 200 files and 50 MB are copied; if there is more or Git fails,
+the `.env` files are still copied and the agent is told why the rest was left out. When files are copied,
+the agent is told their names once. `ork2 consult` copies nothing.
 
 ## Limit what may be used where
 
