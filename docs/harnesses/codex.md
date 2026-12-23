@@ -71,7 +71,8 @@ Seen in interactive sessions, with a stand-in for the model.
   hooks itself and sends `SessionEnd` when it is done. A shell runs the command, and with `exec` in
   front it does not stay in between.
 - `SessionEnd` comes when no window has had the session open for a minute. The documentation says 30
-  minutes. It also comes when the app server gets a SIGTERM.
+  minutes. It also comes when the app server gets a SIGTERM. Codex's own updater does that after a
+  release, also while windows are open. They go on, and report again with their next prompt.
 - Sessions that start within a minute of each other share the first 8 characters of `session_id`.
 - A hook for `SessionEnd` or `Interrupt` has 1 second, or up to 3 with a `timeout`, according to the
   documentation. What it prints has to be JSON or nothing.
@@ -147,7 +148,9 @@ sandbox: with that mode set, one could write to a directory that a command could
   trusted it again.
 - `ork setup` puts its hook where the one it replaces was, and leaves an empty group when it takes
   one out that others follow.
-- **A session is gone** after its `SessionEnd`, or when the app server has ended.
+- **A session is gone** after its `SessionEnd`, or when the app server has ended. An update of Codex
+  takes every session off the list until its next prompt. Mail from before waits for it, and nobody
+  can send it more until then.
 - **After a failed request a session looks as if it were working,** until its next event.
 - **Only an idle session is woken.** One that works gets its mail from a hook, and a text in its queue
   would start another turn for nothing.
