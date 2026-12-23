@@ -1,0 +1,52 @@
+{
+  "name": "Orkest",
+  "about": "Agent attention, mailbox and usage",
+  "place": "none",
+  "focusable": true,
+  "overlay": {
+    "width": 480,
+    "height": 640
+  },
+  "palette": [
+    {
+      "title": "Orkest: Open Agents Panel",
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "ork",
+        "props": {
+          "mode": "agents"
+        }
+      },
+      "words": "orkest agents sessions workers"
+    },
+    {
+      "title": "Orkest: Floating Desk",
+      "command": "mod.open",
+      "args": {
+        "name": "ork"
+      },
+      "words": "orkest peers mailbox overlay desk window"
+    },
+    {
+      "title": "Orkest: Usage",
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "ork",
+        "props": {
+          "mode": "usage"
+        }
+      },
+      "words": "orkest quota monitor usage limits"
+    },
+    {
+      "title": "Orkest: Switch to Orkest Layout",
+      "command": "layout.switch",
+      "args": {
+        "name": "ork"
+      },
+      "words": "orkest layout workspace dock sidebar"
+    }
+  ]
+}

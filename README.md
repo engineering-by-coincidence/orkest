@@ -37,6 +37,9 @@ Agents also get presence and mail as tools of an MCP server, `ork`. These work w
 commands. Hooks and the server tell each session what `ork2` is for at its first prompt and after
 compaction, so nothing has to be added to project instruction files.
 
+- **Herdr plugin.** [adapters/herdr](adapters/herdr/README.md) installs the `ork` panel, pane header,
+  tab bar and layout into Herdr Desktop without touching your settings or modified files.
+
 ## Install
 
 Needs git and the Rust toolchain named in `rust-toolchain.toml`. `~/.local/bin` stands for any

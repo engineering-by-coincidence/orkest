@@ -37,7 +37,7 @@ A new top-level entry must be added to the allowlist in `crates/xtask/src/struct
   `environment.rs` and `output.rs`. Everything else takes values and returns reports, so it can be
   tested without globals.
 - **Size.** A source file has at most 500 lines and a Markdown file 200. Shipped Rust has at most
-  20,000 lines in total, `adapters/` 4,000 of at most 140 characters each, and the binary has at most
+  20,000 lines in total, `adapters/` 25,000 of at most 140 characters each, and the binary has at most
   12 top-level commands.
 - **One language.** Python, JavaScript, shell and similar files fail the gate outside `adapters/`.
 - **Commit subjects** have the form `type(scope): description`.

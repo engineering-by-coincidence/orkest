@@ -18,8 +18,9 @@ const MAX_MARKDOWN_LINES: usize = 200;
 /// All shipped Rust: every src directory under crates, except xtask.
 const MAX_PRODUCT_LINES: usize = 20_000;
 
-/// Everything under adapters. An adapter passes data to its host; the logic stays in Rust.
-const MAX_ADAPTER_LINES: usize = 4_000;
+/// Everything under adapters. The Herdr plugin draws a user interface, which the host only takes
+/// as JavaScript; what ork knows and does stays in Rust.
+const MAX_ADAPTER_LINES: usize = 25_000;
 
 /// Widest line in an adapter source file, in characters.
 const MAX_ADAPTER_LINE_CHARS: usize = 140;
@@ -328,12 +329,12 @@ mod tests {
 
     #[test]
     fn adapters_have_a_budget_of_their_own() {
-        let entries: Vec<Entry> = (0..10)
-            .map(|index| entry(&format!("adapters/host/part_{index}.css"), 401))
+        let entries: Vec<Entry> = (0..51)
+            .map(|index| entry(&format!("adapters/host/part_{index}.js"), 491))
             .collect();
         assert_eq!(
             violations(&entries),
-            ["4010 adapter lines, the budget is 4000"]
+            ["25041 adapter lines, the budget is 25000"]
         );
     }
 
