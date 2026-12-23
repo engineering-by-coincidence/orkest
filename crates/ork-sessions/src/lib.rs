@@ -1,0 +1,191 @@
+//! The agent sessions that are open on this machine.
+//!
+//! Each has a file of its own, which only its hooks write, so nobody has to wait for a lock. One
+//! that is killed leaves its file behind, and the operating system says that it is gone.
+
+mod life;
+mod name;
+mod place;
+
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use serde::{Deserialize, Serialize};
+
+use crate::place::Place;
+
+/// Seconds after which a session that nothing was heard of is dropped. Its next event brings it
+/// back. This is for the rare one that only seems open, because another program got its process id.
+const KEPT: u64 = 7 * 24 * 60 * 60;
+
+/// The open sessions of one ork home.
+pub struct Sessions {
+    directory: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Working,
+    /// It waits for its user.
+    Idle,
+}
+
+/// An open session.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Session {
+    /// What people and agents call it.
+    pub name: String,
+    pub harness: String,
+    /// What its harness calls it.
+    pub id: String,
+    /// The home of its harness, if that is not the usual one. A second account has one.
+    pub home: Option<PathBuf>,
+    pub model: Option<String>,
+    pub directory: PathBuf,
+    pub worktree: PathBuf,
+    /// What all worktrees of a repository share.
+    pub project: PathBuf,
+    pub state: State,
+    /// When it came into this state, in seconds since 1970.
+    pub since: u64,
+    /// The process that calls its hooks. Several sessions can share one.
+    pub process: u32,
+    /// A file that its harness keeps locked while it is open.
+    pub lock: Option<PathBuf>,
+}
+
+/// A session as one of its hooks sees it.
+pub struct Sighting<'a> {
+    pub harness: &'a str,
+    pub id: &'a str,
+    pub home: Option<PathBuf>,
+    pub model: Option<String>,
+    pub directory: PathBuf,
+    pub state: State,
+    pub process: u32,
+    /// A file that its harness may keep locked while it is open.
+    pub lock: Option<PathBuf>,
+}
+
+impl Sessions {
+    pub fn new(home: &Path) -> Self {
+        Self {
+            directory: home.join("sessions"),
+        }
+    }
+
+    /// Records what a hook sees, at a time in seconds since 1970.
+    pub fn record(&self, seen: Sighting<'_>, now: u64) -> io::Result<()> {
+        let path = self.path(seen.harness, seen.id);
+        // What a session left behind that was killed says nothing about the one that resumes it.
+        let before = read(&path).filter(|before| before.is_open(now));
+        let place = Place::of(&seen.directory);
+        let session = Session {
+            // It keeps its name when it moves to another project.
+            name: before.as_ref().map_or_else(
+                || name::of(seen.id, &place.name()),
+                |before| before.name.clone(),
+            ),
+            harness: seen.harness.to_owned(),
+            id: seen.id.to_owned(),
+            home: seen.home,
+            // Not every event has it.
+            model: seen
+                .model
+                .or_else(|| before.as_ref().and_then(|before| before.model.clone())),
+            directory: seen.directory,
+            worktree: place.worktree,
+            project: place.project,
+            state: seen.state,
+            since: before
+                .as_ref()
+                .filter(|before| before.state == seen.state)
+                .map_or(now, |before| before.since),
+            process: seen.process,
+            // A harness that stops using its lock must not make its sessions look closed.
+            lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
+        };
+        if before.as_ref() == Some(&session) {
+            return Ok(());
+        }
+        ork_home::create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
+        if before.is_none() {
+            self.prune(now);
+        }
+        replace(&path, &serde_json::to_vec(&session)?).map_err(|error| at(&path, &error))
+    }
+
+    /// Forgets a session that has ended.
+    pub fn end(&self, harness: &str, id: &str) -> io::Result<()> {
+        let path = self.path(harness, id);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(&path, &error)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Every session that is open now. Those in the same worktree follow each other.
+    pub fn open(&self, now: u64) -> io::Result<Vec<Session>> {
+        let files = self.files().map_err(|error| at(&self.directory, &error))?;
+        let mut sessions: Vec<_> = files
+            .iter()
+            .filter_map(|path| read(path))
+            .filter(|session| session.is_open(now))
+            .collect();
+        sessions.sort_by(|a, b| (&a.worktree, &a.name).cmp(&(&b.worktree, &b.name)));
+        Ok(sessions)
+    }
+
+    /// Removes what the sessions left behind that could not say goodbye.
+    fn prune(&self, now: u64) {
+        for path in self.files().unwrap_or_default() {
+            if !read(&path).is_some_and(|session| session.is_open(now)) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    fn files(&self) -> io::Result<Vec<PathBuf>> {
+        let entries = match fs::read_dir(&self.directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        let paths = entries.flatten().map(|entry| entry.path());
+        // The others are about to take the place of one of these.
+        let is_whole = |path: &PathBuf| path.extension().is_some_and(|it| it == "json");
+        Ok(paths.filter(is_whole).collect())
+    }
+
+    /// An id can hold anything, and its hash is always good for a file name.
+    fn path(&self, harness: &str, id: &str) -> PathBuf {
+        let hash = name::hash(id);
+        self.directory.join(format!("{harness}-{hash:016x}.json"))
+    }
+}
+
+impl Session {
+    fn is_open(&self, now: u64) -> bool {
+        let is_locked = self.lock.as_deref().and_then(life::is_locked);
+        now.saturating_sub(self.since) < KEPT
+            && is_locked.unwrap_or_else(|| life::exists(self.process))
+    }
+}
+
+fn read(path: &Path) -> Option<Session> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// Puts the file in place in one step, so that nobody reads half of it.
+fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
+    let new = path.with_extension(std::process::id().to_string());
+    let result = fs::write(&new, content).and_then(|()| fs::rename(&new, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    result
+}
+
+fn at(path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}

@@ -63,14 +63,7 @@ fn enter(gate: &Gate, command: &[OsString], environment: &Environment) -> Option
 fn waiting(inside: Option<Holder>) -> String {
     inside.map_or_else(
         || "gate: waiting for another command".to_owned(),
-        |holder| {
-            format!(
-                "gate: waiting for \"{}\" in {} (process {})",
-                holder.command,
-                holder.directory.display(),
-                holder.pid
-            )
-        },
+        |holder| format!("gate: waiting for {holder}"),
     )
 }
 

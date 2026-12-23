@@ -10,10 +10,13 @@ mod installation;
 mod json;
 mod trust;
 
+use std::path::{Path, PathBuf};
+
+pub use crate::event::{Event, Phase, SessionEvent};
 pub use crate::file::FileError;
 pub use crate::installation::{Installation, Obstacle, Places, State};
 
-/// An agent's program that calls ork before it runs a shell command.
+/// An agent's program that calls ork.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Harness {
     ClaudeCode,
@@ -31,5 +34,11 @@ impl Harness {
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
         }
+    }
+
+    /// The file that it keeps locked while a session is open. Only Antigravity has one.
+    pub fn lock(self, user_home: &Path, session: &str) -> Option<PathBuf> {
+        let locks = user_home.join(".gemini/antigravity-cli/presence");
+        (self == Self::Antigravity).then(|| locks.join(format!("{session}.lock")))
     }
 }

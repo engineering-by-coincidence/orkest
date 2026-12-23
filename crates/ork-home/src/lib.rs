@@ -5,8 +5,10 @@
 
 use std::error::Error;
 use std::ffi::OsStr;
-use std::fmt;
+use std::fs::DirBuilder;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::{fmt, io};
 
 /// Environment variable that overrides the default location.
 pub const VARIABLE: &str = "ORK_HOME";
@@ -71,6 +73,15 @@ impl Home {
     pub fn source(&self) -> Source {
         self.source
     }
+}
+
+/// Creates a directory of ork, and those above it. Command lines, messages and output can hold
+/// secrets, so only the user may read it.
+pub fn create_private(directory: &Path) -> io::Result<()> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, HomeError> {

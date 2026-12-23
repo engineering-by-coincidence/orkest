@@ -14,6 +14,8 @@ clap = { version = "4.6.10", features = ["derive"] }
 ork-gate = { path = "crates/ork-gate" }
 ork-harness = { path = "crates/ork-harness" }
 ork-home = { path = "crates/ork-home" }
+ork-sessions = { path = "crates/ork-sessions" }
+rustix = { version = "1.1.7", features = ["process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 

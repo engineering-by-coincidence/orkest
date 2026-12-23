@@ -4,12 +4,13 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use ork_gate::Gate;
-use ork_harness::{Installation, Obstacle, Places, State};
+use ork_harness::{Installation, Obstacle, State};
 use serde::Serialize;
 
 use crate::commands::home;
 use crate::environment::Environment;
 use crate::error::Error;
+use crate::table::Table;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Task {
@@ -42,11 +43,7 @@ pub(crate) fn run(task: Task, environment: &Environment) -> Result<Report, Error
         None if task == Task::Remove => PathBuf::from(&environment.program),
         None => return Err(Error::NotOnPath(environment.program.clone())),
     };
-    let installations = Installation::all(&Places {
-        user_home: environment.user_home.as_deref(),
-        claude_home: environment.claude_home.as_deref(),
-        codex_home: environment.codex_home.as_deref(),
-    });
+    let installations = Installation::all(&environment.places());
     if installations.is_empty() {
         return Err(Error::NoHarness);
     }
@@ -106,14 +103,7 @@ fn explain(obstacle: Obstacle) -> &'static str {
 
 impl fmt::Display for Report {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let homes = self
-            .harnesses
-            .iter()
-            .map(|row| row.home.display().to_string());
-        let homes: Vec<_> = homes.collect();
-        let width = homes.iter().map(String::len).max().unwrap_or_default();
-        for (index, (row, home)) in self.harnesses.iter().zip(&homes).enumerate() {
-            let line_break = if index == 0 { "" } else { "\n" };
+        let rows = self.harnesses.iter().map(|row| {
             let state = match (row.hook, row.changed) {
                 (Some(State::Installed), _) => "installed",
                 (Some(State::Outdated), _) => "out of date",
@@ -121,15 +111,13 @@ impl fmt::Display for Report {
                 (Some(State::Missing), false) => "not installed",
                 (None, _) => "failed",
             };
-            write!(
-                formatter,
-                "{line_break}{:<11}  {home:<width$}  {state}",
-                row.harness
-            )?;
-            if let Some(problem) = &row.problem {
-                write!(formatter, ": {problem}")?;
-            }
-        }
-        Ok(())
+            let problem = row.problem.as_ref().map(|problem| format!(": {problem}"));
+            [
+                row.harness.to_owned(),
+                row.home.display().to_string(),
+                state.to_owned() + &problem.unwrap_or_default(),
+            ]
+        });
+        Table(rows.collect()).fmt(formatter)
     }
 }

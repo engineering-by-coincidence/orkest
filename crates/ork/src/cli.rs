@@ -46,6 +46,8 @@ pub(crate) enum Command {
         #[arg(long)]
         remove: bool,
     },
+    /// Show which sessions are open and who is inside the gate.
+    Status,
 }
 
 fn harness(name: &str) -> Result<Harness, String> {
