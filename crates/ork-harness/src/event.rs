@@ -1,4 +1,4 @@
-//! What a harness tells ork, and how to refuse a command.
+//! What a harness tells ork, and how ork answers.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -28,10 +28,15 @@ pub struct SessionEvent {
     pub model: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
-    Working,
-    /// The session waits for its user.
+    /// The agent is about to read a prompt, or what came of its last step.
+    Prompt,
+    /// The agent has nothing more to say, but a sub-agent of it may still work.
+    Stop {
+        has_sub_agent: bool,
+    },
+    /// The session was opened, or its turn was broken off.
     Idle,
     Ended,
 }
@@ -113,12 +118,14 @@ impl Harness {
             (Self::ClaudeCode, "SessionStart") => {
                 (text(event, "/source") != Some("compact")).then_some(Phase::Idle)
             }
-            (Self::ClaudeCode, "Stop") if waits_for_sub_agent(event) => Some(Phase::Working),
             (Self::ClaudeCode | Self::Codex, "UserPromptSubmit")
-            | (Self::Antigravity, "PreInvocation") => Some(Phase::Working),
-            (_, "Stop")
-            | (Self::ClaudeCode, "StopFailure")
-            | (Self::ClaudeCode | Self::Codex, "Interrupt") => Some(Phase::Idle),
+            | (Self::Antigravity, "PreInvocation") => Some(Phase::Prompt),
+            (_, "Stop") => Some(Phase::Stop {
+                has_sub_agent: self == Self::ClaudeCode && waits_for_sub_agent(event),
+            }),
+            (Self::ClaudeCode, "StopFailure") | (Self::ClaudeCode | Self::Codex, "Interrupt") => {
+                Some(Phase::Idle)
+            }
             (Self::ClaudeCode | Self::Codex, "SessionEnd") => Some(Phase::Ended),
             _ => None,
         }
@@ -135,6 +142,21 @@ impl Harness {
                 },
             }),
             Self::Antigravity => json!({ "decision": "deny", "reason": reason }),
+        }
+    }
+
+    /// The answer to a prompt that lets the agent read a text besides.
+    pub fn addition(self, text: &str) -> Value {
+        match self {
+            Self::ClaudeCode | Self::Codex => json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": text,
+                },
+            }),
+            Self::Antigravity => json!({
+                "injectSteps": [{ "systemMessage": { "systemMessage": text } }],
+            }),
         }
     }
 }

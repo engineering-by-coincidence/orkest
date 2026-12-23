@@ -3,6 +3,7 @@ Coordinates coding agents from several vendors on one codebase
 Usage: ork [OPTIONS] <COMMAND>
 
 Commands:
+  focus   Say what this session is doing, for the other agents
   gate    Run a heavy command when no other one is running
   hook    Answer a harness hook. Harnesses call this; people do not
   paths   Show where ork keeps its state

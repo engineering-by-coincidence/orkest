@@ -7,7 +7,8 @@ Antigravity:
 - **The gate.** Heavy commands such as full test suites and builds run one at a time across the
   machine. A hook refuses one that an agent starts outside the gate.
 - **Presence.** `ork2 status` lists the open sessions: which harness and model, in which worktree,
-  and whether they work or wait. Hooks report that, not the agents.
+  whether they work or wait, and what they are doing. Hooks report all but the last, which an agent
+  sets with `ork2 focus "..."`. A session that starts in a worktree where others are open is told so.
 
 ## Install
 

@@ -7,7 +7,7 @@ use std::os::unix::process::parent_id;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ork_harness::Places;
+use ork_harness::{Harness, Places};
 
 /// Set for a command that runs inside the gate, and for everything it starts.
 pub(crate) const GATE_HELD: &str = "ORK_GATE_HELD";
@@ -28,6 +28,9 @@ pub(crate) struct Environment {
     pub(crate) program: String,
     /// True when the arguments ask for the hook, even if the rest of them make no sense.
     pub(crate) is_hook: bool,
+    /// The sessions whose agents may have started this, each a harness and an id. A harness that was
+    /// started from another one passes on what that one had set.
+    pub(crate) sessions: Vec<(Harness, String)>,
     /// The process that started this one. For a hook, that is the harness.
     pub(crate) parent: u32,
     /// Seconds since 1970.
@@ -44,6 +47,10 @@ impl Environment {
             let value = std::env::var_os(variable).filter(|value| !value.is_empty());
             value.map(PathBuf::from)
         };
+        let session = |harness: Harness| {
+            let id = std::env::var(harness.session_variable()).ok()?;
+            Some((harness, id)).filter(|(_, id)| !id.is_empty())
+        };
         let mut arguments = std::env::args_os();
         let program = arguments.next().unwrap_or_default();
         Self {
@@ -51,6 +58,7 @@ impl Environment {
                 .file_name()
                 .map_or_else(|| "ork".into(), |name| name.to_string_lossy().into_owned()),
             is_hook: arguments.any(|argument| argument == "hook"),
+            sessions: Harness::ALL.into_iter().filter_map(session).collect(),
             ork_home: std::env::var_os(ork_home::VARIABLE),
             user_home: directory("HOME"),
             claude_home: directory("CLAUDE_CONFIG_DIR"),

@@ -36,6 +36,15 @@ impl Harness {
         }
     }
 
+    /// The variable that holds the id of a session, for the shell commands of its agent.
+    pub fn session_variable(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "CLAUDE_CODE_SESSION_ID",
+            Self::Codex => "CODEX_THREAD_ID",
+            Self::Antigravity => "ANTIGRAVITY_CONVERSATION_ID",
+        }
+    }
+
     /// The file that it keeps locked while a session is open. Only Antigravity has one.
     pub fn lock(self, user_home: &Path, session: &str) -> Option<PathBuf> {
         let locks = user_home.join(".gemini/antigravity-cli/presence");

@@ -4,6 +4,7 @@ use std::fmt;
 use std::io;
 
 use ork_home::HomeError;
+use ork_sessions::FocusError;
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -18,6 +19,9 @@ pub(crate) enum Error {
     Gate(io::Error),
     Record(io::Error),
     Look(io::Error),
+    NoSession,
+    UnknownSession(String),
+    Focus(FocusError),
 }
 
 impl Error {
@@ -49,6 +53,16 @@ impl fmt::Display for Error {
             Self::Gate(error) => write!(formatter, "could not create the gate: {error}"),
             Self::Record(error) => write!(formatter, "could not record the session: {error}"),
             Self::Look(error) => write!(formatter, "could not look up the state: {error}"),
+            Self::NoSession => write!(
+                formatter,
+                "this is for the agent of a session, and none started this command"
+            ),
+            Self::UnknownSession(program) => write!(
+                formatter,
+                "the hooks have not reported this session; they do at its next prompt, unless \
+                 `{program} setup --check` finds something wrong"
+            ),
+            Self::Focus(error) => write!(formatter, "could not set the text: {error}"),
             Self::NotACheck(command) => write!(
                 formatter,
                 "the gate only runs a test, a build or a check that ends by itself, and this does \
