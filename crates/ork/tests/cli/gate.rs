@@ -52,6 +52,15 @@ fn the_exit_code_is_the_commands_own() {
 }
 
 #[test]
+fn a_command_can_have_assignments_in_front() {
+    let sandbox = Sandbox::new();
+    fs::write(sandbox.path("check.sh"), "echo \"$CI, $NAME\"").unwrap();
+    let command = ["gate", "--", "CI=1", "NAME=two words", SHELL, "check.sh"];
+    let run = sandbox.ork(&command);
+    assert_eq!((run.code, run.stdout.as_str()), (Some(0), "1, two words\n"));
+}
+
+#[test]
 fn a_command_that_does_not_exist_is_reported_as_a_shell_would() {
     let run = Sandbox::new().ork(&["gate", "--", "vitest", "run"]);
     assert_eq!(run.code, Some(127));

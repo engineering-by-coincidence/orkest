@@ -375,20 +375,30 @@ fn every_idle_session_of_a_project_is_woken() {
 
 #[test]
 fn a_session_that_was_opened_again_has_to_say_anew_how_to_reach_it() {
-    let sandbox = two("antigravity");
-    let agy = program(&sandbox, "agy", "");
-    let command = agent(&sandbox, "antigravity", TO, &["focus", "waiting"]);
-    with_route(command, "antigravity", &agy).run();
-
-    // With this lock it stays open when the process ends that opens it now.
+    let sandbox = Sandbox::new();
+    send(&sandbox, "codex", &prompt("codex", FROM, "/bin"));
     let locks = sandbox.user_home().join(".gemini/antigravity-cli/presence");
     fs::create_dir_all(&locks).unwrap();
     let lock = File::create(locks.join(format!("{TO}.lock"))).unwrap();
     lock.lock().unwrap();
-    let ork = env!("CARGO_BIN_EXE_ork");
-    let other = sandbox.program("/bin/sh", &["-c", "\"$0\" hook antigravity; exit", ork]);
-    other.input(&stop("antigravity", TO).to_string()).run();
-    assert_eq!(sessions(&sandbox).len(), 2);
+    let turn = prompt("antigravity", TO, "/");
+
+    // This shell stands for the first program that has it open, and ends.
+    let script = "\"$0\" hook antigravity && \"$0\" focus waiting";
+    let first = sandbox.program("/bin/sh", &["-c", script, env!("CARGO_BIN_EXE_ork")]);
+    let first = first.env("ANTIGRAVITY_ROOT_CONVERSATION_ID", TO);
+    let first = with_route(first, "antigravity", &program(&sandbox, "agy", ""));
+    let said = first.input(&turn.to_string()).run().stdout;
+    assert!(said.ends_with(": waiting\n"), "{said}");
+    assert_eq!(sessions(&sandbox).len(), 1);
+
+    // The lock is held again, now by the second one.
+    let text = send(&sandbox, "antigravity", &turn).unwrap();
+    assert!(text.contains("run `ork focus '...'`"), "{text}");
+    send(&sandbox, "antigravity", &stop("antigravity", TO));
+    let sessions = sessions(&sandbox);
+    let again = sessions.iter().find(|session| session["id"] == TO);
+    assert_eq!(again.unwrap()["focus"], Value::Null);
     let outcome = outcome(&sandbox, mail(&sandbox, &[]));
     assert!(outcome.contains("none of them was ork"), "{outcome}");
     assert_eq!(call(&sandbox), [] as [String; 0]);

@@ -210,13 +210,16 @@ fn two_sessions_write_to_each_other() {
         assert_eq!(client.call(OWN, "mail_read", &json!({})), nothing);
         agent(&sandbox, other, OTHER, &["mail", "send", &own, "No."]).run();
         let text = client.call(OWN, "mail_read", &json!({})).unwrap();
-        assert!(text.contains(&format!("] {to} ({other}) wrote ")), "{text}");
+        assert!(text.contains(&format!("{to} ({other}) wrote ")), "{text}");
         assert!(text.contains("\n> No.\n"), "{text}");
-        assert!(text.ends_with("with the ork tool `mail_ack`."), "{text}");
-        let id = text.split(['[', ']']).nth(1).unwrap();
-        let ids = json!({ "ids": [id] });
-        let read = Ok(format!("read: {id}"));
-        assert_eq!(client.call(OWN, "mail_ack", &ids), read);
+        // In Antigravity a hook would come before the agent could do this.
+        if harness != "antigravity" {
+            assert!(text.ends_with("with the ork tool `mail_ack`."), "{text}");
+            let id = text.split(['[', ']']).nth(1).unwrap();
+            let ids = json!({ "ids": [id] });
+            let read = Ok(format!("read: {id}"));
+            assert_eq!(client.call(OWN, "mail_ack", &ids), read);
+        }
         assert_eq!(client.call(OWN, "mail_read", &json!({})), nothing);
 
         // Nobody else can start a turn for this one.
@@ -240,6 +243,25 @@ fn a_call_that_waits_for_mail_holds_up_no_other() {
     assert_eq!(answer.id, waiting);
     let text = read(&answer).unwrap();
     assert!(text.contains("\n> Here.\n"), "{text}");
+}
+
+#[test]
+fn calls_at_the_same_time_do_not_disturb_each_other() {
+    let (sandbox, other) = two("codex");
+    let mut client = Client::new(&sandbox, "codex");
+    let to = name(&sandbox, OTHER);
+    for count in 0..20 {
+        let letter = json!({ "to": to, "text": format!("message {count}"), "quiet": true });
+        client.start(OWN, "mail_send", &letter);
+        client.start(OWN, "focus", &json!({ "text": "sending" }));
+    }
+    for _ in 0..40 {
+        read(&client.hear()).unwrap();
+    }
+    let text = send(&sandbox, other, &prompt(other, OTHER, "/bin")).unwrap();
+    for count in 0..20 {
+        assert!(text.contains(&format!("\n> message {count}\n")), "{text}");
+    }
 }
 
 #[test]

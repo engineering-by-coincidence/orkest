@@ -168,11 +168,8 @@ pub(crate) fn delivery(messages: &[Message], access: Access<'_>) -> String {
     )
 }
 
-/// The messages that an agent has asked for.
+/// The messages that an agent has asked for, and has to mark as read.
 pub(crate) fn unread(messages: &[Message], access: Access<'_>) -> String {
-    if messages.is_empty() {
-        return "no mail".to_owned();
-    }
     let now = environment::now().as_secs();
     let letters = messages.iter();
     let letters = letters.map(|it| format!("[{}] {}\n", it.id, quote(it, now)));

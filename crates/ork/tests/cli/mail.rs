@@ -210,6 +210,25 @@ fn a_message_can_be_read_without_a_hook() {
 }
 
 #[test]
+fn what_an_agent_in_antigravity_has_read_does_not_come_again() {
+    let sandbox = two("antigravity");
+    let to = name(&sandbox, TO);
+    mail(&sandbox, &[&to, "hello"]);
+    let own = |command: &str| {
+        let command = agent(&sandbox, "antigravity", TO, &["mail", command]);
+        command.run().stdout
+    };
+    let text = own("read");
+    assert!(text.contains("\n> hello\n"), "{text}");
+    assert!(!text.contains("mail ack"), "{text}");
+    assert_eq!(own("read"), "no mail\n");
+    mail(&sandbox, &[&to, "again"]);
+    assert!(own("wait").contains("\n> again\n"));
+    let next = prompt("antigravity", TO, "/");
+    assert_eq!(send(&sandbox, "antigravity", &next), None);
+}
+
+#[test]
 fn waiting_ends_with_a_message_or_when_the_time_is_over() {
     let sandbox = two("claude-code");
     let wait = |seconds: &str| {
@@ -321,7 +340,7 @@ fn two_agents_cannot_keep_each_other_going() {
     let sandbox = two("claude-code");
     let to = name(&sandbox, TO);
     let note = "it has got many from you in the last minutes";
-    for _ in 0..10 {
+    for _ in 0..8 {
         let sent = mail(&sandbox, &[&to, "and another thing"]);
         assert!(!sent.stdout.contains(note), "{}", sent.stdout);
         let stop = stop("claude-code", TO);

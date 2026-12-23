@@ -167,6 +167,8 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 - **A session whose `Stop` names a running sub-agent is still working.** One that only left a shell
   command running is not, since that can be a server.
 - **After a blocked prompt a session looks as if it were working,** until its next event.
+- **One session makes another go on 8 times in ten minutes at most.** What a hook hands over at the
+  ninth `Stop` would be lost, so later messages wait for something else.
 - **Only an idle session is woken.** A message that waits behind a question would start the agent again
   when the user presses `Esc` to stop it. One that works gets its mail from a hook.
 - **An MCP server knows its session by the process** that both belong to.

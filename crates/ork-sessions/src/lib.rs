@@ -248,9 +248,11 @@ impl Session {
     }
 
     fn is_open(&self, now: u64) -> bool {
+        // A lock that is held says nothing when the process has ended. The session was opened again then.
         let is_locked = self.lock.as_deref().and_then(life::is_locked);
         now.saturating_sub(self.since) < KEPT
-            && is_locked.unwrap_or_else(|| life::exists(self.process))
+            && life::exists(self.process)
+            && is_locked != Some(false)
     }
 }
 

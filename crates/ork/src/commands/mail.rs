@@ -40,7 +40,7 @@ pub(crate) enum Report {
     Sent {
         sent: Vec<Receipt>,
     },
-    /// The messages that a session has not read.
+    /// The messages that a session had not read.
     Unread {
         messages: Vec<Message>,
         #[serde(skip)]
@@ -173,13 +173,22 @@ impl<'a> Desk<'a> {
     pub(crate) fn wait(&self, goes_on: impl Fn(Duration) -> bool) -> Result<Report, Error> {
         let start = Instant::now();
         let mailbox = self.own.key();
+        // There a hook follows before the agent can mark a message, and would show it once more.
+        let is_read = self.own.harness == Harness::Antigravity.name();
         loop {
-            let messages = self.mail.unread(&mailbox).map_err(Error::Mailbox)?;
+            let messages = if is_read {
+                self.mail.take(&mailbox, |_| true)
+            } else {
+                self.mail.unread(&mailbox)
+            };
+            let messages = messages.map_err(Error::Mailbox)?;
             if !messages.is_empty() || !goes_on(start.elapsed()) {
-                return Ok(Report::Unread {
-                    text: texts::unread(&messages, self.access),
-                    messages,
-                });
+                let text = match messages[..] {
+                    [] => "no mail".to_owned(),
+                    _ if is_read => texts::delivery(&messages, self.access),
+                    _ => texts::unread(&messages, self.access),
+                };
+                return Ok(Report::Unread { messages, text });
             }
             thread::sleep(PAUSE);
         }

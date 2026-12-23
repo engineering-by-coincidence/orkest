@@ -159,6 +159,7 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
 - **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the address
   and the token. So the first prompt comes with the request to run one, which a small model may
   ignore. Texts for an agent name the commands here, although it has the tools as well.
+- **What `ork mail read` shows counts as read.** `PreInvocation` comes before the agent could mark it.
 - **A command in the sandbox wakes nobody.** It leaves that to the next hook, which runs outside of the
   sandbox. Here that is `PreInvocation`, right after the command.
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,

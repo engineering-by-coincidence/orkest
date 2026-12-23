@@ -8,6 +8,7 @@ use std::ffi::OsStr;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fmt, fs, io};
 
 /// Environment variable that overrides the default location.
@@ -84,9 +85,17 @@ pub fn create_private(directory: &Path) -> io::Result<()> {
         .create(directory)
 }
 
+/// A path in the same directory, for a file that will be put in this place when it is whole. Each call
+/// gets another one, because several threads of a program can want to do that at once.
+pub fn beside(path: &Path) -> PathBuf {
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    path.with_extension(format!("{}-{call}", std::process::id()))
+}
+
 /// Puts a file in place in one step, so that nobody reads half of it.
 pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
-    let new = path.with_extension(std::process::id().to_string());
+    let new = beside(path);
     let result = fs::write(&new, content).and_then(|()| fs::rename(&new, path));
     result.map_err(|error| {
         let _ = fs::remove_file(&new);
