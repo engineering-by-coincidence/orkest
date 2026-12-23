@@ -168,6 +168,10 @@ PlasmoidItem {
                             Layout.fillWidth: true; visible: sec.detailsOpen && Boolean(cr); wrapMode: Text.Wrap
                             text: cr ? cr.text + " left" + (cr.resets ? " · resets " + new Date(cr.resets * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat) : "") : ""
                         }
+                        Repeater {
+                            model: sec.detailsOpen ? sec.modelData.details : []
+                            delegate: PlasmaComponents.Label { required property string modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; text: modelData; opacity: 0.8 }
+                        }
                         Kirigami.Separator { Layout.fillWidth: true }
                     }
                 }

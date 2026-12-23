@@ -162,8 +162,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               !AppDelegate.shouldHideStatusItem(enabled: true, bundleId: "com.apple.Terminal", localizedName: "Terminal")
         else { return false }
         let now = Date()
-        let freshAcc = RawAccount(harness: "codex", account: "/c", name: "Codex", plan: nil, read: UInt64(now.timeIntervalSince1970 - 30), problem: nil, pools: [], credits: nil)
-        let staleAcc = RawAccount(harness: "codex", account: "/c", name: "Codex", plan: nil, read: UInt64(now.timeIntervalSince1970 - 400), problem: nil, pools: [], credits: nil)
+        let freshAcc = RawAccount(harness: "codex", account: "/c", name: "Codex", plan: nil, read: UInt64(now.timeIntervalSince1970 - 30), problem: nil, pools: [], credits: nil, banked_resets: nil)
+        let staleAcc = RawAccount(harness: "codex", account: "/c", name: "Codex", plan: nil, read: UInt64(now.timeIntervalSince1970 - 400), problem: nil, pools: [], credits: nil, banked_resets: nil)
         guard !AppDelegate.needsMenuOpenRefresh(lastPoll: now.addingTimeInterval(-120), accounts: [freshAcc], refreshSeconds: 300, now: now),
               AppDelegate.needsMenuOpenRefresh(lastPoll: now.addingTimeInterval(-120), accounts: [staleAcc], refreshSeconds: 300, now: now)
         else { return false }

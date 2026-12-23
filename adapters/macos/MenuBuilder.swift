@@ -105,6 +105,11 @@ final class MenuController {
             if let cr = acc.credits {
                 let reset = cr.resetsAt.map { " · resets \(QuotaFormat.shortDate($0))" } ?? ""
                 rows.append(infoItem(styled("  " + pad("Credit balance", 20) + cr.coinText + " left" + reset, mono, QuotaColors.color(for: cr.level)), actions))
+                if let spent = cr.spentText { rows.append(infoItem(styled("  " + pad("Spent", 20) + spent, mono, .secondaryLabelColor), actions)) }
+                for part in cr.parts { rows.append(infoItem(styled("  " + part, mono, .secondaryLabelColor), actions)) }
+            }
+            if let count = acc.bankedResets {
+                rows.append(infoItem(styled("  " + pad("Banked resets", 20) + "\(count) available" + (acc.stale ? " (last reported)" : ""), mono, .secondaryLabelColor), actions))
             }
             addSection(to: menu, key: "account:\(acc.id)", label: heading, summary: accountSummary(acc, now: model.now), children: rows, collapsed: collapsed, onToggle: actions.onToggleSection)
         }

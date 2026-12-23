@@ -162,6 +162,52 @@ fn a_fresh_reading_on_file_sets_ork_quota_without_calling_any_cli() {
 }
 
 #[test]
+fn ork_quota_label_omits_parts_spending_and_banked_resets() {
+    let sandbox = Sandbox::new();
+    let core = StandInCore::start(&sandbox);
+    core.add_own_terminal("t1", Path::new("/"));
+
+    codex(
+        &sandbox,
+        &json!({
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 25, "windowDurationMins": 10080, "resetsAt": 1_900_000_000_u64},
+                "credits": {"hasCredits": true, "unlimited": false, "balance": "42.50"}
+            },
+            "rateLimitResetCredits": {"availableCount": 3}
+        }),
+    );
+    read_quota(&sandbox, &[]);
+    change_saved(&sandbox, |saved| {
+        saved[0]["usage"]["credits"]["spent"] = json!(10.0);
+        saved[0]["usage"]["credits"]["spent_month"] = json!(4.0);
+        saved[0]["usage"]["credits"]["parts"] =
+            json!([{"name": "Bonus", "left": 42.5, "expires": null}]);
+    });
+
+    let codex_prompt = event(
+        "UserPromptSubmit",
+        "cx-quota",
+        json!({ "model": "gpt-5.4" }),
+    );
+    send_in(&sandbox, &core, "t1", "codex", &codex_prompt);
+
+    let quota_text = core.labels("t1").get("ork.quota").cloned().unwrap();
+    for forbidden in ["parts", "spent", "spent_month", "banked_resets", "Bonus"] {
+        assert!(
+            !quota_text.contains(forbidden),
+            "unexpected `{forbidden}` in ork.quota: {quota_text}"
+        );
+    }
+    let quota_json: Value = serde_json::from_str(&quota_text).unwrap();
+    assert_eq!(
+        quota_json["credits"],
+        json!({"left": 42.5, "currency": null, "unlimited": false, "resets": null})
+    );
+}
+
+#[test]
 fn a_ten_minute_old_reading_refreshes_that_account_alone_once_in_the_background() {
     let sandbox = Sandbox::new();
     let core = StandInCore::start(&sandbox);

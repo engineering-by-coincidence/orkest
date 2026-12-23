@@ -34,6 +34,9 @@ fn parse(value: &Value) -> Result<Usage, CallError> {
     if usage.pools.is_empty() && usage.credits.is_none() {
         return Err(unasked(Worker::Codex));
     }
+    usage.banked_resets = value
+        .pointer("/rateLimitResetCredits/availableCount")
+        .and_then(Value::as_u64);
     Ok(usage)
 }
 
@@ -69,9 +72,12 @@ fn add(usage: &mut Usage, id: &str, limit: &Value) {
                 };
                 Credits {
                     left,
+                    spent: None,
+                    spent_month: None,
                     currency: None,
                     unlimited,
                     resets: None,
+                    parts: Vec::new(),
                 }
             });
     }
@@ -111,5 +117,36 @@ mod tests {
         assert_eq!(usage.pools.len(), 1);
         assert_eq!(usage.pools[0].windows.len(), 1);
         assert_eq!(usage.pools[0].windows[0].left, 0.0);
+        assert_eq!(usage.banked_resets, None);
+    }
+
+    #[test]
+    fn banked_resets_use_available_count_even_when_detail_entries_are_omitted() {
+        let usage = parse(&json!({
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 40, "windowDurationMins": 10080}
+            },
+            "rateLimitResetCredits": {
+                "availableCount": 2,
+                "credits": []
+            }
+        }))
+        .unwrap();
+        assert_eq!(usage.banked_resets, Some(2));
+
+        let zero = parse(&json!({
+            "rateLimits": {"primary": {"usedPercent": 10, "windowDurationMins": 300}},
+            "rateLimitResetCredits": {"availableCount": 0}
+        }))
+        .unwrap();
+        assert_eq!(zero.banked_resets, Some(0));
+
+        let negative = parse(&json!({
+            "rateLimits": {"primary": {"usedPercent": 10, "windowDurationMins": 300}},
+            "rateLimitResetCredits": {"availableCount": -1}
+        }))
+        .unwrap();
+        assert_eq!(negative.banked_resets, None);
     }
 }

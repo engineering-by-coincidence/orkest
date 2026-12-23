@@ -7,92 +7,74 @@ function buildCommand(orkPath, mode) {
     const base = shellQuote(orkPath || "ork") + " quota --json";
     return mode === "cached" ? base + " --cached" : (mode === "refresh" ? base + " --refresh" : base);
 }
-
 function nextQueuedMode(queued, incoming) {
     const rank = function(m) { return m === "refresh" ? 2 : (m === "due" ? 1 : 0); };
     return (!queued || rank(incoming) > rank(queued)) ? incoming : queued;
 }
-
 function shouldRefreshOnOpen(lastDueSec, accounts, nowSec, intervalSec) {
     if (!lastDueSec || nowSec - lastDueSec >= intervalSec) return true;
     if (nowSec - lastDueSec < 60) return false;
     const reads = (accounts || []).map(function(a) { return a.read; }).filter(Boolean);
     return reads.length === 0 || (nowSec - Math.min.apply(null, reads)) >= intervalSec;
 }
-
-function levelFor(pct, awaiting) {
-    return pct <= 0.5 ? (awaiting ? "awaiting" : "out") : (pct < 20 ? "low" : (pct < 50 ? "mid" : "ok"));
-}
-
+function levelFor(pct, awaiting) { return pct <= 0.5 ? (awaiting ? "awaiting" : "out") : (pct < 20 ? "low" : (pct < 50 ? "mid" : "ok")); }
 function profileSuffix(name, prefix, path, dot) {
-    if (name && name.indexOf(prefix + " ") === 0) {
-        const rest = name.slice(prefix.length + 1).trim();
-        if (rest) return rest;
-    }
+    if (name && name.indexOf(prefix + " ") === 0) { const rest = name.slice(prefix.length + 1).trim(); if (rest) return rest; }
     const last = String(path || "").split("/").pop() || "";
     return last.indexOf(dot) === 0 && last.length > dot.length ? last.slice(dot.length) : null;
 }
 
 function shortNames(accounts) {
-    const claudeCount = accounts.filter(function(a) { return a.harness === "claude-code"; }).length;
-    const used = {};
+    const claudeCount = accounts.filter(function(a) { return a.harness === "claude-code"; }).length, used = {};
     return accounts.map(function(acc) {
         const name = String(acc.name || "");
         let base = "AI";
-        if (acc.harness === "claude-code") {
-            const s = profileSuffix(name, "Claude Code", acc.account, ".claude-");
-            base = s ? "C" + s.charAt(0).toUpperCase() : (claudeCount > 1 ? "CD" : "CL");
-        } else if (acc.harness === "codex") {
-            const s = profileSuffix(name, "Codex", acc.account, ".codex-");
-            base = s ? "X" + s.charAt(0).toUpperCase() : "CX";
-        } else if (acc.harness === "antigravity") {
-            const s = profileSuffix(name, "Antigravity", acc.account, ".antigravity-");
-            base = s ? "A" + s.charAt(0).toUpperCase() : "AG";
-        } else if (acc.harness === "kiro") base = "KI";
+        if (acc.harness === "claude-code") { const s = profileSuffix(name, "Claude Code", acc.account, ".claude-"); base = s ? "C" + s.charAt(0).toUpperCase() : (claudeCount > 1 ? "CD" : "CL"); }
+        else if (acc.harness === "codex") { const s = profileSuffix(name, "Codex", acc.account, ".codex-"); base = s ? "X" + s.charAt(0).toUpperCase() : "CX"; }
+        else if (acc.harness === "antigravity") { const s = profileSuffix(name, "Antigravity", acc.account, ".antigravity-"); base = s ? "A" + s.charAt(0).toUpperCase() : "AG"; }
+        else if (acc.harness === "kiro") base = "KI";
         else if (acc.harness === "opencode") base = name.toLowerCase().indexOf("openrouter") >= 0 ? "OR" : "OC";
         else { const clean = name.toUpperCase().replace(/[^A-Z0-9]/g, ""); if (clean.length >= 2) base = clean.slice(0, 2); }
-        let c = base, n = 2;
-        while (used[c]) { c = base + n; n += 1; }
-        used[c] = true; return c;
+        let c = base, n = 2; while (used[c]) { c = base + n; n += 1; } used[c] = true; return c;
     });
 }
 
 function groupDigits(s) { return s.replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
-
+function formatMoney(v, cur) {
+    if (cur === "USD") { if (v > 0 && v < 0.01) return "<$0.01"; const p = v.toFixed(2).split("."); return "$" + groupDigits(p[0]) + "." + p[1]; }
+    return cur ? v.toFixed(2) + " " + cur : v.toFixed(2) + " cr";
+}
 function formatCredits(raw) {
     if (!raw || (!raw.unlimited && raw.left === null)) return null;
     const bal = raw.left === null || raw.left === undefined ? 0 : Number(raw.left);
     if (!raw.unlimited && !Number.isFinite(bal)) return null;
     const usable = Boolean(raw.unlimited) || bal > 0;
-    let text;
-    if (raw.unlimited) text = "∞ cr";
-    else if (raw.currency === "USD") {
-        if (bal > 0 && bal < 0.01) text = "<$0.01";
-        else { const p = bal.toFixed(2).split("."); text = "$" + groupDigits(p[0]) + "." + p[1]; }
-    } else if (bal > 0 && bal < 0.01) text = "<0.01 cr";
-    else {
-        const p = (Math.floor(bal * 100) / 100).toFixed(2).replace(/\.?0+$/, "").split(".");
-        text = groupDigits(p[0]) + (p[1] ? "." + p[1] : "") + " cr";
-    }
+    let text = raw.unlimited ? "∞ cr" : (raw.currency === "USD" ? formatMoney(bal, "USD") : (bal > 0 && bal < 0.01 ? "<0.01 cr" : ""));
+    if (!text) { const p = (Math.floor(bal * 100) / 100).toFixed(2).replace(/\.?0+$/, "").split("."); text = groupDigits(p[0]) + (p[1] ? "." + p[1] : "") + " cr"; }
     return { text: text, level: usable ? "ok" : "out", usable: usable, resets: raw.resets || null };
 }
-
-function shortPoolName(raw) {
-    const t = String(raw || "").trim();
-    return /^gemini/i.test(t) ? "Gemini" : (/claude.*gpt/i.test(t) ? "Claude & GPT" : t.replace(/\s+models?$/i, ""));
+function accountDetails(raw, now, stale) {
+    const out = [], cr = raw.credits;
+    if (cr) {
+        const sm = Number.isFinite(cr.spent_month) && cr.spent_month >= 0 ? formatMoney(cr.spent_month, cr.currency) + " this month" : "";
+        const st = Number.isFinite(cr.spent) && cr.spent >= 0 ? formatMoney(cr.spent, cr.currency) + " total" : "";
+        const spent = [sm, st].filter(Boolean).join(" · ");
+        if (spent) out.push("Spent: " + spent);
+        const parts = Array.isArray(cr.parts) ? cr.parts : [];
+        for (let i = 0; i < parts.length; i++) {
+            const p = parts[i]; if (!p || !Number.isFinite(p.left) || p.left <= 0) continue;
+            const amt = cr.currency === "USD" ? "$" + p.left.toFixed(2) + " left" : (cr.currency ? p.left.toFixed(2) + " " + cr.currency + " left" : p.left.toFixed(2) + " left");
+            const s = Number.isFinite(p.expires) ? Math.floor(p.expires - now) : null;
+            const exp = s === null ? "" : (s <= 0 ? " · expired" : " · expires in " + (s >= 86400 ? Math.floor(s / 86400) + "d" : (s >= 3600 ? Math.floor(s / 3600) + "h" : (s >= 60 ? Math.floor(s / 60) + "m" : s + "s"))));
+            out.push(p.name + ": " + amt + exp);
+        }
+    }
+    if (Number.isInteger(raw.banked_resets) && raw.banked_resets > 0) out.push("Banked resets: " + raw.banked_resets + " available" + (stale ? " (last reported)" : ""));
+    return out;
 }
-
-function durationLabel(m) {
-    if (!m || m <= 0) return "limit";
-    return m === 10080 ? "wk" : (m % 1440 === 0 ? (m / 1440) + "d" : (m % 60 === 0 ? (m / 60) + "h" : m + "m"));
-}
-
-function windowTitle(name, m) {
-    if (m === 300 || name === "5h") return "5-hour";
-    if (m === 10080 || name === "weekly") return "weekly";
-    if (m === 1440) return "daily";
-    return (m > 0 && m < 1440 && m % 60 === 0) ? (m / 60) + "-hour" : (name || "window");
-}
+function shortPoolName(raw) { const t = String(raw || "").trim(); return /^gemini/i.test(t) ? "Gemini" : (/claude.*gpt/i.test(t) ? "Claude & GPT" : t.replace(/\s+models?$/i, "")); }
+function durationLabel(m) { return (!m || m <= 0) ? "limit" : (m === 10080 ? "wk" : (m % 1440 === 0 ? (m / 1440) + "d" : (m % 60 === 0 ? (m / 60) + "h" : m + "m"))); }
+function windowTitle(name, m) { return (m === 300 || name === "5h") ? "5-hour" : ((m === 10080 || name === "weekly") ? "weekly" : (m === 1440 ? "daily" : ((m > 0 && m < 1440 && m % 60 === 0) ? (m / 60) + "-hour" : (name || "window")))); }
 
 function paceNote(pct, pace, mins, resets, read, now, awaiting) {
     if (pct <= 0.5 || awaiting || pace === null || pace === undefined) return "";
@@ -159,7 +141,7 @@ function normalizeAccount(raw, shortName, now) {
         level = levelFor(Math.max.apply(null, vals), allAwait);
     }
     if (stale && reading !== "—") reading += " !";
-    return { id: raw.harness + ":" + raw.account, harness: raw.harness, label: raw.name, short: shortName, plan: raw.plan || null, read: raw.read || null, problem: raw.problem || null, stale: stale, oldFailed: oldFailed, isBalance: isBalance, hasParent: hasParent, poolWins: poolWins, windows: windows, credits: credits, reading: reading, level: level };
+    return { id: raw.harness + ":" + raw.account, harness: raw.harness, label: raw.name, short: shortName, plan: raw.plan || null, read: raw.read || null, problem: raw.problem || null, stale: stale, oldFailed: oldFailed, isBalance: isBalance, hasParent: hasParent, poolWins: poolWins, windows: windows, credits: credits, details: accountDetails(raw, now, stale), reading: reading, level: level };
 }
 
 function orderPools(accounts, now) {

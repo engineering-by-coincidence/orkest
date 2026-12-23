@@ -1,11 +1,5 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const Quota = require("../contents/ui/quota.js");
-
+const test = require("node:test"), assert = require("node:assert/strict"), { execFileSync } = require("node:child_process");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), Quota = require("../contents/ui/quota.js");
 const NOW = 1_800_000_000;
 
 test("buildCommand, nextQueuedMode and shouldRefreshOnOpen control polling", () => {
@@ -21,18 +15,32 @@ test("buildCommand, nextQueuedMode and shouldRefreshOnOpen control polling", () 
 
 test("shortNames handles single, multi-profile and colliding accounts", () => {
     assert.deepEqual(Quota.shortNames([{ harness: "claude-code", account: "/u/.claude", name: "Claude Code" }]), ["CL"]);
-    assert.deepEqual(
-        Quota.shortNames([
-            { harness: "claude-code", account: "/u/.claude", name: "Claude Code" },
-            { harness: "claude-code", account: "/u/.claude-work", name: "Claude Code work" },
-            { harness: "claude-code", account: "/u/.claude-west", name: "Claude Code west" },
-            { harness: "codex", account: "/u/.codex", name: "Codex" },
-            { harness: "antigravity", account: "/u/.gemini", name: "Antigravity" },
-            { harness: "kiro", account: "/u/.kiro", name: "Kiro" },
-            { harness: "opencode", account: "/u/.local/share/opencode", name: "OpenRouter" }
-        ]),
-        ["CD", "CW", "CW2", "CX", "AG", "KI", "OR"]
-    );
+    assert.deepEqual(Quota.shortNames([
+        { harness: "claude-code", account: "/u/.claude", name: "Claude Code" },
+        { harness: "claude-code", account: "/u/.claude-work", name: "Claude Code work" },
+        { harness: "claude-code", account: "/u/.claude-west", name: "Claude Code west" },
+        { harness: "codex", account: "/u/.codex", name: "Codex" },
+        { harness: "antigravity", account: "/u/.gemini", name: "Antigravity" },
+        { harness: "kiro", account: "/u/.kiro", name: "Kiro" },
+        { harness: "opencode", account: "/u/.local/share/opencode", name: "OpenRouter" }
+    ]), ["CD", "CW", "CW2", "CX", "AG", "KI", "OR"]);
+});
+
+test("parseReport formats balance parts, spend and banked resets", () => {
+    const rep = Quota.parseReport({
+        accounts: [
+            { harness: "kiro", account: "/u/.kiro", name: "Kiro", plan: "Pro", read: NOW, problem: null, pools: [],
+              credits: { left: 5079.64, spent: null, spent_month: null, currency: null, unlimited: false, resets: NOW + 86400,
+                parts: [{ name: "Used trial", left: 0, expires: NOW + 86400 }, { name: "Seasonal bonus", left: 4999.64, expires: NOW + 39 * 86400 + 600 }, { name: "Monthly plan", left: 80, expires: null }] }, banked_resets: null },
+            { harness: "opencode", account: "/u/.local/share/opencode", name: "OpenRouter", plan: null, read: NOW, problem: null, pools: [],
+              credits: { left: 37.75, spent: 12.25, spent_month: 3.4, currency: "USD", unlimited: false, resets: null, parts: [] }, banked_resets: null },
+            { harness: "codex", account: "/u/.codex", name: "Codex", plan: "pro", read: NOW - 120, problem: "offline",
+              pools: [{ name: null, windows: [{ name: "weekly", minutes: 10080, left: 55, resets: NOW + 86400, pace: 5 }] }], credits: null, banked_resets: 2 }
+        ]
+    }, NOW);
+    assert.deepEqual(rep.accounts[0].details, ["Seasonal bonus: 4999.64 left · expires in 39d", "Monthly plan: 80.00 left"]);
+    assert.deepEqual(rep.accounts[1].details, ["Spent: $3.40 this month · $12.25 total"]);
+    assert.deepEqual(rep.accounts[2].details, ["Banked resets: 2 available (last reported)"]);
 });
 
 test("levelFor and formatCredits follow thresholds and currencies", () => {
@@ -50,24 +58,14 @@ test("levelFor and formatCredits follow thresholds and currencies", () => {
 });
 
 test("parseReport orders windows, computes pace notes and ranks pools", () => {
-    const report = Quota.parseReport(JSON.stringify({
-        accounts: [
-            {
-                harness: "antigravity", account: "/u/.gemini", name: "Antigravity", plan: null, read: NOW - 60, problem: null,
-                pools: [
-                    { name: "Gemini Models", windows: [{ name: "weekly", minutes: 10080, left: 65, resets: NOW + 300_000, pace: 15 }, { name: "5h", minutes: 300, left: 90, resets: NOW + 7200, pace: null }] },
-                    { name: "Claude & GPT-OSS", windows: [{ name: "weekly", minutes: 10080, left: 30, resets: NOW + 60_000, pace: 20 }] }
-                ], credits: null
-            },
-            {
-                harness: "claude-code", account: "/u/.claude", name: "Claude Code", plan: null, read: NOW - 60, problem: null,
-                pools: [
-                    { name: null, windows: [{ name: "weekly", minutes: 10080, left: 40, resets: NOW + 500_000, pace: -15 }] },
-                    { name: "Opus", windows: [{ name: "weekly", minutes: 10080, left: 85, resets: NOW + 500_000, pace: 30 }] }
-                ], credits: null
-            }
-        ]
-    }), NOW);
+    const report = Quota.parseReport(JSON.stringify({ accounts: [
+        { harness: "antigravity", account: "/u/.gemini", name: "Antigravity", plan: null, read: NOW - 60, problem: null, credits: null,
+          pools: [{ name: "Gemini Models", windows: [{ name: "weekly", minutes: 10080, left: 65, resets: NOW + 300_000, pace: 15 }, { name: "5h", minutes: 300, left: 90, resets: NOW + 7200, pace: null }] },
+                  { name: "Claude & GPT-OSS", windows: [{ name: "weekly", minutes: 10080, left: 30, resets: NOW + 60_000, pace: 20 }] }] },
+        { harness: "claude-code", account: "/u/.claude", name: "Claude Code", plan: null, read: NOW - 60, problem: null, credits: null,
+          pools: [{ name: null, windows: [{ name: "weekly", minutes: 10080, left: 40, resets: NOW + 500_000, pace: -15 }] },
+                  { name: "Opus", windows: [{ name: "weekly", minutes: 10080, left: 85, resets: NOW + 500_000, pace: 30 }] }] }
+    ]}), NOW);
     assert.equal(report.accounts[0].windows[0].label, "Gemini 5-hour");
     assert.equal(report.accounts[0].reading, "65/30%");
     assert.equal(report.accounts[1].windows[0].paceNote, "Runs out early at this pace");

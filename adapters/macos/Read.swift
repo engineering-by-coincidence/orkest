@@ -14,10 +14,11 @@ struct RunError: Error { let message: String }
 struct RawReport: Decodable { let accounts: [RawAccount] }
 struct RawPool: Decodable { let name: String?; let windows: [RawWindow] }
 struct RawWindow: Decodable { let name: String; let minutes: UInt32?; let left: Double; let resets: UInt64?; let pace: Double? }
-struct RawCredits: Decodable { let left: Double?; let currency: String?; let unlimited: Bool; let resets: UInt64? }
+struct RawCreditPart: Decodable { let name: String; let left: Double; let expires: UInt64? }
+struct RawCredits: Decodable { let left: Double?; let spent: Double?; let spent_month: Double?; let currency: String?; let unlimited: Bool; let resets: UInt64?; let parts: [RawCreditPart]? }
 struct RawAccount: Decodable {
     let harness: String; let account: String; let name: String; let plan: String?
-    let read: UInt64?; let problem: String?; let pools: [RawPool]; let credits: RawCredits?
+    let read: UInt64?; let problem: String?; let pools: [RawPool]; let credits: RawCredits?; let banked_resets: UInt64?
 }
 
 enum OrkCommand {

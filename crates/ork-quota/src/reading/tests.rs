@@ -1,6 +1,6 @@
 use super::{Exhausted, PaceNote, Pool, Reading, Window as ReadingWindow, pace, tenth};
 use crate::Account;
-use ork_harness::usage::{Credits, Window};
+use ork_harness::usage::{CreditPart, Credits, Window};
 
 #[test]
 fn pace_compares_quota_and_time_at_the_reading() {
@@ -133,6 +133,7 @@ fn used_up_checks_matching_pools_half_percent_threshold_and_resets() {
             },
         ],
         credits: None,
+        banked_resets: None,
     };
     assert_eq!(reading.used_up("gpt-6-sol", 200), None);
     assert_eq!(
@@ -148,9 +149,7 @@ fn used_up_checks_matching_pools_half_percent_threshold_and_resets() {
     reading.pools[0].windows[0].allowance.left = 0.4;
     reading.credits = Some(Credits {
         left: Some(12.5),
-        currency: None,
-        unlimited: false,
-        resets: None,
+        ..Credits::default()
     });
     assert_eq!(
         reading.used_up("gpt-6-sol", 200),
@@ -178,10 +177,11 @@ fn kiro_is_used_up_only_when_bounded_credits_reach_zero() {
         pools: Vec::new(),
         credits: Some(Credits {
             left,
-            currency: None,
             unlimited,
             resets: Some(800),
+            ..Credits::default()
         }),
+        banked_resets: None,
     };
     assert_eq!(make(Some(0.01), false).used_up("auto", 200), None);
     assert_eq!(make(None, true).used_up("auto", 200), None);
@@ -237,6 +237,7 @@ fn model_slice_filters_pools_sorts_windows_and_omits_account_fields() {
             },
         ],
         credits: None,
+        banked_resets: None,
     };
 
     let plain = reading.for_model(Some("gpt-6-sol")).unwrap();
@@ -255,19 +256,39 @@ fn model_slice_filters_pools_sorts_windows_and_omits_account_fields() {
     let gemini = reading.for_model(Some("gemini-4-carbon-high")).unwrap();
     assert_eq!(gemini.windows.len(), 3);
     assert_eq!(gemini.windows[1].pool.as_deref(), Some("Gemini Models"));
+}
 
+#[test]
+fn model_slice_omits_balance_parts_spending_and_banked_resets() {
     let credits_only = Reading {
+        account: Account {
+            harness: "claude-code".into(),
+            account: "/secret/home/.claude".into(),
+            name: "Claude Code".into(),
+        },
+        plan: Some("max".into()),
         read: Some(100),
+        problem: None,
         pools: Vec::new(),
         credits: Some(Credits {
             left: Some(18617.0),
-            currency: None,
+            spent: Some(42.5),
+            spent_month: Some(11.2),
+            currency: Some("USD".into()),
             unlimited: false,
             resets: None,
+            parts: vec![CreditPart {
+                name: "Trial grant".into(),
+                left: 500.0,
+                expires: Some(900),
+            }],
         }),
-        ..reading
+        banked_resets: Some(3),
     };
     let encoded = serde_json::to_string(&credits_only.for_model(None).unwrap()).unwrap();
     assert!(!encoded.contains("secret"));
-    assert!(encoded.contains(r#""left":18617.0"#), "{encoded}");
+    assert_eq!(
+        encoded,
+        r#"{"read":100,"windows":[],"credits":{"left":18617.0,"currency":"USD","unlimited":false,"resets":null}}"#
+    );
 }

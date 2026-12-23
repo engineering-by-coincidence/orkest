@@ -1,18 +1,9 @@
 import Foundation
 
 /*
- Derived display rules (stated in one place):
- - Short names: claude-code -> "CL" (sole default), "CD" (default among multiple), "C" + uppercase suffix initial;
-   codex -> "CX" ("X" + initial); antigravity -> "AG" ("A" + initial); kiro -> "KI"; opencode/OpenRouter -> "OR".
-   Collisions append 2, 3, ... Multi-pool tags take the uppercase initial of shortPoolName.
- - Levels: resets <= now -> awaitingRefresh = true, exhausted = false (.awaiting when left <= 0.5).
-   Otherwise: left <= 0.5 -> .out, < 20 -> .low, < 50 -> .mid, >= 50 -> .ok. Credits: unlimited or left > 0 -> .ok.
- - Pools & blocking: unnamed pool (name == nil) applies to all models; named pools beside it are sub-pools bounded
-   by parent + own windows. Without an unnamed pool, all pools are independent. Exhausted longer/equal windows block
-   shorter ones. Expiring (⏳): verified >= 1440m window in last 20% with >= 5% left.
- - Order: windows sort shortest minutes first; parent pool before sub-pools. "Where to spend next" ranks pools:
-   (1) expiring by %/h, (2) available >= 10% by min(pace, availableNow) (unverified lower), (3) Codex on credits,
-   (4) available < 10%, (5) blocked soonest back first, then accounts with no windows. Redundant sub-pools hide.
+ Derived display rules: short names (CL/CD/C<X>, CX/X<X>, AG/A<X>, KI, OR); levels (resets <= now -> awaitingRefresh, else <=0.5 out,
+ <20 low, <50 mid, >=50 ok); unnamed parent pool + named sub-pools; exhausted longer/equal windows block shorter ones; expiring (⏳) in
+ last 20% with >=5% left; windows sort shortest first; 5-tier "Where to spend next" pool ranking with redundant sub-pools hidden.
  */
 
 enum BarStyle: String {
@@ -23,7 +14,10 @@ enum BarStyle: String {
 enum QuotaLevel: String { case ok, mid, low, out, awaiting, error }
 enum QuotaSymbols { static let skull = "\u{2620}\u{FE0E}"; static let expiring = "\u{23F3}" }
 
-struct CreditView { let text: String; let coinText: String; let spokenText: String; let level: QuotaLevel; let usable: Bool; let resetsAt: Date? }
+struct CreditView {
+    let text: String; let coinText: String; let spokenText: String; let level: QuotaLevel; let usable: Bool
+    let resetsAt: Date?; let spentText: String?; let parts: [String]
+}
 struct GaugeView { let pct: Double; let level: QuotaLevel; let resetsAt: Date?; let exhausted: Bool; let expiring: Bool; let awaitingRefresh: Bool }
 struct PoolPillView { let tag: String?; let short: GaugeView?; let weekly: GaugeView?; let credits: CreditView? }
 struct ProviderPillView { let label: String; let pools: [PoolPillView]; let stale: Bool }
@@ -34,7 +28,7 @@ struct WindowRowView {
 struct AccountView {
     let id: String; let harness: String; let label: String; let short: String; let plan: String?
     let readAt: Date?; let ageText: String?; let problem: String?; let stale: Bool; let headlineLevel: QuotaLevel
-    let windows: [WindowRowView]; let credits: CreditView?; let pillCredits: CreditView?; let pillWeeklyReset: Date?
+    let windows: [WindowRowView]; let credits: CreditView?; let pillCredits: CreditView?; let pillWeeklyReset: Date?; let bankedResets: UInt64?
 }
 struct LaneView {
     let label: String; let status: String; let surplusPts: Int?; let availableNowPct: Double
@@ -149,24 +143,31 @@ private func assignShortNames(_ accounts: [RawAccount]) -> [String] {
     }
 }
 
-private func formatCredits(_ raw: RawCredits?) -> CreditView? {
-    guard let raw, raw.unlimited || raw.left != nil else { return nil }
-    let bal = raw.left ?? 0
-    if !raw.unlimited && !bal.isFinite { return nil }
-    let usable = raw.unlimited || bal > 0, fmt = NumberFormatter()
-    fmt.locale = Locale(identifier: "en_US")
-    let text: String
-    if raw.unlimited { text = "∞ cr" }
-    else if raw.currency == "USD" {
-        if bal > 0 && bal < 0.01 { text = "<$0.01" }
-        else { fmt.numberStyle = .currency; fmt.currencyCode = "USD"; fmt.currencySymbol = "$"; text = fmt.string(from: NSNumber(value: bal)) ?? String(format: "$%.2f", bal) }
-    } else if bal > 0 && bal < 0.01 { text = "<0.01 cr" }
-    else {
-        let tr = floor(bal * 100) / 100
-        fmt.numberStyle = .decimal; fmt.minimumFractionDigits = 0; fmt.maximumFractionDigits = 2
-        text = (fmt.string(from: NSNumber(value: tr)) ?? String(format: "%.2f", tr)) + " cr"
+private func formatMoney(_ val: Double, currency: String?) -> String {
+    if currency == "USD" {
+        if val > 0 && val < 0.01 { return "<$0.01" }
+        let fmt = NumberFormatter(); fmt.locale = Locale(identifier: "en_US"); fmt.numberStyle = .currency; fmt.currencyCode = "USD"; fmt.currencySymbol = "$"
+        return fmt.string(from: NSNumber(value: val)) ?? String(format: "$%.2f", val)
     }
-    return CreditView(text: text, coinText: text.replacingOccurrences(of: " cr", with: " 🪙"), spokenText: text.replacingOccurrences(of: " cr", with: " credits"), level: usable ? .ok : .out, usable: usable, resetsAt: raw.resets.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+    return currency.map { String(format: "%.2f %@", val, $0) } ?? String(format: "%.2f cr", val)
+}
+
+private func formatCredits(_ raw: RawCredits?, now: Date) -> CreditView? {
+    guard let raw, raw.unlimited || raw.left != nil else { return nil }
+    let bal = raw.left ?? 0; if !raw.unlimited && !bal.isFinite { return nil }
+    let usable = raw.unlimited || bal > 0, fmt = NumberFormatter(); fmt.locale = Locale(identifier: "en_US")
+    let text: String
+    if raw.unlimited { text = "∞ cr" } else if raw.currency == "USD" { text = formatMoney(bal, currency: "USD") } else if bal > 0 && bal < 0.01 { text = "<0.01 cr" }
+    else { let tr = floor(bal * 100) / 100; fmt.numberStyle = .decimal; fmt.minimumFractionDigits = 0; fmt.maximumFractionDigits = 2; text = (fmt.string(from: NSNumber(value: tr)) ?? String(format: "%.2f", tr)) + " cr" }
+    let sm = (raw.spent_month != nil && raw.spent_month!.isFinite && raw.spent_month! >= 0) ? "\(formatMoney(raw.spent_month!, currency: raw.currency)) this month" : nil
+    let st = (raw.spent != nil && raw.spent!.isFinite && raw.spent! >= 0) ? "\(formatMoney(raw.spent!, currency: raw.currency)) total" : nil
+    let spentBits = [sm, st].compactMap { $0 }
+    let parts = (raw.parts ?? []).filter { $0.left.isFinite && $0.left > 0 }.map { p -> String in
+        let amt = raw.currency == "USD" ? String(format: "$%.2f left", p.left) : (raw.currency.map { String(format: "%.2f %@ left", p.left, $0) } ?? String(format: "%.2f left", p.left))
+        let exp = p.expires.map { ts -> String in let s = Int(Date(timeIntervalSince1970: TimeInterval(ts)).timeIntervalSince(now)); return s <= 0 ? " · expired" : " · expires in " + (s >= 86400 ? "\(s / 86400)d" : (s >= 3600 ? "\(s / 3600)h" : (s >= 60 ? "\(s / 60)m" : "\(s)s"))) } ?? ""
+        return "\(p.name): \(amt)\(exp)"
+    }
+    return CreditView(text: text, coinText: text.replacingOccurrences(of: " cr", with: " 🪙"), spokenText: text.replacingOccurrences(of: " cr", with: " credits"), level: usable ? .ok : .out, usable: usable, resetsAt: raw.resets.map { Date(timeIntervalSince1970: TimeInterval($0)) }, spentText: spentBits.isEmpty ? nil : spentBits.joined(separator: " · "), parts: parts)
 }
 
 private struct PrepWin {
@@ -177,7 +178,7 @@ private struct PrepWin {
 private func buildAccount(_ raw: RawAccount, short: String, now: Date, nowSec: TimeInterval) -> (account: AccountView, poolPills: [PoolPillView], lanes: [(lane: LaneView, score: Double)]) {
     let readAt = raw.read.map { Date(timeIntervalSince1970: TimeInterval($0)) }, stale = raw.problem != nil
     let oldFailed = stale && readAt != nil && now.timeIntervalSince(readAt!) > 3600
-    let credits = formatCredits(raw.credits), isBalance = raw.harness == "kiro" || raw.harness == "opencode"
+    let credits = formatCredits(raw.credits, now: now), isBalance = raw.harness == "kiro" || raw.harness == "opencode"
     let orderedPools = raw.pools.enumerated().sorted { ($0.element.name == nil) != ($1.element.name == nil) ? $0.element.name == nil : $0.offset < $1.offset }
     let hasParent = orderedPools.contains { $0.element.name == nil && !$0.element.windows.isEmpty }
 
@@ -228,7 +229,8 @@ private func buildAccount(_ raw: RawAccount, short: String, now: Date, nowSec: T
         return best < 0 ? .error : QuotaFormat.level(pct: best, awaitingRefresh: indepIdx.allSatisfy { poolWindows[$0].allSatisfy(\.awaitingRefresh) })
     }()))
     let lanes = isBalance ? [] : buildLanes(raw: raw, poolWindows: poolWindows, hasParent: hasParent, parentWins: parentWins, credits: credits, stale: stale, oldFailed: oldFailed, now: now)
-    return (AccountView(id: "\(raw.harness):\(raw.account)", harness: raw.harness, label: raw.name, short: short, plan: raw.plan, readAt: readAt, ageText: readAt.map { QuotaFormat.age(since: $0, now: now) }, problem: raw.problem, stale: stale, headlineLevel: headline, windows: windowRows, credits: credits, pillCredits: pillCredits, pillWeeklyReset: pillWeeklyReset), poolPills, lanes)
+    let banked = (raw.banked_resets ?? 0) > 0 ? raw.banked_resets : nil
+    return (AccountView(id: "\(raw.harness):\(raw.account)", harness: raw.harness, label: raw.name, short: short, plan: raw.plan, readAt: readAt, ageText: readAt.map { QuotaFormat.age(since: $0, now: now) }, problem: raw.problem, stale: stale, headlineLevel: headline, windows: windowRows, credits: credits, pillCredits: pillCredits, pillWeeklyReset: pillWeeklyReset, bankedResets: banked), poolPills, lanes)
 }
 
 private func buildLanes(raw: RawAccount, poolWindows: [[PrepWin]], hasParent: Bool, parentWins: [PrepWin], credits: CreditView?, stale: Bool, oldFailed: Bool, now: Date) -> [(lane: LaneView, score: Double)] {

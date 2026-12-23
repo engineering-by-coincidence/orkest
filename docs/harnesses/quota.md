@@ -34,8 +34,11 @@ nullable `primary` and `secondary` windows, with `usedPercent`,
 other pools use `limitName` or their id. `planType` names the plan.
 
 `credits` has `hasCredits`, `unlimited` and a string `balance`, with `currency`
-set to `null`. A missing balance is unknown, except that `hasCredits: false`
-establishes zero. Notifications can arrive between responses and are ignored.
+set to `null` and `parts` empty. A missing balance is unknown, except that
+`hasCredits: false` establishes zero. `rateLimitResetCredits.availableCount`
+gives `banked_resets` when it is a non-negative integer, even if its `credits`
+detail list is omitted; otherwise `banked_resets` is `null`. Notifications can
+arrive between responses and are ignored.
 
 ## Antigravity
 
@@ -54,14 +57,19 @@ OpenCode spends from an OpenRouter credit balance when a key is available in
 OpenRouter account. The account uses harness `opencode`, name `OpenRouter`, and
 the same OpenCode home path that `ork run` reports.
 
-System `curl` requests `GET https://openrouter.ai/api/v1/credits` with
+System `curl` requests `GET https://openrouter.ai/api/v1/key` and
+`GET https://openrouter.ai/api/v1/credits` in one call with
 `--disable --silent --show-error --fail --max-time 10 --proto =https --config -`
-and does not follow redirects. The URL and `Authorization: Bearer <key>` header
-are sent
-on `curl`'s standard input, and `OPENROUTER_API_KEY` is removed from child
-environments, so the key never appears in process arguments, environments,
-messages, files or logs. `data.total_credits - data.total_usage` gives the
-remaining balance in `USD` (`currency: "USD"`, shown as `$37.75 left`).
+and does not follow redirects. Both URLs and the `Authorization: Bearer <key>`
+header are sent on `curl`'s standard input, and `OPENROUTER_API_KEY` is removed
+from child environments, so the key never appears in process arguments,
+environments, messages, files or logs. `data.total_credits - data.total_usage`
+from `/api/v1/credits` gives `credits.left` in `USD` (capped by
+`data.limit_remaining` when `data.limit` is numeric on `/api/v1/key`, and shown
+as `$37.75 left`). `credits.spent` comes from `data.total_usage` (or
+`data.usage` on a capped key), and `credits.spent_month` from
+`data.usage_monthly` on `/api/v1/key`; vendors that do not report spending leave
+both `null`.
 
 ## Kiro
 
@@ -75,6 +83,11 @@ with `{}`. No session is created. Notifications are ignored.
 and `addOnCredits` add `total - used`; negative balances count as zero, and
 `currency` is `null`. Negative `daysUntilExpiry` means expired; zero still
 counts. The date-only `billingCycleReset` is interpreted as midnight UTC.
+Each bounded grant appears in `credits.parts` with `name` (`Monthly plan` for
+`CREDIT`, or `name` / `displayName`, defaulting to `Additional credits`), `left`
+(including `0.0`) and UTC epoch-second `expires` from `expiresAt`, `expiryDate`
+or `daysUntilExpiry` (`null` when none applies), ordered soonest expiry first
+and entries without a date last. `credits.left` stays their sum.
 
 ## Used-up windows and output
 
@@ -82,8 +95,10 @@ A window whose usage reaches or exceeds 100 percent (or whose remaining fraction
 is zero or negative) is kept with `left: 0.0` in JSON. Window `left` and `pace`
 have at most one decimal in JSON. In text, windows show whole percentages
 (`18% left`), while a window with nothing left shows `used up` and omits any
-pace note. Credit balances keep two decimals. Unknown reset times leave an empty
-cell. An account's first row shows how old its numbers are once they are at
+pace note. Credit balances keep two decimals. Text shows `credits.spent_month` on the
+`credits` row (`$3.40 spent this month`), lists `credits.parts` with `left > 0`
+below it (`expires in 39d`), and adds a row for positive `banked_resets`
+(`2 banked resets`). Unknown reset times leave an empty cell. An account's first row shows how old its numbers are once they are at
 least a minute old (`3m ago`). When a CLI cannot report quota, its row tells the
 user to sign in with that CLI.
 

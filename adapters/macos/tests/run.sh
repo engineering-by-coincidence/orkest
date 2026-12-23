@@ -69,28 +69,33 @@ rm -f "$plist" && sh "$here/install.sh" --no-login >/dev/null
 sh "$here/install.sh" >/dev/null && [ -f "$plist" ] || fail "login install did not restore plist"
 
 now="$(date +%s)"
-in_2h=$((now + 7230)); in_20h=$((now + 72030)); in_28h=$((now + 100800)); in_3d=$((now + 259230)); in_5d=$((now + 432030))
+in_2h=$((now + 7230)); in_20h=$((now + 72030)); in_28h=$((now + 100800)); in_3d=$((now + 259230)); in_5d=$((now + 432030)); in_39d=$((now + 3369900))
 ago_5m=$((now - 300)); ago_1m=$((now - 60))
 skull="$(printf '\342\230\240\357\270\216')"
 
 # 3. Usual numbers across harnesses + all three title styles + collapsed sections.
 cat > "$tmp/usual.json" <<EOF
 {"accounts":[
-  {"harness":"claude-code","account":"/h/.claude","name":"Claude Code","plan":null,"read":$now,"problem":null,"pools":[{"name":null,"windows":[{"name":"5h","minutes":300,"left":76.4,"resets":$in_2h,"pace":null},{"name":"weekly","minutes":10080,"left":64.0,"resets":$in_3d,"pace":21.0}]},{"name":"Opus","windows":[{"name":"weekly","minutes":10080,"left":82.0,"resets":$in_3d,"pace":39.0}]}],"credits":null},
-  {"harness":"claude-code","account":"/h/.claude-work","name":"Claude Code work","plan":null,"read":$now,"problem":null,"pools":[{"name":null,"windows":[{"name":"5h","minutes":300,"left":40.0,"resets":$in_2h,"pace":null},{"name":"weekly","minutes":10080,"left":18.0,"resets":$in_5d,"pace":-14.0}]}],"credits":null},
-  {"harness":"codex","account":"/h/.codex","name":"Codex","plan":"pro","read":$now,"problem":null,"pools":[{"name":null,"windows":[{"name":"weekly","minutes":10080,"left":55.0,"resets":$in_5d,"pace":5.0}]}],"credits":{"left":123.25,"currency":null,"unlimited":false,"resets":null}},
-  {"harness":"antigravity","account":"/h/.gemini","name":"Antigravity","plan":null,"read":$now,"problem":null,"pools":[{"name":"Gemini Models","windows":[{"name":"weekly","minutes":10080,"left":65.0,"resets":$in_3d,"pace":22.0},{"name":"5h","minutes":300,"left":90.0,"resets":$in_2h,"pace":null}]},{"name":"Claude & GPT-OSS","windows":[{"name":"5h","minutes":300,"left":100.0,"resets":$in_2h,"pace":null},{"name":"weekly","minutes":10080,"left":27.0,"resets":$in_28h,"pace":15.0}]}],"credits":null},
-  {"harness":"opencode","account":"/h/.local/share/opencode","name":"OpenRouter","plan":null,"read":$now,"problem":null,"pools":[],"credits":{"left":37.75,"currency":"USD","unlimited":false,"resets":null}},
-  {"harness":"kiro","account":"/h/.kiro","name":"Kiro","plan":"Pro","read":$now,"problem":null,"pools":[],"credits":{"left":117.5,"currency":null,"unlimited":false,"resets":$in_5d}}
+  {"harness":"claude-code","account":"/h/.claude","name":"Claude Code","plan":null,"read":$now,"problem":null,"pools":[{"name":null,"windows":[{"name":"5h","minutes":300,"left":76.4,"resets":$in_2h,"pace":null},{"name":"weekly","minutes":10080,"left":64.0,"resets":$in_3d,"pace":21.0}]},{"name":"Opus","windows":[{"name":"weekly","minutes":10080,"left":82.0,"resets":$in_3d,"pace":39.0}]}],"credits":null,"banked_resets":null},
+  {"harness":"claude-code","account":"/h/.claude-work","name":"Claude Code work","plan":null,"read":$now,"problem":null,"pools":[{"name":null,"windows":[{"name":"5h","minutes":300,"left":40.0,"resets":$in_2h,"pace":null},{"name":"weekly","minutes":10080,"left":18.0,"resets":$in_5d,"pace":-14.0}]}],"credits":null,"banked_resets":null},
+  {"harness":"codex","account":"/h/.codex","name":"Codex","plan":"pro","read":$now,"problem":null,"pools":[{"name":null,"windows":[{"name":"weekly","minutes":10080,"left":55.0,"resets":$in_5d,"pace":5.0}]}],"credits":{"left":123.25,"spent":null,"spent_month":null,"currency":null,"unlimited":false,"resets":null,"parts":[]},"banked_resets":2},
+  {"harness":"antigravity","account":"/h/.gemini","name":"Antigravity","plan":null,"read":$now,"problem":null,"pools":[{"name":"Gemini Models","windows":[{"name":"weekly","minutes":10080,"left":65.0,"resets":$in_3d,"pace":22.0},{"name":"5h","minutes":300,"left":90.0,"resets":$in_2h,"pace":null}]},{"name":"Claude & GPT-OSS","windows":[{"name":"5h","minutes":300,"left":100.0,"resets":$in_2h,"pace":null},{"name":"weekly","minutes":10080,"left":27.0,"resets":$in_28h,"pace":15.0}]}],"credits":null,"banked_resets":null},
+  {"harness":"opencode","account":"/h/.local/share/opencode","name":"OpenRouter","plan":null,"read":$now,"problem":null,"pools":[],"credits":{"left":37.75,"spent":12.25,"spent_month":3.4,"currency":"USD","unlimited":false,"resets":null,"parts":[]},"banked_resets":null},
+  {"harness":"kiro","account":"/h/.kiro","name":"Kiro","plan":"Pro","read":$now,"problem":null,"pools":[],"credits":{"left":117.5,"spent":null,"spent_month":null,"currency":null,"unlimited":false,"resets":$in_5d,"parts":[{"name":"Used trial","left":0.0,"expires":$in_5d},{"name":"Seasonal bonus","left":99.5,"expires":$in_39d},{"name":"Monthly plan","left":18.0,"expires":null}]},"banked_resets":null}
 ]}
 EOF
 export ORK_FIXTURE="$tmp/usual.json"
 menu_out="$("$bin" --dump-menu)"
 assert_has "$menu_out" "TITLE: CD 76·64 3d · CW 40·18 5d · CX 55 5d · AG G90·65 3d C100·27 1d⏳ · OR \$37.75 · KI 117.5 credits"
 assert_has "$menu_out" "▾ Codex  pro"
+assert_has "$menu_out" "Banked resets       2 available"
 assert_has "$menu_out" "Gemini 5-hour"
 assert_has "$menu_out" "Credit balance      \$37.75 left"
+assert_has "$menu_out" "Spent               \$3.40 this month · \$12.25 total"
 assert_has "$menu_out" "Credit balance      117.5 🪙 left · resets"
+assert_has "$menu_out" "Seasonal bonus: 99.50 left · expires in 39d"
+assert_has "$menu_out" "Monthly plan: 18.00 left"
+assert_lacks "$menu_out" "Used trial"
 assert_has "$menu_out" "1  Antigravity · Claude & GPT"
 assert_has "$menu_out" "spend freely"
 assert_has "$menu_out" "using faster than even pace"

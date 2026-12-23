@@ -25,6 +25,8 @@ pub struct Usage {
     pub plan: Option<String>,
     pub pools: Vec<Pool>,
     pub credits: Option<Credits>,
+    #[serde(default)]
+    pub banked_resets: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -43,12 +45,26 @@ pub struct Window {
     pub resets: Option<u64>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct CreditPart {
+    pub name: String,
+    pub left: f64,
+    /// Seconds since 1970, in UTC.
+    pub expires: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Credits {
     pub left: Option<f64>,
+    #[serde(default)]
+    pub spent: Option<f64>,
+    #[serde(default)]
+    pub spent_month: Option<f64>,
     pub currency: Option<String>,
     pub unlimited: bool,
     pub resets: Option<u64>,
+    #[serde(default)]
+    pub parts: Vec<CreditPart>,
 }
 
 impl Worker {
@@ -63,7 +79,7 @@ impl Worker {
             Self::ClaudeCode => claude::ask(launcher, now),
             Self::Codex => codex::ask(launcher),
             Self::Antigravity => antigravity::ask(launcher),
-            Self::Kiro => kiro::ask(launcher, temporary),
+            Self::Kiro => kiro::ask(launcher, temporary, now),
             Self::OpenCode => return Err(missing("OpenCode has no quota of its own")),
         };
         answer.map_err(|error| with_hint(self, error))

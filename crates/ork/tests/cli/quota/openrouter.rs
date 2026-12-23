@@ -35,7 +35,7 @@ fn without_a_key_there_is_no_openrouter_account() {
     let sandbox = Sandbox::new();
     curl(
         &sandbox,
-        r#"{"data":{"total_credits":50.0,"total_usage":12.25}}"#,
+        r#"{"data":{"usage":12.25,"usage_monthly":3.4,"limit":null,"limit_remaining":null}}{"data":{"total_credits":50.0,"total_usage":12.25}}"#,
     );
     sandbox.script("bin/opencode", "exit 1");
     assert_eq!(read(&sandbox, &[]), json!({"accounts": []}));
@@ -54,7 +54,7 @@ fn openrouter_passes_the_key_only_on_curl_standard_input_and_formats_usd() {
     );
     curl(
         &sandbox,
-        r#"{"data":{"total_credits":50.0,"total_usage":12.25}}"#,
+        r#"{"data":{"usage":12.25,"usage_monthly":3.4,"limit":null,"limit_remaining":null}}{"data":{"total_credits":50.0,"total_usage":12.25}}"#,
     );
 
     let json_run = sandbox
@@ -77,13 +77,17 @@ fn openrouter_passes_the_key_only_on_curl_standard_input_and_formats_usd() {
             .unwrap()
     );
     assert_eq!(openrouter["problem"], serde_json::Value::Null);
+    assert_eq!(openrouter["banked_resets"], serde_json::Value::Null);
     assert_eq!(
         openrouter["credits"],
         json!({
             "left": 37.75,
+            "spent": 12.25,
+            "spent_month": 3.4,
             "currency": "USD",
             "unlimited": false,
             "resets": null,
+            "parts": [],
         })
     );
 
@@ -95,6 +99,11 @@ fn openrouter_passes_the_key_only_on_curl_standard_input_and_formats_usd() {
         text_run
             .stdout
             .contains("OpenRouter   credits  $37.75 left"),
+        "{}",
+        text_run.stdout
+    );
+    assert!(
+        text_run.stdout.contains("$3.40 spent this month"),
         "{}",
         text_run.stdout
     );
@@ -140,6 +149,10 @@ fn assert_curl_invocation(sandbox: &Sandbox, secret: &str) {
     assert!(!claude_env.contains(secret), "{claude_env}");
 
     let stdin = read_home("curl-stdin");
+    assert!(
+        stdin.contains("url = \"https://openrouter.ai/api/v1/key\""),
+        "{stdin}"
+    );
     assert!(
         stdin.contains("url = \"https://openrouter.ai/api/v1/credits\""),
         "{stdin}"
