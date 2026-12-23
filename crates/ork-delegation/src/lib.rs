@@ -4,12 +4,14 @@
 //! operating system gives that back when the process ends. So a run without an end whose lock is free
 //! was stopped from outside.
 
+mod credits;
 mod look;
 mod policy;
 mod work;
 
 use std::error::Error;
 use std::fs::{self, File, TryLockError};
+use std::ops::Not;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fmt, io};
@@ -75,6 +77,9 @@ pub struct Order {
     pub after: Option<u32>,
     /// What the harness calls the session of the worker, once it has said so.
     pub session: Option<String>,
+    /// Whether a consultation may look things up on the web.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub web: bool,
 }
 
 /// What is known about a run.
@@ -97,6 +102,7 @@ pub struct Run {
     directory: PathBuf,
     begun: Instant,
     log: File,
+    credits_watch: Option<credits::CreditsWatch>,
     _lock: File,
 }
 
@@ -109,6 +115,8 @@ pub enum RunError {
     NoConversation(u32),
     /// This one is in the same session now, and two at a time would not hear each other.
     GoesOn(u32),
+    /// Another task works in this worktree right now.
+    SameWorktree(u32, PathBuf),
     /// It was on one account, and would go on with another one.
     OtherAccount(u32, String, String),
     /// It is too late to tell the worker something.
@@ -127,6 +135,13 @@ impl fmt::Display for RunError {
                 "run {id} ended before there was a conversation to go on with"
             ),
             Self::GoesOn(id) => write!(formatter, "run {id} goes on with that at the moment"),
+            Self::SameWorktree(id, worktree) => {
+                write!(
+                    formatter,
+                    "run {id} works in {} at the moment",
+                    worktree.display()
+                )
+            }
             Self::OtherAccount(id, before, now) => write!(
                 formatter,
                 "run {id} was on the account of {before}, and would go on with that of {now}"
@@ -148,16 +163,40 @@ impl Runs {
         }
     }
 
-    /// Begins a run, at a time in seconds since 1970, with what the worker will be told.
-    pub fn begin(&self, order: Order, prompt: &str, now: u64) -> Result<Run, RunError> {
+    /// Begins a run, at a time in seconds since 1970.
+    pub fn begin(
+        &self,
+        order: Order,
+        now: u64,
+        worktree_of: impl Fn(&Path) -> PathBuf,
+    ) -> Result<Run, RunError> {
         let turn = create_private(&self.directory).and_then(|()| hold(&self.directory));
         let _turn = turn.map_err(|error| RunError::Start(at(&self.directory, &error)))?;
         let is_in_it = |it: &Record| order.session.is_some() && it.order.session == order.session;
         if let Some(other) = self.going_on().into_iter().find(is_in_it) {
             return Err(RunError::GoesOn(other.id));
         }
-        let run = self.create(order, prompt, now);
+        if order.kind == Kind::Run
+            && let Some((id, worktree)) = self.active_in_worktree(&order.directory, worktree_of)
+        {
+            return Err(RunError::SameWorktree(id, worktree));
+        }
+        let run = self.create(order, now);
         run.map_err(RunError::Start)
+    }
+
+    /// The task that works in the same worktree around `directory` right now, with that worktree's
+    /// real root.
+    pub fn active_in_worktree(
+        &self,
+        directory: &Path,
+        worktree_of: impl Fn(&Path) -> PathBuf,
+    ) -> Option<(u32, PathBuf)> {
+        let worktree = worktree_of(directory);
+        let active = self.going_on().into_iter().find(|it| {
+            it.order.kind == Kind::Run && worktree_of(&it.order.directory) == worktree
+        })?;
+        Some((active.id, worktree))
     }
 
     /// What a worker is asked that goes on with a run, in the same session.
@@ -173,13 +212,12 @@ impl Runs {
         }
     }
 
-    fn create(&self, order: Order, prompt: &str, now: u64) -> io::Result<Run> {
+    fn create(&self, order: Order, now: u64) -> io::Result<Run> {
         self.prune();
         let id = self.ids().into_iter().max().unwrap_or(0).saturating_add(1);
         let directory = self.path(id);
         fs::create_dir(&directory).map_err(|error| at(&directory, &error))?;
         let lock = hold(&directory)?;
-        fs::write(directory.join(PROMPT), prompt)?;
         let run = Run {
             record: Record {
                 id,
@@ -191,6 +229,7 @@ impl Runs {
             log: File::create(directory.join(LOG))?,
             directory,
             begun: Instant::now(),
+            credits_watch: None,
             _lock: lock,
         };
         run.save()?;
@@ -246,6 +285,19 @@ impl Runs {
 }
 
 impl Run {
+    /// Stops this run as soon as Codex's session rollout log shows that the account spends bought
+    /// credits.
+    pub fn stop_on_credits(&mut self, codex_home: &Path) {
+        let watch = credits::CreditsWatch::new(codex_home, self.record.order.session.as_deref());
+        self.credits_watch = Some(watch);
+    }
+
+    /// Saves the prompt that the worker gets.
+    pub fn set_prompt(&self, prompt: &str) -> io::Result<()> {
+        let path = self.directory.join(PROMPT);
+        fs::write(&path, prompt).map_err(|error| at(&path, &error))
+    }
+
     fn save(&self) -> io::Result<()> {
         let record = serde_json::to_vec_pretty(&self.record)?;
         replace(&self.directory.join(RECORD), &record)

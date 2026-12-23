@@ -83,7 +83,8 @@ pub(crate) fn install(sandbox: &Sandbox, program: &str, then: &str) {
     let [words, variables, input] =
         ["words", "variables", "input"].map(|name| sandbox.path(name).display().to_string());
     let script = format!(
-        "echo \"${{0##*/}} $*\" > '{words}'\n/usr/bin/env > '{variables}'\n/bin/cat > '{input}'\n{then}"
+        "[ \"$ORK_RUN\" = quota ] && exit 1\necho \"${{0##*/}} $*\" > '{words}'\n/usr/bin/env > \
+         '{variables}'\n/bin/cat > '{input}'\n{then}"
     );
     sandbox.script(&format!("bin/{program}"), &script);
 }

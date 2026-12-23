@@ -49,6 +49,13 @@ const LINES: usize = 5;
 /// How often a worker is sent back to work after its CLI has given up.
 const MOST_RETURNS: usize = 10;
 
+/// Why a turn was stopped before its worker ended by itself.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Stop {
+    TimeUp,
+    Credits,
+}
+
 /// How a turn of a worker ended.
 struct End {
     /// Its answer, or why there is none.
@@ -95,6 +102,7 @@ impl Run {
         let order = &self.record.order;
         let turn = Turn {
             may_write: order.kind == Kind::Run,
+            may_search: order.kind == Kind::Consult && order.web,
             model: &order.model,
             effort: order.effort.as_deref(),
             session: order.session.as_deref(),
@@ -113,18 +121,12 @@ impl Run {
         feed(child.stdin.take(), input);
         let lines = lines(child.stdout.take());
         let mut stream = Stream::new(launcher.worker);
-        let is_late = self.listen(&mut child, &lines, &mut stream, limit)?;
+        let stopped = self.listen(&mut child, &lines, &mut stream, limit)?;
         let _ = watch.kill().and_then(|()| watch.wait());
-        let can_go_on = !is_late && stream.session().is_some();
+        let can_go_on = stopped.is_none() && stream.session().is_some();
         let addition = can_go_on.then(|| self.addition()).flatten();
         let gave_up = can_go_on && stream.gave_up();
-        let outcome = stream.finish().map_err(|reason| {
-            if is_late {
-                return "its time was up".to_owned();
-            }
-            let reason = reason.or_else(|| self.complaint());
-            reason.unwrap_or_else(|| "it ended without a word".to_owned())
-        });
+        let outcome = self.outcome(stream, stopped);
         Ok(End {
             outcome,
             addition,
@@ -132,19 +134,32 @@ impl Run {
         })
     }
 
+    fn outcome(&self, stream: Stream, stopped: Option<Stop>) -> Result<String, String> {
+        if stopped == Some(Stop::Credits) {
+            return Err("it began to spend credits".to_owned());
+        }
+        stream.finish().map_err(|reason| {
+            if stopped == Some(Stop::TimeUp) {
+                return "its time was up".to_owned();
+            }
+            let reason = reason.or_else(|| self.complaint());
+            reason.unwrap_or_else(|| "it ended without a word".to_owned())
+        })
+    }
+
     /// Writes down what the worker reports, until it has ended. Stops it when someone wants to tell it
-    /// something, or when it takes too long. Then this is true.
+    /// something, when it begins to spend credits, or when it takes too long.
     fn listen(
         &mut self,
         child: &mut Child,
         lines: &Receiver<String>,
         stream: &mut Stream,
         limit: Duration,
-    ) -> io::Result<bool> {
-        let mut is_late = false;
+    ) -> io::Result<Option<Stop>> {
+        let mut stopped = None;
         let mut end: Option<Instant> = None;
         while end.is_none_or(|end| end.elapsed() < REST) {
-            if is_late && stream.has_answer() {
+            if stopped == Some(Stop::TimeUp) && stream.has_answer() {
                 // It can report an error because it was stopped. That does not take its answer back.
                 break;
             }
@@ -157,9 +172,9 @@ impl Run {
             if end.is_some() {
                 continue;
             }
-            is_late = self.begun.elapsed() >= limit;
+            stopped = self.stop_reason(stream, limit);
             let is_wanted = || stream.session().is_some() && self.directory.join(ADDITION).exists();
-            if is_late || is_wanted() {
+            if stopped.is_some() || is_wanted() {
                 stop(child)?;
                 end = Some(Instant::now());
             }
@@ -167,7 +182,19 @@ impl Run {
         if !has_ended_within(child, LAST)? {
             stop(child)?;
         }
-        Ok(is_late)
+        Ok(stopped)
+    }
+
+    fn stop_reason(&mut self, stream: &Stream, limit: Duration) -> Option<Stop> {
+        let session = stream.session_id().or(self.record.order.session.as_deref());
+        if self
+            .credits_watch
+            .as_mut()
+            .is_some_and(|watch| watch.poll(session))
+        {
+            return Some(Stop::Credits);
+        }
+        (self.begun.elapsed() >= limit).then_some(Stop::TimeUp)
     }
 
     fn note(&mut self, line: &str, stream: &mut Stream) {

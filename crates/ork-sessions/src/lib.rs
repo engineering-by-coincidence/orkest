@@ -36,6 +36,12 @@ pub(crate) const NOTE: &str = "note";
 pub(crate) const CLEAR: &str = "clear";
 const KINDS: [&str; 5] = [SESSION, FOCUS, ROUTE, NOTE, CLEAR];
 
+/// The root of the worktree around a directory, by its real path. Outside of a repository, the
+/// directory itself.
+pub fn worktree(directory: &Path) -> PathBuf {
+    Place::of(directory).worktree
+}
+
 /// The same directory in the main worktree of its repository, for a real path. If there is no such
 /// worktree, what all worktrees share. Outside of a repository, the directory itself.
 pub fn in_main_worktree(directory: &Path) -> PathBuf {

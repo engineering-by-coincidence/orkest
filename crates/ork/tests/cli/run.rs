@@ -1,5 +1,8 @@
 //! ork run, and what others can do about a worker while it works.
 
+mod allowance;
+mod worktree;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::thread::sleep;

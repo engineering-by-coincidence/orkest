@@ -230,6 +230,10 @@ fn with_a_mistake_in_the_file_nothing_is_allowed() {
             r#"{ "~": [], "~/../user": [{ "harness": "codex" }] }"#,
             "~/../user: another entry is about the same directory",
         ),
+        (
+            r#"{ "~": [{ "harness": "codex", "credits": "yes" }] }"#,
+            "invalid type: string \"yes\", expected a boolean",
+        ),
     ] {
         let file = allow(&sandbox, policy);
         let run = hand(&sandbox, &sandbox.path(""));
@@ -241,4 +245,48 @@ fn with_a_mistake_in_the_file_nothing_is_allowed() {
         assert!(run.stderr.starts_with(&start), "{}", run.stderr);
         assert!(run.stderr.contains(reason), "{}", run.stderr);
     }
+}
+
+#[test]
+fn a_linked_worktree_cannot_spend_credits_that_its_repository_forbids() {
+    let sandbox = Sandbox::new();
+    let (main, second) = sandbox.repository();
+    let limits = json!({"id":2,"result":{"rateLimits":{
+        "limitId":"codex",
+        "primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":2_000_000_000u64},
+        "credits":{"hasCredits":true,"unlimited":false,"balance":"10.00"}
+    }}});
+    sandbox.script(
+        "bin/codex",
+        &format!(
+            "if [ \"$ORK_RUN\" = quota ]; then\n\
+             while read -r line; do case \"$line\" in \
+             *'\"initialize\"'*) echo '{{\"id\":1,\"result\":{{}}}}' ;; \
+             *'\"account/rateLimits/read\"'*) printf '%s\\n' '{limits}' ;; esac; done; exit 0\n\
+             fi\n/bin/cat > /dev/null\n{}",
+            crate::worker::print(crate::worker::WORKERS[1].2)
+        ),
+    );
+
+    // The linked worktree permits credits, but the main repository permits codex without credits.
+    let policy = json!({
+        main.to_str().unwrap(): [{ "harness": "codex" }],
+        second.to_str().unwrap(): [{ "harness": "codex", "credits": true }],
+    });
+    allow(&sandbox, &policy.to_string());
+    let refused = hand(&sandbox, &second);
+    assert_eq!(refused.code, Some(1));
+    assert!(
+        refused.stderr.contains("spend its bought credits"),
+        "{}",
+        refused.stderr
+    );
+
+    // Once the repository allows credits too, the linked worktree may spend them.
+    let policy = json!({
+        main.to_str().unwrap(): [{ "harness": "codex", "credits": true }],
+        second.to_str().unwrap(): [{ "harness": "codex", "credits": true }],
+    });
+    allow(&sandbox, &policy.to_string());
+    assert_eq!(hand(&sandbox, &second).code, Some(0));
 }

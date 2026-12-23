@@ -32,8 +32,9 @@ Arguments:
   <TEXT>...  What to tell it. A "-" at the end adds what comes on standard input
 
 Options:
-      --harness <HARNESS>  The one to ask: claude-code, codex, antigravity, opencode or kiro
       --json               Print the report as JSON, if the command has one
+      --web                Let the model look things up on the web
+      --harness <HARNESS>  The one to ask: claude-code, codex, antigravity, opencode or kiro
       --model <MODEL>      The model, by a name that the command `models` lists
       --effort <EFFORT>    How hard the model thinks, if it can be told
       --after <NUMBER>     Go on with an earlier one, by its number. The harness, model, effort and directory stay the same, so leave them out

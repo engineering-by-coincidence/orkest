@@ -29,6 +29,9 @@ struct Permit {
     model: Option<String>,
     /// As an order names it.
     account: Option<PathBuf>,
+    /// Whether this order may spend bought credits.
+    #[serde(default)]
+    credits: bool,
 }
 
 /// An order that the user does not allow.
@@ -51,8 +54,15 @@ impl Policy {
         Ok(Self { file, directories })
     }
 
-    /// Refuses an order that is not allowed in each of these places.
-    pub fn check(&self, order: &Order, places: &[&Path]) -> Result<(), Refusal> {
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// Refuses an order that is not allowed in each of these places. Returns true when every
+    /// covering entry (at least one) allows spending bought credits.
+    pub fn check(&self, order: &Order, places: &[&Path]) -> Result<bool, Refusal> {
+        let mut listed_any = false;
+        let mut allows_credits = true;
         for place in places {
             // The closest directory counts.
             let mut around = place.ancestors();
@@ -69,8 +79,12 @@ impl Policy {
                     file: self.file.clone(),
                 });
             }
+            listed_any = true;
+            allows_credits &= permits
+                .iter()
+                .any(|permit| permit.covers(order) && permit.credits);
         }
-        Ok(())
+        Ok(listed_any && allows_credits)
     }
 }
 

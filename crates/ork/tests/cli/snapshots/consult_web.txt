@@ -1,0 +1,61 @@
+$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode dontAsk --tools Read,Grep,Glob,WebSearch,WebFetch --allowedTools WebSearch,WebFetch --settings {"disableAllHooks":true}
+with ORK_RUN=1
+     PWD=SANDBOX
+Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+
+Look it up.
+
+$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode dontAsk --tools Read,Grep,Glob,WebSearch,WebFetch --allowedTools WebSearch,WebFetch --settings {"disableAllHooks":true} --resume s-1
+with ORK_RUN=2
+     PWD=SANDBOX
+And now?
+
+$ codex exec --json --skip-git-repo-check --disable apps --disable plugins --model m-1 --ignore-user-config -c sandbox_mode="read-only" -c approval_policy="never" -c web_search="live" -
+with ORK_RUN=1
+     PWD=SANDBOX
+Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+
+Look it up.
+
+$ codex exec resume s-1 --json --skip-git-repo-check --disable apps --disable plugins --model m-1 --ignore-user-config -c sandbox_mode="read-only" -c approval_policy="never" -c web_search="live" -
+with ORK_RUN=2
+     PWD=SANDBOX
+And now?
+
+$ agy --print= --input-format stream-json --output-format stream-json --mode plan --settings {"permissions":{"deny":["write_file(*)","command(*)","execute_url(*)","mcp(*)"]}} --model m-1
+with ORK_RUN=1
+     PWD=SANDBOX
+{"event":"user","message":{"content":"Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.\n\nLook it up."}}
+
+$ agy --print= --input-format stream-json --output-format stream-json --mode plan --settings {"permissions":{"deny":["write_file(*)","command(*)","execute_url(*)","mcp(*)"]}} --model m-1 --conversation s-1
+with ORK_RUN=2
+     PWD=SANDBOX
+{"event":"user","message":{"content":"And now?"}}
+
+$ opencode run --standalone --format json --model m-1 --agent plan
+with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow","webfetch":"allow","websearch":"allow"},"share":"disabled","autoupdate":false}
+     OPENCODE_DISABLE_PROJECT_CONFIG=1
+     ORK_RUN=1
+     PWD=SANDBOX
+Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+
+Look it up.
+
+$ opencode run --standalone --format json --model m-1 --agent plan --session s-1
+with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow","webfetch":"allow","websearch":"allow"},"share":"disabled","autoupdate":false}
+     OPENCODE_DISABLE_PROJECT_CONFIG=1
+     ORK_RUN=2
+     PWD=SANDBOX
+And now?
+
+$ kiro-cli chat --no-interactive --agent-engine v3 --output-format stream-json --model m-1 --agent plan --trust-tools=fs_read,grep,glob,web_search,web_fetch --workspace-trust untrusted
+with ORK_RUN=1
+     PWD=SANDBOX
+Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+
+Look it up.
+
+$ kiro-cli chat --no-interactive --agent-engine v3 --output-format stream-json --model m-1 --agent plan --trust-tools=fs_read,grep,glob,web_search,web_fetch --workspace-trust untrusted --resume-id s-1
+with ORK_RUN=2
+     PWD=SANDBOX
+And now?

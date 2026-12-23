@@ -55,6 +55,11 @@ impl Stream {
         self.session.as_deref().filter(|_| self.has_begun)
     }
 
+    /// What the CLI calls the session, as soon as the stream has named it.
+    pub fn session_id(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
     /// Reads a line. One that makes no sense is no news, because a newer version may print more.
     pub fn read(&mut self, line: &str) -> Vec<News> {
         let Ok(message) = serde_json::from_str::<Value>(line) else {

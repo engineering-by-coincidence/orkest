@@ -87,15 +87,15 @@ work: `sandbox_mode`, `approval_policy` and `approvals_reviewer="auto_review"`.
 
 ## The no-write mode
 
-| Harness     | How it is switched on                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------ |
-| Claude Code | `--tools Read,Grep,Glob --strict-mcp-config --permission-mode dontAsk`                     |
-| Codex       | `--ignore-user-config`, `sandbox_mode="read-only"` and `approval_policy="never"`           |
-| Antigravity | `--mode plan` and `--settings` with `permissions.deny`, see below                          |
-| OpenCode    | `--agent plan` and a `permission` in `OPENCODE_CONFIG_CONTENT` that denies all but reading |
+| Harness     | How it is switched on                                                                                     |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| Claude Code | `--tools Read,Grep,Glob --strict-mcp-config --permission-mode dontAsk`                                    |
+| Codex       | `--ignore-user-config`, `sandbox_mode="read-only"`, `approval_policy="never"` and `web_search="disabled"` |
+| Antigravity | `--mode plan` and `--settings` with `permissions.deny`, see below                                         |
+| OpenCode    | `--agent plan` and a `permission` in `OPENCODE_CONFIG_CONTENT` that denies all but reading                |
 
 An agent was told to try each of these once, also in a session that was continued, and in one that could
-write before. Nothing was written.
+write before. Nothing was written. [guards.md](guards.md) covers web lookup and Codex credit spending.
 
 | Attempt                                | Claude Code | Codex   | Antigravity | OpenCode | Kiro     |
 | -------------------------------------- | ----------- | ------- | ----------- | -------- | -------- |
