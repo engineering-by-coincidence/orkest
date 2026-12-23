@@ -86,7 +86,8 @@ pub(crate) fn list() -> [Value; 5] {
                     "text": { "type": "string" },
                     "quiet": {
                         "type": "boolean",
-                        "description": "Let it wait until the other agent reads something anyway.",
+                        "description": "Only for news that can wait: an idle agent does not wake up for \
+                            it. Never for an answer.",
                     },
                 },
                 "required": ["to", "text"],

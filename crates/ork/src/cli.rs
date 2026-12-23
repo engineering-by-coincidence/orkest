@@ -145,7 +145,7 @@ pub(crate) enum MailAction {
     Read,
     /// Send a message.
     Send {
-        /// Let it wait until the other agent reads something anyway.
+        /// Only for news that can wait: an idle agent does not wake up for it. Never for an answer.
         #[arg(long)]
         quiet: bool,
         /// The name of a session, or "project" for every other one in this project.
