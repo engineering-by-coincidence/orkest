@@ -54,10 +54,19 @@ fn every_harness_says_in_its_own_way_what_its_session_does() {
     let compact = event("SessionStart", ID, json!({ "source": "compact" }));
     let sub_agent = event("Stop", ID, json!({ "agent_id": "a1" }));
     let call = || agy_event("PreInvocation", ID, ID);
+    let ends = |reason: &str| {
+        let mut stop = agy_event("Stop", ID, ID);
+        stop["terminationReason"] = json!(reason);
+        stop
+    };
     for (harness, events, expected) in [
         ("claude-code", vec![prompt(), plain("Stop")], "idle"),
         ("claude-code", vec![prompt(), plain("StopFailure")], "idle"),
-        ("claude-code", vec![prompt(), plain("Interrupt")], "idle"),
+        (
+            "claude-code",
+            vec![prompt(), plain("Interrupt")],
+            "interrupted",
+        ),
         (
             "claude-code",
             vec![prompt(), task("shell", "running")],
@@ -77,8 +86,14 @@ fn every_harness_says_in_its_own_way_what_its_session_does() {
         ("claude-code", vec![prompt(), compact], "working"),
         ("codex", vec![prompt()], "working"),
         ("codex", vec![prompt(), plain("Stop")], "idle"),
-        ("codex", vec![prompt(), plain("Interrupt")], "idle"),
+        ("codex", vec![prompt(), plain("Interrupt")], "interrupted"),
         ("antigravity", vec![call()], "working"),
+        ("antigravity", vec![call(), ends("ERROR")], "idle"),
+        (
+            "antigravity",
+            vec![call(), ends("USER_CANCELED")],
+            "interrupted",
+        ),
         (
             "antigravity",
             vec![call(), agy_event("Stop", ID, ID)],

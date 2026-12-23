@@ -14,7 +14,7 @@ use ork_home::Home;
 use ork_sessions::{Session, Sessions};
 
 use crate::cli::{Cli, Command};
-use crate::environment::{self, Environment};
+use crate::environment::{self, Caller, Environment};
 use crate::error::Error;
 use crate::output::{self, Format};
 
@@ -63,7 +63,7 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
 
 /// The session whose agent runs this command.
 fn own(sessions: &Sessions, environment: &Environment) -> Result<Session, Error> {
-    if environment.sessions.is_empty() {
+    if environment.callers.is_empty() {
         return Err(Error::NoSession);
     }
     let own = running(sessions, environment);
@@ -72,9 +72,24 @@ fn own(sessions: &Sessions, environment: &Environment) -> Result<Session, Error>
 
 /// The same, if there is one and its hooks have reported it.
 fn running(sessions: &Sessions, environment: &Environment) -> Option<Session> {
-    let ids = environment.sessions.iter();
-    let ids: Vec<_> = ids.map(|(it, id)| (it.name(), id.as_str())).collect();
-    sessions.innermost(&ids, environment::now().as_secs())
+    let ids = environment.callers.iter();
+    let ids: Vec<_> = ids.map(|it| (it.harness.name(), it.id.as_str())).collect();
+    let session = sessions.innermost(&ids, environment::now().as_secs())?;
+    note_route(&session, sessions, environment);
+    Some(session)
+}
+
+/// Notes what leads to a session, if this process is one of its own. Nobody else knows.
+fn note_route(session: &Session, sessions: &Sessions, environment: &Environment) {
+    let is_it = |caller: &&Caller| {
+        caller.harness.name() == session.harness
+            && caller.id == session.id
+            && !caller.route.is_empty()
+    };
+    if let Some(caller) = environment.callers.iter().find(is_it) {
+        // It costs no more than that nobody can wake the session. A sandbox can forbid it.
+        let _ = sessions.set_route(session, &caller.route);
+    }
 }
 
 fn home(environment: &Environment) -> Result<Home, Error> {

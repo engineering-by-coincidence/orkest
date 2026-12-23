@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::Obstacle;
+use crate::process::wait;
 
 /// How long Codex may take to answer. It took 0.03 seconds in a test.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -101,11 +102,6 @@ impl Drop for Server {
     /// Lets it end by itself, which it does when its input ends, so that it can close its files.
     fn drop(&mut self) {
         drop(self.process.stdin.take());
-        let deadline = Instant::now() + GOODBYE;
-        while matches!(self.process.try_wait(), Ok(None)) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        let _ = wait(&mut self.process, GOODBYE);
     }
 }

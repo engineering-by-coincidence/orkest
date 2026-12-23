@@ -91,8 +91,7 @@ pub(crate) enum MailAction {
 }
 
 fn harness(name: &str) -> Result<Harness, String> {
-    let mut all = Harness::ALL.into_iter();
-    all.find(|harness| harness.name() == name).ok_or_else(|| {
+    Harness::from_name(name).ok_or_else(|| {
         format!(
             "the harnesses are {}",
             Harness::ALL.map(Harness::name).join(", ")

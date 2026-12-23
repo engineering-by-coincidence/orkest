@@ -45,8 +45,10 @@ pub enum Phase {
     Stop {
         has_sub_agent: bool,
     },
-    /// The session was opened, or its turn was broken off.
+    /// The session was opened, or its turn failed.
     Idle,
+    /// Its user has stopped the agent.
+    Interrupted,
     Ended,
 }
 
@@ -150,13 +152,12 @@ impl Harness {
             (Self::ClaudeCode | Self::Codex, PROMPT) | (Self::Antigravity, "PreInvocation") => {
                 Some(Phase::Prompt)
             }
-            (Self::Antigravity, STOP) if was_broken_off(event) => Some(Phase::Idle),
+            (Self::Antigravity, STOP) => Some(end_of_turn(event)),
             (_, STOP) => Some(Phase::Stop {
-                has_sub_agent: self == Self::ClaudeCode && waits_for_sub_agent(event),
+                has_sub_agent: waits_for_sub_agent(event),
             }),
-            (Self::ClaudeCode, "StopFailure") | (Self::ClaudeCode | Self::Codex, "Interrupt") => {
-                Some(Phase::Idle)
-            }
+            (Self::ClaudeCode, "StopFailure") => Some(Phase::Idle),
+            (Self::ClaudeCode | Self::Codex, "Interrupt") => Some(Phase::Interrupted),
             (Self::ClaudeCode | Self::Codex, "SessionEnd") => Some(Phase::Ended),
             _ => None,
         }
@@ -206,8 +207,14 @@ fn waits_for_sub_agent(event: &Value) -> bool {
 
 /// Antigravity sends the same event when the agent is done, when its turn failed or reached a limit,
 /// and when the user has cancelled it.
-fn was_broken_off(event: &Value) -> bool {
-    text(event, "/terminationReason").is_some_and(|reason| reason != "NO_TOOL_CALL")
+fn end_of_turn(event: &Value) -> Phase {
+    match text(event, "/terminationReason") {
+        None | Some("NO_TOOL_CALL") => Phase::Stop {
+            has_sub_agent: false,
+        },
+        Some("USER_CANCELED") => Phase::Interrupted,
+        Some(_) => Phase::Idle,
+    }
 }
 
 fn text<'a>(event: &'a Value, pointer: &str) -> Option<&'a str> {

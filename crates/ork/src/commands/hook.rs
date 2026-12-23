@@ -10,7 +10,7 @@ use ork_mail::{Mail, Message};
 use ork_sessions::{Session, Sessions, Sighting, State};
 use serde_json::Value;
 
-use crate::commands::{home, mail};
+use crate::commands::{home, mail, note_route};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 
@@ -65,15 +65,17 @@ fn handle(
             lock: user_home.and_then(|user_home| harness.lock(user_home, &event.id)),
         };
         let recorded = sessions.record(seen, environment::now().as_secs());
-        recorded.map_err(Error::Record)
+        let recorded = recorded.map_err(Error::Record)?;
+        note_route(&recorded.session, &sessions, environment);
+        Ok(recorded)
     };
     match event.phase {
         Phase::Prompt => {
             let recorded = record(State::Working)?;
-            let others = recorded.has_started.then_some(recorded.session);
-            let others = others.map(|own| neighbours(&own, &sessions, program));
+            let newcomer = recorded.has_started.then_some(recorded.session);
+            let welcome = newcomer.map(|own| welcome(harness, &own, &sessions, program));
             let letters = letters(&home, &mailbox, program, |_| true)?;
-            let texts = [others.transpose()?.flatten(), letters];
+            let texts = [welcome.transpose()?.flatten(), letters];
             let texts: Vec<_> = texts.into_iter().flatten().collect();
             let text = (!texts.is_empty()).then(|| texts.join("\n\n"));
             Ok((Moment::Prompt, text))
@@ -93,6 +95,7 @@ fn handle(
             Ok((Moment::Stop, letters))
         }
         Phase::Idle => record(State::Idle).map(|_| (Moment::Stop, None)),
+        Phase::Interrupted => record(State::Interrupted).map(|_| (Moment::Stop, None)),
         Phase::Ended => {
             let ended = sessions.end(harness.name(), &event.id);
             ended.map(|()| (Moment::Stop, None)).map_err(Error::Record)
@@ -112,13 +115,24 @@ fn letters(
     Ok((!messages.is_empty()).then(|| mail::delivery(&messages, program)))
 }
 
-/// What a session has to know that starts where others are open.
-fn neighbours(own: &Session, sessions: &Sessions, program: &str) -> Result<Option<String>, Error> {
+/// What an agent has to know that begins to work where others are.
+fn welcome(
+    harness: Harness,
+    own: &Session,
+    sessions: &Sessions,
+    program: &str,
+) -> Result<Option<String>, Error> {
     let now = environment::now().as_secs();
     let mut others = sessions.open(now).map_err(Error::Look)?;
     others.retain(|other| other.worktree == own.worktree && other.name != own.name);
+    let request = format!(
+        "This session is called {}. Before anything else, run `{program} focus '...'` with a few \
+         words on what you do. Other agents see that, and can reach you.",
+        own.name
+    );
     if others.is_empty() {
-        return Ok(None);
+        // Only the commands of its agent know what leads to an Antigravity session. This is one.
+        return Ok((harness == Harness::Antigravity).then_some(request));
     }
     let others = others.iter().map(|other| {
         let focus = other.focus.as_ref();
@@ -127,12 +141,9 @@ fn neighbours(own: &Session, sessions: &Sessions, program: &str) -> Result<Optio
         format!("- {} ({}, {state}){focus}\n", other.name, other.harness)
     });
     Ok(Some(format!(
-        "Other agent sessions are open in this worktree:\n{}This session is called {}. Say in a few \
-         words what you do, so that they can see it too: `{program} focus '...'`. Before you change \
-         what one of them works on, ask: `{program} mail send <name> '...'`. An answer reaches you \
-         by itself.",
-        others.collect::<String>(),
-        own.name
+        "Other agent sessions are open in this worktree:\n{}{request} Before you change what one of \
+         them works on, ask: `{program} mail send <name> '...'`. An answer reaches you by itself.",
+        others.collect::<String>()
     )))
 }
 

@@ -141,7 +141,10 @@ fn a_session_that_starts_beside_others_is_told_so_once() {
         };
         assert_eq!(start("first", "/"), None);
         focus(&sandbox, "first", "fixing the parser");
-        assert_eq!(start("elsewhere", "/bin"), None);
+        let alone = start("elsewhere", "/bin");
+        // Its commands alone know what leads to an Antigravity session, so it has to run one.
+        assert_eq!(alone.is_some(), harness == "antigravity", "{alone:?}");
+        assert!(!alone.unwrap_or_default().contains("Other agent sessions"));
 
         let text = start("second", "/").unwrap();
         let first = name(&sandbox, "first");

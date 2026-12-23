@@ -7,8 +7,8 @@ use crate::support::{Invocation, Sandbox};
 /// The variable that tells a shell command its session, for each harness.
 pub(crate) const HARNESSES: [(&str, &str); 3] = [
     ("claude-code", "CLAUDE_CODE_SESSION_ID"),
-    ("codex", "CODEX_THREAD_ID"),
-    ("antigravity", "ANTIGRAVITY_CONVERSATION_ID"),
+    ("codex", "CODEX_SESSION_ID"),
+    ("antigravity", "ANTIGRAVITY_ROOT_CONVERSATION_ID"),
 ];
 
 /// An event of Claude Code or Codex. The other fields come on top.
