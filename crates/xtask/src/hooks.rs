@@ -82,15 +82,19 @@ fn commit_msg(context: &Context, arguments: &[&str]) -> bool {
         .lines()
         .find(|line| !line.starts_with('#'))
         .unwrap_or_default();
-    let Some(problem) = subject_problem(subject) else {
+    let Some(error) = subject_error(subject) else {
         return true;
     };
-    say(&format!("commit-msg: {problem}"));
-    say(&format!("  subject:  {subject}"));
-    say(&format!(
-        "  expected: type(scope): description, where type is one of {COMMIT_TYPES:?}"
-    ));
+    say(&error);
     false
+}
+
+fn subject_error(subject: &str) -> Option<String> {
+    let problem = subject_problem(subject)?;
+    Some(format!(
+        "commit-msg: {problem}\n  subject:  {subject}\n  expected: type: description or \
+         type(scope): description, where type is one of {COMMIT_TYPES:?}"
+    ))
 }
 
 /// What is wrong with a commit subject, if anything. An empty subject is left for git to refuse.
@@ -197,7 +201,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
-    use super::{expand_home, moves_protected_branch, run, start, subject_problem};
+    use super::{expand_home, moves_protected_branch, run, start, subject_error, subject_problem};
     use crate::context::Context;
 
     const ZERO: &str = "0000000000000000000000000000000000000000";
@@ -232,6 +236,11 @@ mod tests {
         ] {
             assert!(subject_problem(subject).is_some(), "{subject}");
         }
+        let hint = subject_error("add the mailbox").unwrap();
+        assert!(
+            hint.contains("expected: type: description or type(scope): description"),
+            "{hint}"
+        );
     }
 
     #[test]

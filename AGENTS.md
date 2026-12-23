@@ -13,7 +13,7 @@ cargo xtask bless          # accept changed snapshots, after reading the diff
 cargo xtask fix            # apply formatting and lint fixes
 ```
 
-The first task run in a clone points git at `.githooks`.
+`check`, `test` and `cargo xtask setup` point git at `.githooks`.
 
 ## Layout
 
@@ -37,10 +37,10 @@ A new top-level entry must be added to the allowlist in `crates/xtask/src/struct
   `environment.rs` and `output.rs`. Everything else takes values and returns reports, so it can be
   tested without globals.
 - **Size.** A source file has at most 500 lines and a Markdown file 200. Shipped Rust has at most
-  20,000 lines in total, `adapters/` 30,000 of at most 140 characters each, and the binary has at most
-  12 top-level commands.
+  20,000 lines in total, `adapters/` 30,000 (with source lines of at most 140 characters), and the
+  binary has at most 12 top-level commands.
 - **One language.** Python, JavaScript, shell and similar files fail the gate outside `adapters/`.
-- **Commit subjects** have the form `type(scope): description`.
+- **Commit subjects** have the form `type: description` or `type(scope): description`.
 - **`main` moves only through pull requests.** The pre-push hook refuses a direct push.
 
 The limits are constants in `crates/xtask/src/structure.rs` and `crates/ork/src/cli.rs`. Raising

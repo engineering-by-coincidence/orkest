@@ -56,12 +56,12 @@ The prompt goes to standard input, which has no limit on its length.
 
 One JSON object per line. The fields `ork` reads:
 
-| Harness     | The session       | What the agent does                | The end                         |
-| ----------- | ----------------- | ---------------------------------- | ------------------------------- |
-| Claude Code | `session_id`      | `assistant` with `message.content` | `result`: `result`, `is_error`  |
-| Codex       | `thread_id`       | `item.started`, `item.completed`   | `turn.completed`, `turn.failed` |
-| Antigravity | `conversation_id` | `step_update` with `tool_info`     | `result`: `response`, `status`  |
-| OpenCode    | `sessionID`       | `tool_use` and `text` with `part`  | The process ends                |
+| Harness     | The session       | What the agent does                      | The end                                            |
+| ----------- | ----------------- | ---------------------------------------- | -------------------------------------------------- |
+| Claude Code | `session_id`      | `assistant` with `message.content`       | `result`: `result`, `is_error`                     |
+| Codex       | `thread_id`       | `item.started`, `item.completed`         | `turn.completed`, `turn.failed`                    |
+| Antigravity | `conversation_id` | `step_update` with `tool_info`           | `result`: `response`, `status`                     |
+| OpenCode    | `sessionID`       | `reasoning`, `tool_use`, `text` (`part`) | `step_finish` (not `tool-calls`/`length`), `error` |
 
 - In Codex and OpenCode the answer is what the agent said last.
 - After a step that ends with `length`, which was cut off, or after an empty one, OpenCode goes on by
@@ -186,8 +186,8 @@ was the real one.
 ## What follows for ork
 
 - **It drops the variables of the calling session.** `ork` in the child would take that session for its
-  own. They begin with `CLAUDE_CODE_`, `CODEX_` or `ANTIGRAVITY_`; `CODEX_HOME` stays, and so does what
-  names an account.
+  own. They begin with `CLAUDECODE`, `CLAUDE_CODE_`, `CLAUDE_PID`, `CODEX_` or `ANTIGRAVITY_`;
+  `CODEX_HOME` and what names an account stay.
 - **A worker is no session.** Its hooks only guard the gate, and its MCP server `ork` offers nothing.
   `ORK_RUN` tells them so.
 - **An empty answer is a failure,** and so is one that was cut off. The exit code does not count, not

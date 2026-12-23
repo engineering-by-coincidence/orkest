@@ -184,9 +184,11 @@ fn only_changed_labels_are_sent_and_unknown_ones_are_removed() {
     ));
     assert!(fake.calls.iter().all(|(m, _)| m != "terminal.label"));
 
-    // Adding focus and sub-agents sends only those two; clearing focus sends empty string.
+    // Adding focus, sub-agents and quota sends only those; clearing them sends empty strings.
     session.focus = Some("fixing parser");
     session.agents = 2;
+    session.quota =
+        Some(r#"{"read":100,"windows":[{"name":"5h","minutes":300,"left":80.0,"resets":500}]}"#);
     sync_on(
         &mut Core::with_transport(&mut fake),
         &ctx,
@@ -194,14 +196,18 @@ fn only_changed_labels_are_sent_and_unknown_ones_are_removed() {
         &|_| false,
         &|_| false,
     );
-    let last = fake.calls.last().unwrap();
     assert_eq!(
-        last.1["labels"],
-        json!({ "ork.agents": "2", "ork.focus": "fixing parser" })
+        fake.calls.last().unwrap().1["labels"],
+        json!({
+            "ork.agents": "2",
+            "ork.focus": "fixing parser",
+            "ork.quota": r#"{"read":100,"windows":[{"name":"5h","minutes":300,"left":80.0,"resets":500}]}"#,
+        })
     );
 
     session.focus = None;
     session.agents = 0;
+    session.quota = None;
     sync_on(
         &mut Core::with_transport(&mut fake),
         &ctx,
@@ -209,10 +215,9 @@ fn only_changed_labels_are_sent_and_unknown_ones_are_removed() {
         &|_| false,
         &|_| false,
     );
-    let last = fake.calls.last().unwrap();
     assert_eq!(
-        last.1["labels"],
-        json!({ "ork.agents": "", "ork.focus": "" })
+        fake.calls.last().unwrap().1["labels"],
+        json!({ "ork.agents": "", "ork.focus": "", "ork.quota": "" })
     );
     assert_eq!(fake.labels("t1").get("user.tag").unwrap(), "keep");
 

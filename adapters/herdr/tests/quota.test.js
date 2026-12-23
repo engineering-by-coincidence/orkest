@@ -426,7 +426,7 @@ describe("session-to-account activeUsage and remote ork.quota labels", () => {
     assert.equal(paneUsage(codexStrip, "codex", "gpt-6-sol", nowMs).label, "85cr");
   });
 
-  it("parses remote ork.quota JSON labels and detects passed resets and staleness", () => {
+  it("parses remote ork.quota windows, ignores remote credits, and detects passed resets", () => {
     const remoteTerm = {
       address: "prod/t5",
       machine: "prod",
@@ -437,27 +437,33 @@ describe("session-to-account activeUsage and remote ork.quota labels", () => {
         "ork.quota": JSON.stringify({
           read: nowSec - 60,
           windows: [
-            { name: "5h", minutes: 300, left: 14.9, resets: nowSec + 3600, pool: null },
-            { name: "7d", minutes: 10_080, left: 55.8, resets: nowSec + 86_400, pool: null },
+            { name: "5h", minutes: 300, left: 14.9, resets: nowSec + 3600 },
+            { name: "7d", minutes: 10_080, left: 55.8, resets: nowSec + 86_400 },
           ],
-          credits: null,
         }),
       },
     };
-
     const reading = activeUsage(remoteTerm, multiClaudeQuota, null, nowMs);
     assert.equal(reading.label, "1d 55% · 1h 14% left");
     assert.equal(reading.warning, true);
+    assert.equal(
+      terminalUsage({ byTerminal: { "prod/t5": reading } }, "prod/t5", remoteTerm, "codex", "gpt-6-sol", nowMs).label,
+      "1d 55% · 1h 14% left",
+    );
 
-    const viaPane = terminalUsage(
-      { byTerminal: { "prod/t5": reading } },
-      "prod/t5",
-      remoteTerm,
-      "codex",
-      "gpt-6-sol",
+    // Credits never travel on ork.quota; even if present without windows, remoteUsage refuses them.
+    const creditOnlyRemote = remoteUsage(
+      {
+        "ork.harness": "kiro",
+        "ork.quota": JSON.stringify({
+          read: nowSec - 30,
+          windows: [],
+          credits: { left: 320, currency: "USD", unlimited: false, resets: null },
+        }),
+      },
       nowMs,
     );
-    assert.equal(viaPane.label, "1d 55% · 1h 14% left");
+    assert.equal(creditOnlyRemote.label, "Remote · unavailable");
 
     const passedRemote = remoteUsage(
       {
@@ -473,19 +479,7 @@ describe("session-to-account activeUsage and remote ork.quota labels", () => {
     assert.equal(passedRemote.warning, true);
 
     const fallback = paneUsage(
-      [
-        {
-          provider: "Codex",
-          label: "Codex",
-          fetchedAt: nowMs - 30_000,
-          windowLabel: "5h",
-          countdown: "2h",
-          pct: 77,
-          resetAt: nowMs + 7_200_000,
-          isRemaining: true,
-          isCredits: false,
-        },
-      ],
+      [{ provider: "Codex", label: "Codex", fetchedAt: nowMs - 30_000, windowLabel: "5h", countdown: "2h", pct: 77, isRemaining: true }],
       "codex",
       "gpt-6-sol",
       nowMs,

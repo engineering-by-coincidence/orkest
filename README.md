@@ -1,18 +1,19 @@
 # orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
-ground-up rewrite as a single Rust binary. It does six jobs, for Claude Code, Codex and Antigravity:
+ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, Codex and Antigravity:
 
-- **The gate.** Heavy commands such as full test suites and builds run one at a time across the
-  machine. A hook refuses one that an agent starts outside the gate: a whole run of Vitest, Jest,
-  Mocha, Playwright, pytest, unittest, `cargo test` or `tsc`, ESLint on more than single files, a
-  production build, or a package script named after one of these. Other build tools can take their
-  turn, but nobody makes them.
+- **The gate.** `ork2 gate -- <command>` runs heavy commands such as full test suites and builds one at
+  a time across the machine. A hook refuses one that an agent starts outside the gate: a whole run of
+  Vitest, Jest, Mocha, Playwright, pytest, unittest, `cargo test` or `tsc`, ESLint on more than single
+  files, a production build, or a package script named after one of these. Other build tools can take
+  their turn, but nobody makes them.
 - **Presence.** `ork2 status` lists the open sessions: which harness, model and effort, in which
   worktree, whether they work, wait or ask their user something, how many sub-agents work for them, and
   what they are doing. Hooks report all but the last, which an agent sets with `ork2 focus '...'`. A
-  session that starts in a worktree where others are open is told so. It keeps its name after `/clear`,
-  and in Claude Code the name is also the title of the session.
+  session that starts in a worktree where others are open is told so. It keeps its name after `/clear`
+  in Claude Code and Codex, while Antigravity opens a new session; in Claude Code the name is also the
+  title of the session.
 - **Mail.** `ork2 mail send <name> '...'` (or `--to <id>`) sends a message to another session, whatever
   its harness, and `ork2 mail send project '...'` to every other one in the project. A host application
   outside of any session can send one to a session too, on behalf of the user. Hooks hand it over while
@@ -20,22 +21,27 @@ ground-up rewrite as a single Rust binary. It does six jobs, for Claude Code, Co
   sender hears when a recipient ends without having read its direct message.
 - **Delegation.** `ork2 run --harness codex --model <model> '...'` hands a task to another model, which
   works in this directory by itself. `ork2 consult` does the same with a question: there the model can
-  read, but change nothing, and only `ork2 consult --web` lets it look things up on the web. Both go
-  through Claude Code, Codex, Antigravity, OpenCode or Kiro, say on whose account, and print the answer.
+  read, but change nothing, and only `ork2 consult --web` lets it look things up on the web — except on
+  Antigravity, which cannot switch its search off, and `ork2` says so. Both go through Claude Code,
+  Codex, Antigravity, OpenCode or Kiro, say on whose account, and print the answer.
   With `--after <number>` they go on with a conversation.
   `ork2 run follow <number>` shows what a model does, and `ork2 run steer <number> '...'` tells it
   something meanwhile. `ork2 models` lists the exact names of the models that they offer.
 - **Quota.** `ork2 quota` shows what is left of each account, when it resets, and whether it lasts until
   then: Claude Code in every home, Codex, Antigravity and Kiro, and the balance at OpenRouter if there is
-  a key for it. It asks their own CLIs again when its numbers are more than a minute old.
+  a key for it. It asks again when a number is more than three minutes old, or ten for Antigravity.
 - **Files for a worktree.** A session or a worker that starts in a linked worktree of Git gets the ignored
   files that it needs from the main one, such as `.env`. [More about it below](#files-for-a-worktree).
 - **Herdr.** In a terminal of Herdr, `ork2` labels its terminals with what a session or a worker is
   doing.
 
+`--help` after any command lists its options, `--json` prints a report as JSON, and a `-` at the end of a
+text reads the rest from standard input.
+
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
-commands. Hooks and the server tell each session what `ork2` is for at its first prompt and after
-compaction, so nothing has to be added to project instruction files.
+commands. Hooks and the server tell each session what `ork2` is for at its first prompt — and after
+compaction in Claude Code and Codex, while Antigravity has no such event — so nothing has to be added to
+project instruction files.
 
 - **Herdr plugin.** [adapters/herdr](adapters/herdr/README.md) installs the `ork` panel, pane header,
   tab bar and layout into Herdr Desktop without touching your settings or modified files.

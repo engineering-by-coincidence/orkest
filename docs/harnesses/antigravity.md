@@ -15,9 +15,15 @@ In `hooks.json`, as named groups. `ork` has a group of its own:
       {
         "matcher": "run_command|ask_question",
         "hooks": [
-          { "type": "command", "command": "/path/to/ork hook antigravity", "timeout": 60 }
+          { "type": "command", "command": "exec /path/to/ork hook antigravity", "timeout": 60 }
         ]
       }
+    ],
+    "PreInvocation": [
+      { "type": "command", "command": "exec /path/to/ork hook antigravity", "timeout": 10 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "exec /path/to/ork hook antigravity", "timeout": 10 }
     ]
   }
 }
@@ -112,8 +118,9 @@ anywhere. That took 0.1 seconds.
 | Is idle     | It starts a turn with the text.                  |
 | Works       | The agent reads the text in the turn that runs.  |
 
-- **It needs `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`** of the process that has the
-  conversation open. The shell commands of the agent have both. Hooks and MCP servers have neither.
+- **It needs `ANTIGRAVITY_AGENTAPI_EXE`, `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`** of
+  the process that has the conversation open. The shell commands of the agent have all three. Hooks
+  and MCP servers have none.
 - The token opens the whole session to whoever has it.
 - For a conversation that does not exist the command ends with code 0, too. With a wrong address or
   token it ends with code 1, and its output is JSON with an `error`.
@@ -167,9 +174,10 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
   list only when the session was not working; those still working come back on their next event.
 - **After `Esc` a session looks as if it were working,** until its next event. So does one that asks for
   permission, and one whose user has refused it.
-- **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the address
-  and the token. So the first prompt comes with the request to run one, which a small model may
-  ignore. Texts for an agent name the commands here, although it has the tools as well.
+- **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the
+  program, the address and the token. So the first prompt comes with the request to run one, which a
+  small model may ignore. Texts for an agent name the commands here, although it has the tools as
+  well.
 - **What `ork mail read` shows counts as read.** `PreInvocation` comes before the agent could mark it.
   So the server has no tool `mail_ack` here, and a call that was cancelled takes no message.
 - **A command in the sandbox wakes nobody.** It leaves that to the next hook, which runs outside of the

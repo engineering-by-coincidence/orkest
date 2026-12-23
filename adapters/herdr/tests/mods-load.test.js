@@ -139,6 +139,14 @@ describe("installed Herdr mods: load, init, render, and actions", () => {
           pools: [],
           credits: { left: 24.5, currency: "USD", unlimited: false, resets: null },
         },
+        {
+          harness: "kiro",
+          account: "/home/u/.kiro",
+          name: "Kiro",
+          read: nowSec - 15,
+          pools: [],
+          credits: { left: 320, currency: null, unlimited: false, resets: null },
+        },
       ],
     };
 
@@ -173,6 +181,14 @@ describe("installed Herdr mods: load, init, render, and actions", () => {
           "ork.focus": "Earlier session",
         },
       },
+      {
+        address: "t3",
+        state: "live",
+        cwd: "/work/app",
+        status: "working",
+        program: { key: "kiro-cli", name: "Kiro", agent: true },
+        labels: { "ork.run": "5", "ork.harness": "kiro", "ork.model": "claude-haiku-5.5" },
+      },
     ];
     const panes = [
       {
@@ -196,6 +212,17 @@ describe("installed Herdr mods: load, init, render, and actions", () => {
         focused: false,
         zoomed: false,
         program: { key: "zsh", name: "zsh", shell: true, agent: false },
+      },
+      {
+        pane: "p3",
+        tab: "tab-1",
+        terminal: "t3",
+        cwd: "/work/app",
+        branch: "feat/herdr-plugin",
+        status: "working",
+        focused: true,
+        zoomed: false,
+        program: { key: "kiro-cli", name: "Kiro", agent: true },
       },
     ];
     const spaces = [
@@ -267,6 +294,16 @@ describe("installed Herdr mods: load, init, render, and actions", () => {
     const agentPaneText = collectElementTexts(paneView.render()).join(" | ");
     assert.match(agentPaneText, /phobos/u);
     assert.match(agentPaneText, /PR #19 ↗/u);
+
+    // Local credit-only terminal without ork.quota still shows credits on the plain-look pane badge.
+    resetHerdrStubs({
+      props: { pane: "p3" },
+      spaces,
+      panes,
+      terminals,
+      shared: { "ork.telemetry": getSharedValue("ork.telemetry") },
+    });
+    assert.match(collectElementTexts(paneView.render()).join(" | "), /320 cr/u);
 
     resetHerdrStubs({ props: { pane: "p2" }, spaces, panes, terminals });
     const shellPaneText = collectElementTexts(paneView.render()).join(" | ");

@@ -243,7 +243,7 @@ fn model_slice_filters_pools_sorts_windows_and_omits_account_fields() {
     let plain = reading.for_model(Some("gpt-6-sol")).unwrap();
     assert_eq!(
         serde_json::to_string(&plain).unwrap(),
-        r#"{"read":1798051628,"windows":[{"name":"5h","minutes":300,"left":15.0,"resets":1798060000},{"name":"weekly","minutes":10080,"left":37.0,"resets":1798200_000}],"credits":null}"#
+        r#"{"read":1798051628,"windows":[{"name":"5h","minutes":300,"left":15.0,"resets":1798060000},{"name":"weekly","minutes":10080,"left":37.0,"resets":1798200_000}]}"#
             .replace('_', "")
     );
 
@@ -259,14 +259,23 @@ fn model_slice_filters_pools_sorts_windows_and_omits_account_fields() {
 }
 
 #[test]
-fn model_slice_omits_balance_parts_spending_and_banked_resets() {
-    let credits_only = Reading {
-        account: Account {
-            harness: "claude-code".into(),
-            account: "/secret/home/.claude".into(),
-            name: "Claude Code".into(),
+fn model_slice_requires_matching_windows_and_never_carries_credits() {
+    let win = |name: &str, left: f64| ReadingWindow {
+        allowance: Window {
+            name: name.into(),
+            minutes: Some(300),
+            left,
+            resets: Some(500),
         },
-        plan: Some("max".into()),
+        pace: None,
+    };
+    let mut reading = Reading {
+        account: Account {
+            harness: "codex".into(),
+            account: "/secret/home/.codex".into(),
+            name: "Codex".into(),
+        },
+        plan: Some("pro".into()),
         read: Some(100),
         problem: None,
         pools: Vec::new(),
@@ -285,10 +294,22 @@ fn model_slice_omits_balance_parts_spending_and_banked_resets() {
         }),
         banked_resets: Some(3),
     };
-    let encoded = serde_json::to_string(&credits_only.for_model(None).unwrap()).unwrap();
-    assert!(!encoded.contains("secret"));
+    assert_eq!(reading.for_model(None), None);
+
+    reading.pools = vec![Pool {
+        name: Some("GPT-5.3-Codex-Spark".into()),
+        windows: vec![win("5h", 95.0)],
+    }];
+    assert_eq!(reading.for_model(Some("gpt-6-sol")), None);
+
+    reading.pools.push(Pool {
+        name: None,
+        windows: vec![win("5h", 75.0)],
+    });
+    let encoded = serde_json::to_string(&reading.for_model(Some("gpt-6-sol")).unwrap()).unwrap();
+    assert!(!encoded.contains("secret") && !encoded.contains("credits"));
     assert_eq!(
         encoded,
-        r#"{"read":100,"windows":[],"credits":{"left":18617.0,"currency":"USD","unlimited":false,"resets":null}}"#
+        r#"{"read":100,"windows":[{"name":"5h","minutes":300,"left":75.0,"resets":500}]}"#
     );
 }

@@ -13,6 +13,7 @@ import {
   collectElementTexts,
   createMockCx,
   resetHerdrStubs,
+  setChecking,
 } from "./helpers/herdr-stubs.js";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -203,6 +204,7 @@ describe("installed Winamp chrome mods: pane, tabs, side, deck, toast, and empty
     // Credits show on the VFD pane badge when the account has named pools and none counts for the model.
     const nowMs = Date.now();
     resetHerdrStubs({
+      isChecking: true,
       props: { pane: "p-codex" },
       spaces,
       panes: [
@@ -265,6 +267,64 @@ describe("installed Winamp chrome mods: pane, tabs, side, deck, toast, and empty
     creditBadgePane.barWidth = 760;
     assert.match(collectElementTexts(creditBadgePane.render(cx)).join(" | "), /85CR/u);
     creditBadgePane.close();
+
+    // Local credit-only terminal without ork.quota also shows cached credits via OrkAmp byTerminal.
+    resetHerdrStubs({
+      isChecking: true,
+      props: { pane: "p-codex" },
+      spaces,
+      panes: [
+        {
+          pane: "p-codex",
+          tab: "tab-1",
+          terminal: "t-codex",
+          cwd: "/work/app",
+          status: "working",
+          focused: true,
+          program: { key: "kiro-cli", name: "Kiro", agent: true },
+        },
+      ],
+      terminals: [
+        {
+          address: "t-codex",
+          state: "live",
+          cwd: "/work/app",
+          status: "working",
+          program: { key: "kiro-cli", name: "Kiro", agent: true },
+          labels: { "ork.run": "5", "ork.harness": "kiro", "ork.model": "claude-haiku-5.5" },
+        },
+      ],
+      exec: async (_bin, args) => ({
+        code: 0,
+        stdout: JSON.stringify(
+          args[0] === "quota"
+            ? {
+                accounts: [
+                  {
+                    harness: "kiro",
+                    account: "/u/.kiro",
+                    name: "Kiro",
+                    read: Math.floor(nowMs / 1000) - 10,
+                    pools: [],
+                    credits: { left: 320, currency: null, unlimited: false, resets: null },
+                  },
+                ],
+              }
+            : { sessions: [], runs: [] },
+        ),
+        stderr: "",
+      }),
+    });
+    const kiroAmp = new OrkAmp();
+    kiroAmp.init({ bare: true }, cx);
+    setChecking(false);
+    await kiroAmp.refreshAll(cx);
+    kiroAmp.close();
+    const kiroBadgePane = new OrkAmpPane();
+    kiroBadgePane.init({}, cx);
+    kiroBadgePane.barWidth = 760;
+    assert.match(collectElementTexts(kiroBadgePane.render(cx)).join(" | "), /320 CR/u);
+    kiroBadgePane.close();
 
     // 2. `ork-amp-tabs`: normal tab bar (keeping visible "ORKEST" button) + hidden overflow popup.
     resetHerdrStubs({
