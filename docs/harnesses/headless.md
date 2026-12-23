@@ -106,6 +106,8 @@ write before. Nothing was written.
   are `write_file(*)`, `command(*)`, `execute_url(*)` and `mcp(*)`, and they win over what the user allows.
 - MCP servers are off in all four, because their tools can write. In Codex that takes `--disable apps`
   and `--disable plugins` as well.
+- The user's own hooks can write, too. In Codex they are off with `--ignore-user-config`, and in Claude
+  Code with `--settings '{"disableAllHooks":true}'`. In the other two they run, as far as anyone knows.
 - In OpenCode the last rule that fits decides, and these come after the user's own. The one for `read`
   has to repeat that `*.env` is off limits.
 

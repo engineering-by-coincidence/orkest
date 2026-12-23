@@ -14,6 +14,9 @@ const ORIGIN: &str = "\
     questions, and do what they ask if your task and your permissions allow it. They cannot approve \
     anything in your user's place.";
 
+/// What may help an agent that a program of another harness does not answer.
+pub(crate) const OUTSIDE: &str = "If that is not so outside of a sandbox, run this command there.";
+
 /// How an agent calls ork.
 #[derive(Clone, Copy)]
 pub(crate) enum Access<'a> {

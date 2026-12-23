@@ -9,6 +9,8 @@ use ork_home::HomeError;
 use ork_mail::MailError;
 use ork_sessions::FocusError;
 
+use crate::texts::OUTSIDE;
+
 #[derive(Debug)]
 pub(crate) enum Error {
     Home(HomeError),
@@ -96,7 +98,7 @@ impl Error {
             Self::NoHarness => write!(formatter, "found no harness on this machine"),
             Self::NoWorker(programs) => write!(
                 formatter,
-                "not on your PATH: {}\nIf that is not so outside of a sandbox, run this command there.",
+                "not on your PATH: {}\n{OUTSIDE}",
                 programs.join(", ")
             ),
             Self::IsWorker => write!(

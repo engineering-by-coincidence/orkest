@@ -1,11 +1,11 @@
-$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode dontAsk --tools Read,Grep,Glob --effort high
+$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode dontAsk --tools Read,Grep,Glob --settings {"disableAllHooks":true} --effort high
 with ORK_RUN=1
      PWD=SANDBOX
 Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
 
 Why?
 
-$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode dontAsk --tools Read,Grep,Glob --effort high --resume s-1
+$ claude -p --output-format stream-json --verbose --strict-mcp-config --model m-1 --permission-mode dontAsk --tools Read,Grep,Glob --settings {"disableAllHooks":true} --effort high --resume s-1
 with ORK_RUN=2
      PWD=SANDBOX
 And now?

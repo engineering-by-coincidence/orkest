@@ -36,7 +36,7 @@ const ANSWER: &str = "answer.md";
 /// What someone wants to tell the worker while it works. Whoever runs it takes this away.
 const ADDITION: &str = "addition.md";
 
-/// Whoever runs it holds this one.
+/// Whoever runs it holds this one. There is another one beside the runs, for whoever begins one.
 const LOCK: &str = "lock";
 
 /// How often to look whether something has changed.
@@ -109,6 +109,8 @@ pub enum RunError {
     NoConversation(u32),
     /// This one is in the same session now, and two at a time would not hear each other.
     GoesOn(u32),
+    /// It was on one account, and would go on with another one.
+    OtherAccount(u32, String, String),
     /// It is too late to tell the worker something.
     HasEnded(u32),
     Look(io::Error),
@@ -125,6 +127,10 @@ impl fmt::Display for RunError {
                 "run {id} ended before there was a conversation to go on with"
             ),
             Self::GoesOn(id) => write!(formatter, "run {id} goes on with that at the moment"),
+            Self::OtherAccount(id, before, now) => write!(
+                formatter,
+                "run {id} was on the account of {before}, and would go on with that of {now}"
+            ),
             Self::HasEnded(id) => write!(formatter, "run {id} has ended"),
             Self::Look(error) => write!(formatter, "could not look it up: {error}"),
             Self::Start(error) => write!(formatter, "could not start it: {error}"),
@@ -144,6 +150,12 @@ impl Runs {
 
     /// Begins a run, at a time in seconds since 1970, with what the worker will be told.
     pub fn begin(&self, order: Order, prompt: &str, now: u64) -> Result<Run, RunError> {
+        let turn = create_private(&self.directory).and_then(|()| hold(&self.directory));
+        let _turn = turn.map_err(|error| RunError::Start(at(&self.directory, &error)))?;
+        let is_in_it = |it: &Record| order.session.is_some() && it.order.session == order.session;
+        if let Some(other) = self.going_on().into_iter().find(is_in_it) {
+            return Err(RunError::GoesOn(other.id));
+        }
         let run = self.create(order, prompt, now);
         run.map_err(RunError::Start)
     }
@@ -151,36 +163,22 @@ impl Runs {
     /// What a worker is asked that goes on with a run, in the same session.
     pub fn resume(&self, id: u32) -> Result<Order, RunError> {
         let order = self.find(id)?.order;
-        let is_in_it = |it: &Record| {
-            it.id == id || (it.order.session.is_some() && it.order.session == order.session)
-        };
-        if let Some(other) = self.going_on().into_iter().find(is_in_it) {
-            return Err(RunError::GoesOn(other.id));
-        }
         match order.session {
             Some(_) => Ok(Order {
                 after: Some(id),
                 ..order
             }),
+            None if is_going_on(&self.path(id)) => Err(RunError::GoesOn(id)),
             None => Err(RunError::NoConversation(id)),
         }
     }
 
     fn create(&self, order: Order, prompt: &str, now: u64) -> io::Result<Run> {
-        create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
         self.prune();
-        let mut id = self.ids().into_iter().max().unwrap_or(0) + 1;
-        let directory = loop {
-            let directory = self.path(id);
-            match fs::create_dir(&directory) {
-                // Another run began at the same time.
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => id += 1,
-                Err(error) => return Err(at(&directory, &error)),
-                Ok(()) => break directory,
-            }
-        };
-        let lock = File::create(directory.join(LOCK))?;
-        lock.lock()?;
+        let id = self.ids().into_iter().max().unwrap_or(0) + 1;
+        let directory = self.path(id);
+        fs::create_dir(&directory).map_err(|error| at(&directory, &error))?;
+        let lock = hold(&directory)?;
         fs::write(directory.join(PROMPT), prompt)?;
         let run = Run {
             record: Record {
@@ -252,6 +250,13 @@ impl Run {
         let record = serde_json::to_vec_pretty(&self.record)?;
         replace(&self.directory.join(RECORD), &record)
     }
+}
+
+/// Takes the lock in a directory, when nobody else has it.
+fn hold(directory: &Path) -> io::Result<File> {
+    let lock = File::create(directory.join(LOCK))?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 fn is_going_on(directory: &Path) -> bool {

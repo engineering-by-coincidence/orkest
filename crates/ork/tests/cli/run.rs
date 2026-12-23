@@ -1,5 +1,6 @@
 //! ork run, and what others can do about a worker while it works.
 
+use std::ffi::OsStr;
 use std::fs;
 
 use serde_json::Value;
@@ -151,6 +152,42 @@ fn nobody_else_goes_on_with_a_conversation_meanwhile() {
     assert_eq!((other.code, other.stderr.as_str()), (Some(1), refusal));
     drop(run);
     wait_until("the end of the worker", || sandbox.path("stopped").exists());
+}
+
+#[test]
+fn of_several_at_the_same_time_only_one_goes_on_with_a_conversation() {
+    let slow = format!("/bin/sleep 0.3\n{}", print(WORKERS[1].2));
+    let sandbox = codex(&slow);
+    assert_eq!(sandbox.ork(&HAND).code, Some(0));
+    let again = ["run", "--after", "1", "Go on."];
+    let all = [(); 6].map(|()| sandbox.prepare(&again).start());
+    let codes = all.map(|run| run.finish().code);
+    let successes = codes.iter().filter(|code| **code == Some(0)).count();
+    assert_eq!(successes, 1, "{codes:?}");
+}
+
+#[test]
+fn a_run_goes_on_with_the_same_account_only() {
+    let sandbox = answering();
+    assert_eq!(sandbox.ork(&HAND).code, Some(0));
+    let key = [("CODEX_API_KEY", OsStr::new("k"))];
+    let run = sandbox.ork_with(&["run", "--after", "1", "Go on."], &key);
+    let refusal = format!(
+        "error: run 1 was on the account of {}/.codex, and would go on with that of CODEX_API_KEY\n",
+        sandbox.user_home().display()
+    );
+    assert_eq!((run.code, run.stderr), (Some(1), refusal));
+}
+
+#[test]
+fn what_a_worker_leaves_behind_does_not_hold_up_its_answer() {
+    let noise = "(while :; do echo noise; /bin/sleep 0.02; done) &\necho $! > \"$0.pid\"";
+    let sandbox = codex(&format!("{}\n{noise}", print(WORKERS[1].2)));
+    let run = sandbox.ork(&HAND);
+    assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ANSWER\n"));
+    let id = fs::read_to_string(sandbox.path("bin/codex.pid")).unwrap();
+    let killed = sandbox.program("/bin/kill", &[id.trim()]).run();
+    assert_eq!(killed.code, Some(0));
 }
 
 #[test]
