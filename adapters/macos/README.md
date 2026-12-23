@@ -1,6 +1,9 @@
 # macOS menu bar quota
 
-`Ork Quota.app` (`ork.quota-bar`) shows `ork quota --json` in the macOS menu bar: full provider pills, compact weekly numbers or an icon-only gauge (double-click to cycle), with collapsible per-account limits, reset times, credit balances, pace ranking and an option to hide while Herdr is active.
+`Ork Quota.app` (`ork.quota-bar`) shows `ork quota --json` in the macOS menu bar: full provider
+pills, compact weekly numbers or an icon-only gauge (double-click to cycle), with collapsible
+per-account limits, reset times, credit balances, pace ranking and an option to hide while Herdr
+is active.
 
 ## Install and update
 
@@ -13,7 +16,8 @@ sh adapters/macos/install.sh --no-login             # build the app without the 
 sh adapters/macos/install.sh --check                # print what would change
 ```
 
-Re-run the same command to update; unchanged sources keep the existing binary so macOS privacy permissions are preserved.
+Re-run the same command to update; unchanged sources keep the existing binary so macOS privacy
+permissions are preserved.
 
 ## Remove
 

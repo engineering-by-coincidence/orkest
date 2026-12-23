@@ -311,9 +311,9 @@ fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
         ),
     );
 
-    // Pre-occupy the next 400 ms of message numbers in `NEW`'s read folder to force renumbering.
+    // Pre-occupy the next 5,000 ms of message numbers in `NEW`'s read folder to force renumbering.
     let new_key = ork_sessions::key("codex", NEW);
-    let expected_id = occupy_read_numbers(&sandbox, &new_key, 400);
+    let expected_id = occupy_read_numbers(&sandbox, &new_key, 5_000);
     fs::write(&cleared, "").unwrap();
 
     let sent = sending.finish();
@@ -340,13 +340,15 @@ fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
 fn occupy_read_numbers(sandbox: &Sandbox, mailbox: &str, span_ms: u64) -> String {
     let read_dir = sandbox.ork_home().join("mail").join(mailbox).join("read");
     fs::create_dir_all(&read_dir).expect("read directory can be created");
+    let seed = sandbox.path("read-seed.json");
+    fs::write(&seed, "{}").expect("seed file can be written");
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock is after 1970");
     let now_ms = u64::try_from(elapsed.as_millis()).expect("milliseconds fit in u64");
     for number in now_ms..=now_ms + span_ms {
-        fs::write(read_dir.join(format!("{number:x}.json")), "{}")
-            .expect("dummy read entry can be written");
+        fs::hard_link(&seed, read_dir.join(format!("{number:x}.json")))
+            .expect("dummy read entry can be linked");
     }
     format!("{:x}", now_ms + span_ms + 1)
 }
