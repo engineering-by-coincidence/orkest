@@ -45,12 +45,9 @@ impl CreditsWatch {
     }
 
     fn check_now(&mut self, session: &str) -> bool {
-        let Some(latest) = latest_rollout(&self.sessions, session) else {
-            return false;
-        };
-        if self.path.as_ref() != Some(&latest) {
-            self.path = Some(latest);
-            self.offset = 0;
+        // A session that is resumed goes on in the same file, so it is looked for only once.
+        if self.path.is_none() {
+            self.path = latest_rollout(&self.sessions, session);
         }
         let Some(path) = self.path.as_deref() else {
             return false;

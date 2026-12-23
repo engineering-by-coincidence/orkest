@@ -1,7 +1,7 @@
 # Web lookup and credit spending in headless runs
 
 Complement to [headless.md](headless.md). Seen against the real CLIs on 2026-12-23 (Claude Code
-2.1.357, Codex 0.179.0, Antigravity 1.6.3, OpenCode 2.6.7 and Kiro 3.11.0), unless a line says
+2.1.357, Codex 0.180.0, Antigravity 1.6.3, OpenCode 2.6.7 and Kiro 3.11.0), unless a line says
 otherwise.
 
 ## Web lookup for a consultation
