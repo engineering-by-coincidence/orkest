@@ -91,40 +91,32 @@ pub(crate) fn notify_ended(
         return;
     }
     let mail = Mail::new(home.root());
-    let Ok(claimed) =
-        mail.claim_unreported(&ended.key(), |from| open.iter().any(|it| it.name == from))
-    else {
-        return;
-    };
-    for (sender_name, messages) in group_by_sender(claimed) {
-        let Some(sender) = open.iter().find(|it| it.name == sender_name) else {
-            continue;
-        };
-        let text = texts::ended_unread(ended, ended_at, now_secs, &messages);
-        let letter = Letter {
-            from: ORK,
-            harness: None,
-            text: &text,
-            is_quiet: false,
-            to_project: false,
-        };
-        let Ok(notice) = mail.send(&sender.key(), letter, environment::now()) else {
-            continue;
-        };
-        wake_sender(&sessions, &mail, sender, &notice, own, environment);
+    let mut stored = Vec::new();
+    let _ = mail.report_unreported(
+        &ended.key(),
+        |from| open.iter().any(|it| it.name == from),
+        |sender_name, messages| {
+            let Some(sender) = open.iter().find(|it| it.name == sender_name) else {
+                return false;
+            };
+            let text = texts::ended_unread(ended, ended_at, now_secs, messages);
+            let letter = Letter {
+                from: ORK,
+                harness: None,
+                text: &text,
+                is_quiet: false,
+                to_project: false,
+            };
+            let Ok(notice) = mail.send(&sender.key(), letter, environment::now()) else {
+                return false;
+            };
+            stored.push((sender.clone(), notice));
+            true
+        },
+    );
+    for (sender, notice) in &stored {
+        wake_sender(&sessions, &mail, sender, notice, own, environment);
     }
-}
-
-fn group_by_sender(claimed: Vec<Message>) -> Vec<(String, Vec<Message>)> {
-    let mut groups: Vec<(String, Vec<Message>)> = Vec::new();
-    for message in claimed {
-        if let Some((_, list)) = groups.iter_mut().find(|(from, _)| *from == message.from) {
-            list.push(message);
-        } else {
-            groups.push((message.from.clone(), vec![message]));
-        }
-    }
-    groups
 }
 
 fn wake_sender(

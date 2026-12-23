@@ -1,5 +1,8 @@
 //! Mail sent from outside of any session, and addressing recipients by harness id.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+
 use serde_json::{Value, json};
 
 use super::{FROM, TO, two};
@@ -117,6 +120,39 @@ fn a_worker_or_an_unreported_session_is_not_the_user() {
             unknown.stderr
         );
     }
+
+    // A session variable that is set to empty, whitespace, or invalid UTF-8 still marks an agent
+    // environment and is refused as UnknownSession rather than sent as the user.
+    let invalid_utf8 = OsStr::from_bytes(b"\xff\xfe");
+    for variable in [
+        "CLAUDE_CODE_SESSION_ID",
+        "CODEX_SESSION_ID",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+        "CLAUDECODE",
+        "CODEX_THREAD_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+    ] {
+        for value in [OsStr::new(""), OsStr::new("   "), invalid_utf8] {
+            let refused = sandbox
+                .prepare(&["mail", "send", "--to", &to, "not the user"])
+                .env(variable, value)
+                .run();
+            assert_eq!(refused.code, Some(1), "{variable}={value:?}");
+            assert!(
+                refused
+                    .stderr
+                    .contains("the hooks have not reported this session"),
+                "{variable}={value:?}: {}",
+                refused.stderr
+            );
+        }
+    }
+    assert_eq!(
+        agent(&sandbox, "claude-code", TO, &["mail", "read"])
+            .run()
+            .stdout,
+        "no mail\n"
+    );
 }
 
 #[test]

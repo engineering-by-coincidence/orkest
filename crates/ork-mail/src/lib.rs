@@ -5,6 +5,8 @@
 //! message is shown twice.
 
 mod error;
+mod handover;
+mod report;
 #[cfg(test)]
 mod tests;
 
@@ -28,7 +30,7 @@ const KEPT: Duration = Duration::from_hours(7 * 24);
 
 /// The most bytes in one message, with the marks that its lines get. A harness shows an agent only the
 /// start of what a hook says when that is longer than about 10,000 bytes.
-const LONGEST: usize = 6_000;
+pub const LONGEST: usize = 6_000;
 
 /// The most bytes that one hook hands over, with some room for the words around them.
 const FITS: usize = 9_000;
@@ -49,11 +51,14 @@ const READ: &str = "read";
 
 /// Inside a mailbox: the unread direct messages whose sender was already told that the recipient
 /// ended.
-const REPORTED: &str = "reported";
+pub(crate) const REPORTED: &str = "reported";
+
+/// Inside a mailbox: renumbered message ids from an earlier session handed over at `/clear`.
+pub(crate) const MOVED: &str = "moved";
 
 /// Beside the mailboxes: the messages of which their recipients do not know yet. Each is an empty file
 /// that is called after the mailbox and the message.
-const UNTOLD: &str = "untold";
+pub(crate) const UNTOLD: &str = "untold";
 
 /// The mailboxes of one ork home.
 pub struct Mail {
@@ -106,7 +111,7 @@ impl Mail {
     ) -> Result<Message, MailError> {
         let is_plain = |letter: &char| !letter.is_control() || matches!(letter, '\n' | '\t');
         let text: String = letter.text.trim().chars().filter(is_plain).collect();
-        match size(&text) {
+        match wire_size(&text) {
             0 => return Err(MailError::Empty),
             size if size > LONGEST => return Err(MailError::TooLong(size)),
             _ => {}
@@ -149,7 +154,7 @@ impl Mail {
         let mut room = FITS.saturating_sub(besides);
         let mut taken = Vec::new();
         for message in self.unread(mailbox)?.into_iter().filter(is_wanted) {
-            let size = size(&message.text) + HEAD;
+            let size = wire_size(&message.text) + HEAD;
             if size > room {
                 break;
             }
@@ -195,47 +200,6 @@ impl Mail {
         })
     }
 
-    /// Hands over a mailbox, and what waits to wake its owner, to a new session that takes its place.
-    pub fn hand_over(&self, from: &str, to: &str) -> io::Result<()> {
-        if from == to {
-            return Ok(());
-        }
-        let (from_dir, to_dir) = (self.directory.join(from), self.directory.join(to));
-        move_messages(&from_dir.join(READ), &to_dir.join(READ))?;
-        move_messages(&from_dir.join(REPORTED), &to_dir.join(REPORTED))?;
-        move_unread(&from_dir, &to_dir)?;
-        let untold = self.directory.join(UNTOLD);
-        let prefix = format!("{from}.");
-        for path in entries(&untold)? {
-            let name = path.file_name().and_then(|it| it.to_str());
-            let Some(id) = name.and_then(|name| name.strip_prefix(&prefix)) else {
-                continue;
-            };
-            move_one(&path, &untold.join(format!("{to}.{id}")))?;
-        }
-        Ok(())
-    }
-
-    /// Claims the unread messages to this session alone whose sender is open and has not been told
-    /// that this session ended. Each message is claimed at most once across processes.
-    pub fn claim_unreported(
-        &self,
-        mailbox: &str,
-        is_open_sender: impl Fn(&str) -> bool,
-    ) -> io::Result<Vec<Message>> {
-        let reported = self.directory.join(mailbox).join(REPORTED);
-        let wants = |message: &Message| {
-            !message.to_project
-                && !matches!(message.from.as_str(), USER | ORK)
-                && !reported.join(file(&message.id)).exists()
-                && is_open_sender(&message.from)
-        };
-        if !self.unread(mailbox)?.iter().any(wants) {
-            return Ok(Vec::new());
-        }
-        write_in(&reported, || claim_in(self, mailbox, &reported, wants))
-    }
-
     /// Moves a message to those that were read. False when it was not there.
     fn mark(&self, mailbox: &str, id: &str) -> io::Result<bool> {
         if !self.is_unread(mailbox, id) {
@@ -258,31 +222,13 @@ impl Mail {
         for mailbox in entries(&self.directory).unwrap_or_default() {
             clear(&mailbox.join(READ), oldest);
             clear(&mailbox.join(REPORTED), oldest);
+            handover::clear_moved(&mailbox.join(MOVED), oldest);
             clear(&mailbox, oldest);
         }
     }
 }
 
-fn claim_in(
-    mail: &Mail,
-    mailbox: &str,
-    reported: &Path,
-    wants: impl Fn(&Message) -> bool,
-) -> io::Result<Vec<Message>> {
-    let lock = File::open(reported);
-    if let Ok(ref directory) = lock {
-        let _ = directory.lock();
-    }
-    let mut claimed = Vec::new();
-    for message in mail.unread(mailbox)?.into_iter().filter(wants) {
-        if claim_file(&reported.join(file(&message.id)))? {
-            claimed.push(message);
-        }
-    }
-    Ok(claimed)
-}
-
-fn claim_file(path: &Path) -> io::Result<bool> {
+pub(crate) fn claim_file(path: &Path) -> io::Result<bool> {
     match File::create_new(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
@@ -291,7 +237,7 @@ fn claim_file(path: &Path) -> io::Result<bool> {
 }
 
 /// How many bytes an agent reads of a text. Each line gets a mark in front.
-fn size(text: &str) -> usize {
+pub fn wire_size(text: &str) -> usize {
     text.len() + 2 * text.lines().count()
 }
 
@@ -310,12 +256,12 @@ fn number(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn file(id: &str) -> String {
+pub(crate) fn file(id: &str) -> String {
     format!("{id}.json")
 }
 
 /// Puts the whole message in place in one step. False when another one has its number.
-fn place(mailbox: &Path, message: &Message) -> io::Result<bool> {
+pub(crate) fn place(mailbox: &Path, message: &Message) -> io::Result<bool> {
     let name = file(&message.id);
     let path = mailbox.join(&name);
     let read = mailbox.join(READ).join(name);
@@ -337,7 +283,10 @@ fn place(mailbox: &Path, message: &Message) -> io::Result<bool> {
 
 /// Creates a directory and writes into it, trying again when another program clears it away at
 /// the same moment.
-fn write_in<T>(directory: &Path, mut write: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub(crate) fn write_in<T>(
+    directory: &Path,
+    mut write: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
     let mut left = ATTEMPTS;
     loop {
         let result = create_directory(directory).and_then(|()| write());
@@ -387,7 +336,7 @@ fn messages(directory: &Path) -> io::Result<Vec<Message>> {
 
 /// The files of the messages in a directory with their numbers, the oldest first. Others are about to
 /// become one.
-fn files(directory: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
+pub(crate) fn files(directory: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
     let number = |path: PathBuf| {
         let id = path.file_name()?.to_str()?.strip_suffix(".json")?;
         Some((u64::from_str_radix(id, 16).ok()?, path))
@@ -395,73 +344,6 @@ fn files(directory: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
     let mut files: Vec<_> = entries(directory)?.into_iter().filter_map(number).collect();
     files.sort();
     Ok(files)
-}
-
-/// Moves every message file in one directory into another, and removes the first if it is empty then.
-fn move_messages(from: &Path, to: &Path) -> io::Result<()> {
-    let files = files(from)?;
-    if files.is_empty() {
-        return Ok(());
-    }
-    write_in(to, || {
-        for (_, path) in &files {
-            if let Some(name) = path.file_name() {
-                move_one(path, &to.join(name))?;
-            }
-        }
-        Ok(())
-    })?;
-    let _ = fs::remove_dir(from);
-    Ok(())
-}
-
-/// Moves unread messages into another mailbox without overwriting any message already there.
-fn move_unread(from: &Path, to: &Path) -> io::Result<()> {
-    let files = files(from)?;
-    if files.is_empty() {
-        return Ok(());
-    }
-    write_in(to, || {
-        for (number, path) in &files {
-            move_one_unread(*number, path, to)?;
-        }
-        Ok(())
-    })?;
-    let _ = fs::remove_dir(from);
-    Ok(())
-}
-
-fn move_one_unread(mut number: u64, path: &Path, to: &Path) -> io::Result<()> {
-    let Some(name) = path.file_name() else {
-        return Ok(());
-    };
-    if !to.join(name).exists() && !to.join(READ).join(name).exists() {
-        return move_one(path, &to.join(name));
-    }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let Ok(mut message) = serde_json::from_slice::<Message>(&bytes) else {
-        let _ = fs::remove_file(path);
-        return Ok(());
-    };
-    loop {
-        number = number.saturating_add(1);
-        message.id = format!("{number:x}");
-        if place(to, &message)? {
-            let _ = fs::remove_file(path);
-            return Ok(());
-        }
-    }
-}
-
-fn move_one(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::rename(from, to) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result.map_err(|error| ork_home::at(from, &error)),
-    }
 }
 
 /// Removes the messages before this number, and the directory if nothing is left in it.
@@ -474,7 +356,7 @@ fn clear(directory: &Path, oldest: u64) {
 }
 
 /// What is in a directory, if there is one.
-fn entries(directory: &Path) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn entries(directory: &Path) -> io::Result<Vec<PathBuf>> {
     let list =
         fs::read_dir(directory).and_then(|entries| entries.map(|it| Ok(it?.path())).collect());
     match list {

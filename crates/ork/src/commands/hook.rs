@@ -275,7 +275,7 @@ fn record_session(
     let now = environment::now().as_secs();
     let recorded = sessions.record(seen, now).map_err(Error::Record)?;
     if let Some(previous) = &recorded.replaced {
-        Mail::new(home.root())
+        let _ = Mail::new(home.root())
             .hand_over(&previous.key(), &recorded.session.key())
             .map_err(Error::Mailbox)?;
     }

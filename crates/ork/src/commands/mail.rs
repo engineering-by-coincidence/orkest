@@ -82,6 +82,8 @@ enum Outcome {
     Later(String),
     /// It is read with the next prompt, or before when something else makes the agent work. This is why.
     Waiting(String),
+    /// The session has ended; the message stays in its mailbox in case it is resumed.
+    Ended,
 }
 
 pub(crate) fn run(action: &MailAction, environment: &Environment) -> Result<Report, Error> {
@@ -92,7 +94,7 @@ pub(crate) fn run(action: &MailAction, environment: &Environment) -> Result<Repo
         MailAction::Send { quiet, to, text } => {
             let (to, words) = send_arguments(to.as_deref(), text)?;
             let text = commands::text(words)?;
-            if !environment.is_worker && environment.callers.is_empty() {
+            if !environment.is_worker && environment.session_variables().is_empty() {
                 return send_from_user(&home, to, &text, *quiet, environment);
             }
             let own = own(&sessions, environment)?;
@@ -328,6 +330,9 @@ impl fmt::Display for Receipt {
                     formatter,
                     "reads this with its next prompt at the latest: {reason}"
                 )
+            }
+            Outcome::Ended => {
+                formatter.write_str("has ended; the message waits in case the session is resumed")
             }
         }
     }

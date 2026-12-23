@@ -127,7 +127,7 @@ fn text(words: &[String]) -> Result<String, Error> {
 
 /// The session whose agent runs this command.
 fn own(sessions: &Sessions, environment: &Environment) -> Result<Session, Error> {
-    if environment.is_worker || environment.callers.is_empty() {
+    if environment.is_worker || environment.session_variables().is_empty() {
         return Err(Error::NoSession);
     }
     let own = running(sessions, environment);

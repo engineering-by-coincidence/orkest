@@ -2,7 +2,7 @@
 
 use ork_delegation::Kind;
 use ork_harness::Harness;
-use ork_mail::{Message, ORK, USER};
+use ork_mail::{LONGEST, Message, ORK, USER, wire_size};
 use ork_sessions::{Session, State, caption};
 use ork_worktree::{LeftOut, Report as WorktreeReport};
 
@@ -337,24 +337,47 @@ pub(crate) fn ended_unread(
         ),
     };
     if let [only] = messages {
-        return format!(
-            "{who_and_when} without reading your message: \"{}\".",
-            caption(&only.text)
-        );
+        let head = format!("{who_and_when} without reading your message: \"");
+        let tail = "\".";
+        let room = LONGEST.saturating_sub(wire_size(&head) + tail.len());
+        return format!("{head}{}{tail}", clip_bytes(&caption(&only.text), room));
     }
     let count = messages.len();
-    let shown = messages
-        .iter()
-        .take(MOST_UNREAD)
-        .map(|it| format!("\n- \"{}\"", caption(&it.text)));
-    let rest = match count.saturating_sub(MOST_UNREAD) {
+    let mut out = format!("{who_and_when} without reading {count} messages from you:");
+    let mut shown = 0;
+    for (index, message) in messages.iter().take(MOST_UNREAD).enumerate() {
+        let line = format!("\n- \"{}\"", caption(&message.text));
+        let rest = remaining_line(count - (index + 1));
+        if wire_size(&format!("{out}{line}{rest}")) > LONGEST {
+            break;
+        }
+        out.push_str(&line);
+        shown += 1;
+    }
+    out.push_str(&remaining_line(count - shown));
+    clip_bytes(&out, LONGEST.saturating_sub(2))
+}
+
+fn remaining_line(more: usize) -> String {
+    match more {
         0 => String::new(),
-        more => format!("\n- and {more} more"),
-    };
-    format!(
-        "{who_and_when} without reading {count} messages from you:{}{rest}",
-        shown.collect::<String>()
-    )
+        _ => format!("\n- and {more} more"),
+    }
+}
+
+fn clip_bytes(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let room = limit.saturating_sub(3);
+    let mut end = 0;
+    for (index, letter) in text.char_indices() {
+        if index + letter.len_utf8() > room {
+            break;
+        }
+        end = index + letter.len_utf8();
+    }
+    format!("{}...", text.get(..end).unwrap_or_default())
 }
 
 fn is_agent(message: &Message) -> bool {

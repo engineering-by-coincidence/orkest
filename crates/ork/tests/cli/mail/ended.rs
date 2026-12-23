@@ -1,6 +1,7 @@
 //! Telling open senders when a recipient ends or is found gone without having read their direct mail.
 
 use std::fs::{self, File};
+use std::os::unix::fs::PermissionsExt;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -251,4 +252,58 @@ fn the_notice_wakes_an_idle_sender_and_ends_a_waiting_one() {
         "{}",
         finished.stdout
     );
+}
+
+#[test]
+fn wide_unread_messages_fit_the_notice_limit_and_failed_stores_retry_without_duplicates() {
+    let sandbox = Sandbox::new();
+    send(&sandbox, "codex", &prompt("codex", FROM, "/bin"));
+    let locks = sandbox.user_home().join(".gemini/antigravity-cli/presence");
+    fs::create_dir_all(&locks).unwrap();
+    let lock = File::create(locks.join(format!("{TO}.lock"))).unwrap();
+    lock.lock().unwrap();
+    send(&sandbox, "antigravity", &agy_event("PreInvocation", TO, TO));
+    let to = name(&sandbox, TO);
+
+    // Twenty-two messages with 100 four-byte wide characters each (~8,800 bytes together > 6,000).
+    let wide = "🦀".repeat(100);
+    for index in 0..22 {
+        mail(&sandbox, &[&to, &format!("{wide} {index}")]);
+    }
+    drop(lock);
+
+    // While FROM's mailbox cannot be written, the notice cannot be stored and is not claimed for good.
+    let from_box = sandbox
+        .ork_home()
+        .join("mail")
+        .join(ork_sessions::key("codex", FROM));
+    fs::create_dir_all(&from_box).unwrap();
+    fs::set_permissions(&from_box, fs::Permissions::from_mode(0o500)).unwrap();
+    assert_eq!(sandbox.ork(&["status"]).code, Some(0));
+    fs::set_permissions(&from_box, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Once writable, six concurrent `ork status` calls store one bounded notice that fits.
+    let lookers: Vec<_> = (0..6)
+        .map(|_| sandbox.prepare(&["status"]).start())
+        .collect();
+    for looker in lookers {
+        assert_eq!(looker.finish().code, Some(0));
+    }
+
+    let run = agent(&sandbox, "codex", FROM, &["mail", "read", "--json"]).run();
+    let report: Value = serde_json::from_str(&run.stdout).unwrap();
+    let notices = report["messages"].as_array().unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let body = notices[0]["text"].as_str().unwrap();
+    assert!(
+        ork_mail::wire_size(body) <= ork_mail::LONGEST,
+        "{}",
+        body.len()
+    );
+    assert!(
+        body.contains("without reading 22 messages from you:"),
+        "{body}"
+    );
+    assert!(body.contains("🦀"), "{body}");
+    assert!(body.contains("\n- and "), "{body}");
 }

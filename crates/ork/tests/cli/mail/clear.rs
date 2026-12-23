@@ -1,6 +1,7 @@
 //! Mail and pending wakes across /clear.
 
 use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -222,5 +223,192 @@ fn direct_mail_sent_across_repeated_clears_is_never_lost() {
             1,
             "{expected} in {delivered_all}"
         );
+    }
+}
+
+fn early_before(sandbox: &Sandbox, directory: &str, to_name: &str) -> String {
+    (0..200)
+        .map(|n| format!("early-{n}"))
+        .find(|candidate| {
+            send(sandbox, "codex", &prompt("codex", candidate, directory));
+            let early_name = name(sandbox, candidate);
+            if early_name.as_str() < to_name {
+                send(
+                    sandbox,
+                    "codex",
+                    &event("Stop", candidate, json!({ "cwd": directory })),
+                );
+                true
+            } else {
+                send(
+                    sandbox,
+                    "codex",
+                    &event("SessionEnd", candidate, Value::Null),
+                );
+                false
+            }
+        })
+        .expect("found a session name that sorts before TO")
+}
+
+#[test]
+fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
+    let sandbox = Sandbox::new();
+    let (main, _) = sandbox.repository();
+    let sub = main.join("src");
+    let (main_dir, sub_dir) = (main.to_str().unwrap(), sub.to_str().unwrap());
+    send(&sandbox, "codex", &prompt("codex", FROM, main_dir));
+    send(&sandbox, "codex", &prompt("codex", TO, main_dir));
+    send(
+        &sandbox,
+        "codex",
+        &event("Stop", TO, json!({ "cwd": main_dir })),
+    );
+    let to_name = name(&sandbox, TO);
+    let early_id = early_before(&sandbox, sub_dir, &to_name);
+
+    let (ready, cleared, wake_note) = (
+        sandbox.path("ready"),
+        sandbox.path("cleared"),
+        sandbox.path("wake-note"),
+    );
+    let ork = env!("CARGO_BIN_EXE_ork");
+    let early_turn = prompt("codex", &early_id, sub_dir);
+    sandbox.script(
+        "bin/codex",
+        &format!(
+            "if [ \"$3\" = '{early_id}' ]; then\n  \
+               echo > '{}'\n  \
+               until [ -e '{}' ]; do /bin/sleep 0.01; done\n  \
+               echo '{early_turn}' | '{ork}' hook codex > /dev/null\n\
+             else\n  \
+               printf '%s' \"$5\" > '{}'\n  \
+               exit 1\n\
+             fi",
+            ready.display(),
+            cleared.display(),
+            wake_note.display(),
+        ),
+    );
+
+    let sending = agent(
+        &sandbox,
+        "codex",
+        FROM,
+        &[
+            "mail", "send", "--json", "project", "renumbered across clear",
+        ],
+    )
+    .start();
+    wait_until("early wake", || ready.exists());
+    send(
+        &sandbox,
+        "codex",
+        &event(
+            "SessionStart",
+            NEW,
+            json!({ "source": "clear", "cwd": main }),
+        ),
+    );
+
+    // Pre-occupy the next 400 ms of message numbers in `NEW`'s read folder to force renumbering.
+    let new_key = ork_sessions::key("codex", NEW);
+    let expected_id = occupy_read_numbers(&sandbox, &new_key, 400);
+    fs::write(&cleared, "").unwrap();
+
+    let sent = sending.finish();
+    assert_eq!((sent.code, sent.stderr.as_str()), (Some(0), ""));
+    let report: Value = serde_json::from_str(&sent.stdout).unwrap();
+    let receipt = report["sent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["to"] == to_name)
+        .unwrap();
+    assert_eq!(receipt["id"], expected_id);
+    let note = fs::read_to_string(&wake_note).unwrap();
+    assert!(note.contains(&format!("message {expected_id}")), "{note}");
+    assert!(
+        sandbox
+            .ork_home()
+            .join("mail/untold")
+            .join(format!("{new_key}.{expected_id}"))
+            .exists()
+    );
+}
+
+fn occupy_read_numbers(sandbox: &Sandbox, mailbox: &str, span_ms: u64) -> String {
+    let read_dir = sandbox.ork_home().join("mail").join(mailbox).join("read");
+    fs::create_dir_all(&read_dir).expect("read directory can be created");
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock is after 1970");
+    let now_ms = u64::try_from(elapsed.as_millis()).expect("milliseconds fit in u64");
+    for number in now_ms..=now_ms + span_ms {
+        fs::write(read_dir.join(format!("{number:x}.json")), "{}")
+            .expect("dummy read entry can be written");
+    }
+    format!("{:x}", now_ms + span_ms + 1)
+}
+
+#[test]
+fn a_recipient_that_ends_during_delivery_reports_ended_in_json_and_text_and_waits_for_resume() {
+    for as_json in [true, false] {
+        let sandbox = Sandbox::new();
+        send(&sandbox, "codex", &prompt("codex", FROM, "/"));
+        send(&sandbox, "claude-code", &prompt("claude-code", TO, "/"));
+        let to_name = name(&sandbox, TO);
+        let early_id = early_before(&sandbox, "/", &to_name);
+
+        let (ready, ended_flag) = (sandbox.path("ready"), sandbox.path("ended"));
+        let ork = env!("CARGO_BIN_EXE_ork");
+        let early_turn = prompt("codex", &early_id, "/");
+        sandbox.script(
+            "bin/codex",
+            &format!(
+                "if [ \"$3\" = '{early_id}' ]; then\n  \
+                   echo > '{}'\n  \
+                   until [ -e '{}' ]; do /bin/sleep 0.01; done\n  \
+                   echo '{early_turn}' | '{ork}' hook codex > /dev/null\n\
+                 fi",
+                ready.display(),
+                ended_flag.display(),
+            ),
+        );
+
+        let args: &[&str] = if as_json {
+            &["mail", "send", "--json", "project", "while ending"]
+        } else {
+            &["mail", "send", "project", "while ending"]
+        };
+        let sending = agent(&sandbox, "codex", FROM, args).start();
+        wait_until("early wake", || ready.exists());
+        send(
+            &sandbox,
+            "claude-code",
+            &event("SessionEnd", TO, json!({ "reason": "other" })),
+        );
+        fs::write(&ended_flag, "").unwrap();
+
+        let sent = sending.finish();
+        assert_eq!((sent.code, sent.stderr.as_str()), (Some(0), ""));
+        if as_json {
+            let report: Value = serde_json::from_str(&sent.stdout).unwrap();
+            let receipt = report["sent"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|it| it["to"] == to_name)
+                .unwrap();
+            assert_eq!(receipt["outcome"], "ended");
+            assert_eq!(receipt.get("reason"), None);
+        } else {
+            let expected =
+                format!("{to_name} has ended; the message waits in case the session is resumed");
+            assert!(sent.stdout.contains(&expected), "{}", sent.stdout);
+            assert!(!sent.stdout.contains("next prompt"), "{}", sent.stdout);
+        }
+        let resumed = send(&sandbox, "claude-code", &prompt("claude-code", TO, "/")).unwrap();
+        assert!(resumed.contains("> while ending\n"), "{resumed}");
     }
 }

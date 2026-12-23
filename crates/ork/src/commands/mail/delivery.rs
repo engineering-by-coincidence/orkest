@@ -43,16 +43,17 @@ impl Postman<'_> {
         let mut sent = Vec::new();
         for recipient in recipients {
             let mailbox = recipient.key();
-            let message = self
+            let mut message = self
                 .mail
                 .send(&mailbox, letter, environment::now())
                 .map_err(Error::Send)?;
-            let (current, mailbox, has_ended) = self.follow_handover(recipient, mailbox)?;
+            let (current, mailbox, has_ended) =
+                self.follow_handover(recipient, mailbox, &mut message)?;
             let outcome = if has_ended {
                 let now = environment::now().as_secs();
                 notify_ended(self.home, &current, Some(now), None, self.environment);
                 reconcile(self.home, None, self.environment);
-                Outcome::Waiting("it has ended".to_owned())
+                Outcome::Ended
             } else {
                 self.wake(&current, &mailbox, &message, letter.is_quiet)
             };
@@ -82,11 +83,12 @@ impl Postman<'_> {
     }
 
     /// Follows a recipient across `/clear` if its name has moved to a new session while the
-    /// message was written.
+    /// message was written, updating `message.id` whenever a collision renumbers it.
     fn follow_handover(
         &self,
         mut recipient: Session,
         mut mailbox: String,
+        message: &mut Message,
     ) -> Result<(Session, String, bool), Error> {
         for _ in 0..HANDOVER_STEPS {
             let open = self
@@ -99,9 +101,13 @@ impl Postman<'_> {
             let Some(next) = open.iter().find(|it| it.name == recipient.name) else {
                 return Ok((recipient, mailbox, true));
             };
-            self.mail
+            let renumbered = self
+                .mail
                 .hand_over(&mailbox, &next.key())
                 .map_err(Error::Mailbox)?;
+            if let Some(new_id) = renumbered.get(&message.id) {
+                message.id.clone_from(new_id);
+            }
             mailbox = next.key();
             recipient = next.clone();
         }
