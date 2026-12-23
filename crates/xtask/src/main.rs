@@ -2,6 +2,7 @@
 //!
 //! Standard library only, so it builds in a moment and never waits on a dependency.
 
+mod adapters;
 mod console;
 mod context;
 mod gate;
