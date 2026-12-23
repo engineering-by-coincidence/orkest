@@ -27,28 +27,20 @@ const SETTINGS: &str = r#"{
     "a": { "b": 1e2 }
 }"#;
 
-/// A Codex that lists hooks of ork, and keeps each server in a file as it would show it.
-const CODEX: &str = r#"[ "$CODEX_HOME" = 'HOME' ] || exit 1
-server="$CODEX_HOME/servers/$3"
-case "$1 $2" in
-'app-server --stdio')
-    while read -r line; do
-        case "$line" in
-        *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
-        *'"hooks/list"'*) echo 'ANSWER' ;;
-        esac
-    done ;;
-'mcp get')
-    [ "$4" = --json ] && /bin/cat "$server" 2> /dev/null && exit
-    echo "Error: No MCP server named '$3' found." >&2
-    exit 1 ;;
-'mcp add')
-    [ "$4" = -- ] && /bin/mkdir -p "$CODEX_HOME/servers" || exit 1
-    transport="{\"type\":\"stdio\",\"command\":\"$5\",\"args\":[\"$6\",\"$7\"]}"
-    echo "{\"enabled\":true,\"transport\":$transport}" > "$server" ;;
-'mcp remove') /bin/rm -f "$server" ;;
-*) exit 1 ;;
-esac
+/// A Codex that lists hooks of ork and has the servers in a file. It notes how it should change them.
+const CODEX: &str = r#"[ "$CODEX_HOME $*" = 'HOME app-server --stdio' ] || exit 1
+while read -r line; do
+    case "$line" in
+    *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
+    *'"hooks/list"'*) echo 'HOOKS' ;;
+    *'"config/read"'*)
+        servers=$(/bin/cat "$CODEX_HOME/servers.json")
+        echo "{\"id\":2,\"result\":{\"config\":{\"mcp_servers\":$servers}}}" ;;
+    *'"config/batchWrite"'*)
+        echo "$line" > "$CODEX_HOME/request.json"
+        echo '{"id":3,"result":{"status":"ok"}}' ;;
+    esac
+done
 "#;
 
 /// A user's home with the three harnesses and ork on the PATH.
@@ -65,8 +57,9 @@ impl Machine {
         let machine = Self { sandbox, ork };
         machine.write(".claude/settings.json", "{}");
         machine.write(".codex/hooks.json", "{}");
+        machine.write(".codex/servers.json", "{}");
         machine.write(".gemini/config/hooks.json", "{}");
-        machine.codex(true, &["trusted"]);
+        machine.codex(true, &["trusted"; 5]);
         machine
     }
 
@@ -89,8 +82,8 @@ impl Machine {
         let hooks: Vec<_> = trust.iter().map(hook).collect();
         let answer = json!({ "id": 2, "result": { "data": [{ "hooks": hooks }] } });
         let home = self.path(".codex").display().to_string();
-        let script = CODEX.replace("'HOME'", &format!("'{home}'"));
-        let script = script.replace("ANSWER", &answer.to_string());
+        let script = CODEX.replace("'HOME ", &format!("'{home} "));
+        let script = script.replace("HOOKS", &answer.to_string());
         self.sandbox.script("bin/codex", &script);
     }
 
@@ -109,7 +102,34 @@ impl Machine {
     fn setup(&self, arguments: &[&str]) -> Run {
         let arguments = [&["setup"], arguments].concat();
         let ork = self.ork.to_str().expect("the path is UTF-8");
-        self.sandbox.program(ork, &arguments).run()
+        let run = self.sandbox.program(ork, &arguments).run();
+        self.edit_servers();
+        run
+    }
+
+    /// Changes the servers of Codex in the way that it was asked for, if it was.
+    fn edit_servers(&self) {
+        let request = ".codex/request.json";
+        if !self.path(request).exists() {
+            return;
+        }
+        let asked = self.json(request);
+        fs::remove_file(self.path(request)).expect("the request can be removed");
+        let mut settings = json!({ "mcp_servers": self.json(".codex/servers.json") });
+        let edits = asked.pointer("/params/edits").and_then(Value::as_array);
+        for edit in edits.expect("there are edits") {
+            assert_eq!(edit["mergeStrategy"], "replace");
+            let path = edit["keyPath"].as_str().expect("an edit has a path");
+            let (parent, name) = path.rsplit_once('.').expect("the servers are in a table");
+            let parent = parent
+                .split('.')
+                .fold(&mut settings, |it, name| &mut it[name]);
+            parent[name] = edit["value"].clone();
+            let entries = parent.as_object_mut().expect("an entry has a parent");
+            entries.retain(|_, value| !value.is_null());
+        }
+        let servers = settings.get("mcp_servers").expect("the table stays");
+        self.write(".codex/servers.json", &servers.to_string());
     }
 
     /// What a harness has to run to call ork.
@@ -282,7 +302,7 @@ fn a_second_setup_writes_nothing() {
         ".claude/settings.json",
         ".claude.json",
         ".codex/hooks.json",
-        ".codex/servers/ork",
+        ".codex/servers.json",
         ".gemini/config/hooks.json",
         ".gemini/config/mcp_config.json",
     ];
@@ -317,10 +337,12 @@ fn a_check_changes_nothing_and_fails_until_every_part_is_there() {
 #[test]
 fn a_hook_that_codex_does_not_trust_is_reported() {
     let machine = Machine::new();
+    let good = "trusted";
     for (status, problem) in [
-        (&["untrusted"][..], "until you trust it"),
-        (&["trusted", "modified"], "until you trust it"),
-        (&["something new"], "could not be asked"),
+        (&["untrusted"; 5][..], "until you trust it"),
+        (&[good, good, good, good, "modified"], "until you trust it"),
+        (&[good, good, good, good], "switched off"),
+        (&["something new"; 5], "could not be asked"),
     ] {
         machine.codex(true, status);
         let (setup, check) = (machine.setup(&[]), machine.setup(&["--check"]));
@@ -342,7 +364,7 @@ fn a_hook_that_is_switched_off_is_reported() {
         ".gemini/config/hooks.json",
         r#"{ "ork": { "enabled": false } }"#,
     );
-    machine.codex(false, &["trusted"]);
+    machine.codex(false, &["trusted"; 5]);
     let (setup, check) = (machine.setup(&[]), machine.setup(&["--check"]));
     assert_eq!((setup.code, check.code), (Some(0), Some(1)));
     for run in [setup, check] {

@@ -74,7 +74,8 @@ impl AppServer {
                 continue;
             }
             if let Some(error) = message.pointer("/error/message").and_then(Value::as_str) {
-                return Err(CallError::Refused(error.to_owned()));
+                // Some have several lines.
+                return Err(CallError::Refused(error.trim().replace('\n', " ")));
             }
             return Ok(message.get_mut("result").map_or_default(Value::take));
         }

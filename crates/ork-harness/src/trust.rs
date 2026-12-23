@@ -5,18 +5,21 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::Obstacle;
 use crate::app_server::AppServer;
 use crate::process::CallError;
+use crate::{Harness, Obstacle};
 
-/// What keeps a hook with this command from running, according to Codex.
+/// What keeps the hooks with this command from running, according to Codex.
 pub(crate) fn obstacle(codex: &Path, home: &Path, command: &str) -> Option<Obstacle> {
     let Ok(hooks) = hooks(codex, home) else {
         return Some(Obstacle::Unknown);
     };
-    let mut ours = hooks.iter().filter(|hook| hook["command"] == command);
-    let first = ours.next().map_or(Some(Obstacle::Off), obstacle_of);
-    first.or_else(|| ours.find_map(obstacle_of))
+    let is_ours = |hook: &&Value| hook["command"] == command;
+    let ours: Vec<_> = hooks.iter().filter(is_ours).collect();
+    // It lists all that it knows of.
+    let is_one_missing = ours.len() < Harness::Codex.events().len();
+    let obstacle = ours.into_iter().find_map(obstacle_of);
+    obstacle.or(is_one_missing.then_some(Obstacle::Off))
 }
 
 fn obstacle_of(hook: &Value) -> Option<Obstacle> {

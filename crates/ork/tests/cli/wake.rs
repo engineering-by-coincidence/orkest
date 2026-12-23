@@ -315,6 +315,29 @@ fn a_hook_wakes_whom_a_command_in_a_sandbox_cannot() {
 }
 
 #[test]
+fn a_hook_does_not_keep_its_own_agent_waiting_for_long() {
+    let sandbox = two("codex");
+    send(&sandbox, "codex", &prompt("codex", "another", "/bin"));
+    send(&sandbox, "codex", &stop("codex", "another"));
+    for id in [TO, "another"] {
+        let command = ["mail", "send", &name(&sandbox, id), "hello"];
+        let said = agent(&sandbox, "codex", FROM, &command).run().stdout;
+        assert!(said.contains("A hook tries again"), "{said}");
+    }
+    let calls = sandbox.path("calls");
+    let slow = format!("echo \"$3\" >> '{}'\n/bin/sleep 0.6", calls.display());
+    sandbox.script("bin/codex", &slow);
+    let mut woken = [1, 2].map(|count| {
+        send(&sandbox, "codex", &command("codex", FROM, "ls"));
+        let calls = fs::read_to_string(&calls).unwrap();
+        assert_eq!(calls.lines().count(), count, "{calls}");
+        calls.lines().next_back().unwrap().to_owned()
+    });
+    woken.sort();
+    assert_eq!(woken, ["another", TO]);
+}
+
+#[test]
 fn a_session_that_begins_to_work_is_not_woken_as_well() {
     let sandbox = two("codex");
     assert!(outcome(&sandbox, mail(&sandbox, &[])).contains("A hook tries again"));

@@ -116,10 +116,14 @@ If that is not so outside of a sandbox, run this command there.
 
 #[test]
 fn what_a_cli_leaves_behind_does_not_hold_up_its_answer() {
-    let sandbox = Sandbox::new();
-    sandbox.script("bin/kiro-cli", &format!("{KIRO}\n/bin/sleep 20 &"));
-    let run = sandbox.ork(&["models"]);
-    assert_eq!((run.code, run.stdout.as_str()), (Some(0), "kiro  auto\n"));
+    // One is silent, and the other one writes for half a minute, or until nobody reads it any more.
+    let writer = "(i=0; while [ $((i += 1)) -le 1500 ]; do echo; /bin/sleep 0.02; done)";
+    for left in ["/bin/sleep 30", writer] {
+        let sandbox = Sandbox::new();
+        sandbox.script("bin/kiro-cli", &format!("{KIRO}\n{left} &"));
+        let run = sandbox.ork(&["models"]);
+        assert_eq!((run.code, run.stdout.as_str()), (Some(0), "kiro  auto\n"));
+    }
 }
 
 #[test]
