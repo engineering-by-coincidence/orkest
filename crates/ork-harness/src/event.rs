@@ -37,6 +37,20 @@ pub enum Phase {
 }
 
 impl Harness {
+    /// The events that ork has to be called for.
+    pub(crate) fn events(self) -> &'static [&'static str] {
+        match self {
+            Self::ClaudeCode => &[
+                BEFORE_TOOL, "SessionStart", "UserPromptSubmit", "Stop", "StopFailure",
+                "Interrupt", "SessionEnd",
+            ],
+            Self::Codex => &[
+                BEFORE_TOOL, "UserPromptSubmit", "Stop", "Interrupt", "SessionEnd",
+            ],
+            Self::Antigravity => &[BEFORE_TOOL, "PreInvocation", "Stop"],
+        }
+    }
+
     /// The tool that runs shell commands.
     pub(crate) fn shell_tool(self) -> &'static str {
         match self {
@@ -135,4 +149,23 @@ fn waits_for_sub_agent(event: &Value) -> bool {
 
 fn text<'a>(event: &'a Value, pointer: &str) -> Option<&'a str> {
     event.pointer(pointer)?.as_str()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::BEFORE_TOOL;
+    use crate::Harness;
+
+    #[test]
+    fn every_event_that_calls_ork_means_something() {
+        for harness in Harness::ALL {
+            let events = harness.events().iter();
+            for event in events.filter(|event| **event != BEFORE_TOOL) {
+                let phase = harness.phase(event, &json!({}));
+                assert!(phase.is_some(), "{harness:?}: {event}");
+            }
+        }
+    }
 }

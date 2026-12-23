@@ -11,11 +11,13 @@ use crate::support::{Run, Sandbox};
 /// Another program's hook, which must stay as it is.
 const OTHER: &str = r#"{ "matcher": "*", "hooks": [{ "type": "command", "command": "other" }] }"#;
 
-/// A settings file in an unusual style. The groups before a tool call go where the name is.
+/// A settings file in an unusual style. Groups of hooks go where that name is.
 const SETTINGS: &str = r#"{
     "z": [1.0, "\u00e9"],
     "hooks": {
-        "Stop": [],
+        "Stop": [
+            GROUPS
+        ],
         "PreToolUse": [
             GROUPS
         ]
@@ -38,7 +40,7 @@ impl Machine {
         machine.write(".claude/settings.json", "{}");
         machine.write(".codex/hooks.json", "{}");
         machine.write(".gemini/config/hooks.json", "{}");
-        machine.codex(true, "trusted");
+        machine.codex(true, &["trusted"]);
         machine
     }
 
@@ -49,14 +51,17 @@ impl Machine {
         fs::write(path, text).expect("the file can be written");
     }
 
-    /// Puts a Codex on the PATH that lists the hook and says this about it.
-    fn codex(&self, enabled: bool, trust: &str) {
-        let hook = json!({
-            "command": self.command("codex"),
-            "enabled": enabled,
-            "trustStatus": trust,
-        });
-        let answer = json!({ "id": 2, "result": { "data": [{ "hooks": [hook] }] } });
+    /// Puts a Codex on the PATH that lists hooks of ork and says this about each.
+    fn codex(&self, enabled: bool, trust: &[&str]) {
+        let hook = |trust: &&str| {
+            json!({
+                "command": self.command("codex"),
+                "enabled": enabled,
+                "trustStatus": trust,
+            })
+        };
+        let hooks: Vec<_> = trust.iter().map(hook).collect();
+        let answer = json!({ "id": 2, "result": { "data": [{ "hooks": hooks }] } });
         let script = r#"#!/bin/sh
 [ "$*" = 'app-server --stdio' ] && [ "$CODEX_HOME" = 'HOME' ] || exit 1
 while read -r line; do
@@ -95,51 +100,80 @@ done
 
     /// What a harness has to run to call ork.
     fn command(&self, harness: &str) -> String {
-        format!("{} hook {harness}", self.ork.display())
+        format!("exec {} hook {harness}", self.ork.display())
+    }
+
+    /// Calls ork as a harness does, with a command from its file.
+    fn call(&self, command: Option<&Value>, event: &Value) -> Run {
+        let command = command.and_then(Value::as_str);
+        let command = command.expect("the file has a command there");
+        // Not every shell becomes the last command of its line. With one more, none of them does.
+        let line = format!("{command}; true");
+        let shell = self.sandbox.program("/bin/sh", &["-c", &line]);
+        shell.input(&event.to_string()).run()
     }
 }
 
 #[test]
-fn every_harness_gets_a_hook_that_works() {
+fn every_harness_gets_hooks_that_work() {
     let machine = Machine::new();
     machine.write(".claude-work/.claude.json", "{}");
     machine.write(".claude-notes/settings.json", "{}");
     let run = machine.setup(&[]);
     assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
 
-    let group = |matcher: &str, harness: &str| {
+    let hook = |harness: &str, timeout: u32| {
         let command = machine.command(harness);
-        let hook = json!({ "type": "command", "command": command, "timeout": 10 });
-        json!({ "PreToolUse": [{ "matcher": matcher, "hooks": [hook] }] })
+        json!({ "type": "command", "command": command, "timeout": timeout })
     };
-    let claude = json!({ "hooks": group("Bash", "claude-code") });
+    let group = |harness: &str, timeout: u32| json!([{ "hooks": [hook(harness, timeout)] }]);
+    let shell = |matcher: &str, harness: &str| json!([{ "matcher": matcher, "hooks": [hook(harness, 10)] }]);
+    let claude = json!({ "hooks": {
+        "PreToolUse": shell("Bash", "claude-code"),
+        "SessionStart": group("claude-code", 10),
+        "UserPromptSubmit": group("claude-code", 10),
+        "Stop": group("claude-code", 10),
+        "StopFailure": group("claude-code", 10),
+        "Interrupt": group("claude-code", 10),
+        "SessionEnd": group("claude-code", 10),
+    } });
     assert_eq!(machine.json(".claude/settings.json"), claude);
     assert_eq!(machine.json(".claude-work/settings.json"), claude);
-    assert_eq!(
-        machine.json(".codex/hooks.json"),
-        json!({ "hooks": group("Bash", "codex") })
-    );
-    assert_eq!(
-        machine.json(".gemini/config/hooks.json"),
-        json!({ "ork": group("run_command", "antigravity") })
-    );
+    let codex = json!({ "hooks": {
+        "PreToolUse": shell("Bash", "codex"),
+        "UserPromptSubmit": group("codex", 10),
+        "Stop": group("codex", 10),
+        // Codex allows no more for these two.
+        "Interrupt": group("codex", 3),
+        "SessionEnd": group("codex", 3),
+    } });
+    assert_eq!(machine.json(".codex/hooks.json"), codex);
+    let antigravity = json!({ "ork": {
+        "PreToolUse": shell("run_command", "antigravity"),
+        "PreInvocation": [hook("antigravity", 10)],
+        "Stop": [hook("antigravity", 10)],
+    } });
+    assert_eq!(machine.json(".gemini/config/hooks.json"), antigravity);
     // Another program's directory: Claude Code has left nothing in it.
     assert_eq!(machine.read(".claude-notes/settings.json"), "{}");
 
-    // The harness runs the command as it is in the file.
-    let command = claude.pointer("/hooks/PreToolUse/0/hooks/0/command");
     let event = json!({
         "hook_event_name": "PreToolUse",
         "tool_name": "Bash",
         "tool_input": { "command": "yarn test" },
     });
-    let hook = machine
-        .sandbox
-        .program("/bin/sh", &["-c", command.unwrap().as_str().unwrap()])
-        .input(&event.to_string())
-        .run();
-    let expected = "`ork2 gate -- yarn test`";
-    assert!(hook.stdout.contains(expected), "{}", hook.stdout);
+    let command = claude.pointer("/hooks/PreToolUse/0/hooks/0/command");
+    let refusal = machine.call(command, &event).stdout;
+    assert!(refusal.contains("`ork2 gate -- yarn test`"), "{refusal}");
+
+    let prompt = json!({ "hook_event_name": "UserPromptSubmit", "session_id": "a", "cwd": "/" });
+    let command = codex.pointer("/hooks/UserPromptSubmit/0/hooks/0/command");
+    assert_eq!(machine.call(command, &prompt).code, Some(0));
+    let call = json!({ "hookEventName": "PreInvocation", "conversationId": "b", "cwd": "/" });
+    let command = antigravity.pointer("/ork/PreInvocation/0/command");
+    assert_eq!(machine.call(command, &call).code, Some(0));
+    let status = machine.sandbox.ork(&["status"]).stdout;
+    assert_eq!(status.matches("  working ").count(), 2, "{status}");
 }
 
 #[test]
@@ -195,12 +229,17 @@ fn the_rest_of_a_file_stays_as_it_was() {
                     }
                 ]
             }"#;
-    let group = group.replace("COMMAND", &machine.command("claude-code"));
-    let after = format!("{OTHER},\n            {group}");
-    assert_eq!(
-        machine.read("dotfiles/settings.json"),
-        SETTINGS.replace("GROUPS", &after)
-    );
+    let shell = group.replace("COMMAND", &machine.command("claude-code"));
+    let group = shell.replace("\n                \"matcher\": \"Bash\",", "");
+    let new = [
+        "SessionStart", "UserPromptSubmit", "StopFailure", "Interrupt", "SessionEnd",
+    ];
+    let new = new.map(|event| format!(",\n        \"{event}\": [\n            {group}\n        ]"));
+    let after = SETTINGS
+        .replacen("GROUPS", &format!("{OTHER},\n            {group}"), 1)
+        .replacen("GROUPS", &format!("{OTHER},\n            {shell}"), 1)
+        .replace("]\n    },", &format!("]{}\n    }},", new.concat()));
+    assert_eq!(machine.read("dotfiles/settings.json"), after);
     assert!(link.is_symlink());
     let mode = fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o664);
@@ -282,15 +321,15 @@ fn a_check_changes_nothing_and_fails_until_every_hook_is_there() {
 fn a_hook_that_codex_does_not_trust_is_reported() {
     let machine = Machine::new();
     for (status, problem) in [
-        ("untrusted", "until you trust it"),
-        ("modified", "until you trust it"),
-        ("something new", "could not be asked"),
+        (&["untrusted"][..], "until you trust it"),
+        (&["trusted", "modified"], "until you trust it"),
+        (&["something new"], "could not be asked"),
     ] {
         machine.codex(true, status);
         let (setup, check) = (machine.setup(&[]), machine.setup(&["--check"]));
-        assert_eq!((setup.code, check.code), (Some(0), Some(1)), "{status}");
+        assert_eq!((setup.code, check.code), (Some(0), Some(1)), "{status:?}");
         for run in [setup, check] {
-            assert!(run.stdout.contains(problem), "{status}: {}", run.stdout);
+            assert!(run.stdout.contains(problem), "{status:?}: {}", run.stdout);
         }
     }
     fs::write(machine.sandbox.path("bin/codex"), "#!/bin/sh\nexit 1\n").unwrap();
@@ -306,7 +345,7 @@ fn a_hook_that_is_switched_off_is_reported() {
         ".gemini/config/hooks.json",
         r#"{ "ork": { "enabled": false } }"#,
     );
-    machine.codex(false, "trusted");
+    machine.codex(false, &["trusted"]);
     let (setup, check) = (machine.setup(&[]), machine.setup(&["--check"]));
     assert_eq!((setup.code, check.code), (Some(0), Some(1)));
     for run in [setup, check] {

@@ -1,4 +1,4 @@
-//! The hook of ork among the hooks of a harness: text of a configuration file in, new text out.
+//! The hooks of ork among those of a harness: text of a configuration file in, new text out.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -14,6 +14,9 @@ use crate::json::{self, Layout, Members};
 /// comes near it, and that is when the gate matters most.
 const TIMEOUT: u32 = 10;
 
+/// The most that Codex allows when a turn is interrupted or a session ends.
+const SHORT_TIMEOUT: u32 = 3;
+
 /// Part of the command of the gate that this one replaces. Two gates cannot see each other's
 /// queue, so the old one goes when this one comes in.
 const PREVIOUS_GATE: &str = "/ork-fast gate-hook --harness ";
@@ -23,7 +26,8 @@ const NAMES: [&str; 2] = ["ork", "ork2"];
 
 #[derive(Serialize)]
 struct Group<'a> {
-    matcher: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matcher: Option<&'a str>,
     hooks: [Hook<'a>; 1],
 }
 
@@ -35,22 +39,13 @@ struct Hook<'a> {
     timeout: u32,
 }
 
-/// Puts the hook in, where an earlier one or the previous gate was if there is one.
+/// Puts the hooks in, each where an earlier one or the previous gate was if there is one.
 pub(crate) fn install(harness: Harness, text: &str, command: &str) -> Result<String> {
-    let group = Group {
-        matcher: harness.shell_tool(),
-        hooks: [Hook {
-            kind: "command",
-            command,
-            timeout: TIMEOUT,
-        }],
-    };
-    let group = Layout::of(text).value(3, &group)?;
     let goes = |other: &str| is_ours(harness, other, command) || other.contains(PREVIOUS_GATE);
-    edit(harness, text, goes, Some(group))
+    edit(harness, text, goes, Some(command))
 }
 
-/// Takes the hook out and leaves everything else as it was.
+/// Takes the hooks out and leaves everything else as it was.
 pub(crate) fn remove(harness: Harness, text: &str, command: &str) -> Result<String> {
     edit(
         harness,
@@ -60,7 +55,26 @@ pub(crate) fn remove(harness: Harness, text: &str, command: &str) -> Result<Stri
     )
 }
 
-/// True when the user has switched the hook off in the file that holds it.
+/// The hook for one event, in the form that its harness reads.
+fn entry(harness: Harness, event: &str, command: &str, layout: &Layout<'_>) -> Result<String> {
+    let timeout = match (harness, event) {
+        (Harness::Codex, "Interrupt" | "SessionEnd") => SHORT_TIMEOUT,
+        _ => TIMEOUT,
+    };
+    let hook = Hook {
+        kind: "command",
+        command,
+        timeout,
+    };
+    let matcher = (event == BEFORE_TOOL).then_some(harness.shell_tool());
+    if harness == Harness::Antigravity && matcher.is_none() {
+        return layout.value(3, &hook);
+    }
+    let hooks = [hook];
+    layout.value(3, &Group { matcher, hooks })
+}
+
+/// True when the user has switched the hooks off in the file that holds them.
 pub(crate) fn is_off(harness: Harness, text: &str) -> bool {
     let root: Value = serde_json::from_str(text).unwrap_or_default();
     match harness {
@@ -70,12 +84,13 @@ pub(crate) fn is_off(harness: Harness, text: &str) -> bool {
     }
 }
 
-/// Changes the groups of hooks that a harness calls before a tool runs.
+/// Takes out the hooks whose command matches, for every event of ork, and puts in those for the new
+/// command.
 fn edit(
     harness: Harness,
     text: &str,
     goes: impl Fn(&str) -> bool,
-    new: Option<String>,
+    new: Option<&str>,
 ) -> Result<String> {
     // Antigravity has named groups of hooks, one level above the events. One of them is ours.
     let holder = match harness {
@@ -88,14 +103,20 @@ fn edit(
         root.retain(|_, group| !is_previous_gate(group));
     }
     let mut events = Members::of(root.get(holder).unwrap_or("{}"))?;
-    let before = json::items(events.get(BEFORE_TOOL).unwrap_or("[]"))?;
-    let is_removal = new.is_none();
-    let groups = replace(harness, &layout, &before, goes, new)?;
-    if is_removal && groups == before {
+    let mut is_changed = new.is_some();
+    for event in harness.events() {
+        let before = json::items(events.get(event).unwrap_or("[]"))?;
+        let new = new.map(|command| entry(harness, event, command, &layout));
+        let after = replace(harness, &layout, &before, &goes, new.transpose()?)?;
+        if after != before {
+            is_changed = true;
+            events.set(event, layout.array(2, &after));
+            events.retain(|name, _| name != *event || !after.is_empty());
+        }
+    }
+    if !is_changed {
         return Ok(text.to_owned());
     }
-    events.set(BEFORE_TOOL, layout.array(2, &groups));
-    events.retain(|name, _| name != BEFORE_TOOL || !groups.is_empty());
     root.set(holder, layout.object(1, &events)?);
     root.retain(|name, _| name != holder || !events.is_empty());
     layout.object(0, &root)
@@ -113,8 +134,10 @@ fn replace(
     let mut kept = Vec::new();
     for text in groups {
         let mut group: Value = serde_json::from_str(text)?;
+        // For some events, Antigravity has hooks where the others have groups of them.
+        let is_hook = command_of(&group).is_some_and(&goes);
         let hooks = group.get_mut("hooks").and_then(Value::as_array_mut);
-        let (before, after) = hooks.map_or((0, 0), |hooks| {
+        let (before, after) = hooks.map_or((usize::from(is_hook), 0), |hooks| {
             let before = hooks.len();
             hooks.retain(|hook| !command_of(hook).is_some_and(&goes));
             (before, hooks.len())
@@ -138,6 +161,9 @@ fn replace(
 }
 
 /// What the harness runs: this program, told which harness it is that calls.
+///
+/// A shell reads this. `exec` makes it become ork, so that the parent process of ork is the harness.
+/// Some shells would stay in between and end right after, and the session would seem gone.
 pub(crate) fn command(harness: Harness, program: &Path) -> String {
     let path = program.to_string_lossy();
     let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "/._-+".contains(letter);
@@ -146,7 +172,7 @@ pub(crate) fn command(harness: Harness, program: &Path) -> String {
     } else {
         format!("'{}'", path.replace('\'', r"'\''"))
     };
-    format!("{path} hook {}", harness.name())
+    format!("exec {path} hook {}", harness.name())
 }
 
 /// True for the hook of an ork, wherever that was and under either name.
@@ -186,7 +212,7 @@ mod tests {
     use super::{command, install, is_off, is_ours, is_previous_gate, remove};
     use crate::Harness::{self, Antigravity, ClaudeCode, Codex};
 
-    const COMMAND: &str = "/bin/ork2 hook codex";
+    const COMMAND: &str = "exec /bin/ork2 hook codex";
 
     fn group(command: &str) -> Value {
         json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": command, "timeout": 10 }] })
@@ -245,10 +271,27 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_has_hooks_without_a_group_for_some_events() {
+        let hook = |command: &str| json!({ "type": "command", "command": command, "timeout": 10 });
+        let (other, old) = (hook("other"), hook("/old/ork hook antigravity"));
+        let file = json!({ "ork": { "Stop": [old, other] } }).to_string();
+        let own = "/bin/ork2 hook antigravity";
+        let hooks = |text: &str| {
+            let file: Value = serde_json::from_str(text).unwrap();
+            file.pointer("/ork/Stop").cloned()
+        };
+        let installed = install(Antigravity, &file, own).unwrap();
+        assert_eq!(hooks(&installed), Some(json!([hook(own), other])));
+        let removed = remove(Antigravity, &installed, own).unwrap();
+        assert_eq!(hooks(&removed), Some(json!([other])));
+    }
+
+    #[test]
     fn the_hook_of_an_ork_is_known_wherever_it_was() {
         for command in [
             "/usr/local/bin/ork hook codex",
-            "'/my tools/ork2' hook codex",
+            "exec /usr/local/bin/ork hook codex",
+            "exec '/my tools/ork2' hook codex",
             "/elsewhere/my-tool hook codex",
         ] {
             assert!(
@@ -267,9 +310,9 @@ mod tests {
     #[test]
     fn a_path_that_a_shell_would_split_is_quoted() {
         for (path, expected) in [
-            ("/usr/local/bin/ork2", "/usr/local/bin/ork2 hook codex"),
-            ("/my tools/ork", "'/my tools/ork' hook codex"),
-            ("/it's/ork", r"'/it'\''s/ork' hook codex"),
+            ("/usr/local/bin/ork2", "exec /usr/local/bin/ork2 hook codex"),
+            ("/my tools/ork", "exec '/my tools/ork' hook codex"),
+            ("/it's/ork", r"exec '/it'\''s/ork' hook codex"),
         ] {
             let command = command(Codex, Path::new(path));
             assert_eq!(command, expected);

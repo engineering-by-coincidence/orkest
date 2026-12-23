@@ -37,12 +37,12 @@ pub(crate) enum Command {
     },
     /// Show where ork keeps its state.
     Paths,
-    /// Install the hook in every harness on this machine.
+    /// Install the hooks in every harness on this machine.
     Setup {
         /// Change nothing, and fail if a hook is missing or will not run.
         #[arg(long, conflicts_with = "remove")]
         check: bool,
-        /// Take the hook out again.
+        /// Take the hooks out again.
         #[arg(long)]
         remove: bool,
     },

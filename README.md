@@ -1,9 +1,13 @@
 # orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
-ground-up rewrite as a single Rust binary. So far it does one job, the gate: heavy commands such as
-full test suites and builds run one at a time across the machine, and a hook in Claude Code, Codex
-and Antigravity refuses one that an agent starts outside it.
+ground-up rewrite as a single Rust binary. So far it does two jobs, for Claude Code, Codex and
+Antigravity:
+
+- **The gate.** Heavy commands such as full test suites and builds run one at a time across the
+  machine. A hook refuses one that an agent starts outside the gate.
+- **Presence.** `ork2 status` lists the open sessions: which harness and model, in which worktree,
+  and whether they work or wait. Hooks report that, not the agents.
 
 ## Install
 
@@ -13,19 +17,22 @@ directory on your `PATH`.
 ```sh
 cargo build --release --package ork
 install -m 755 target/release/ork ~/.local/bin/ork2
-ork2 setup            # install the hook in every harness it finds
+ork2 setup            # install the hooks in every harness it finds
 ork2 setup --check    # say whether every hook is there and runs
-ork2 setup --remove   # take it out again
+ork2 setup --remove   # take them out again
 ```
 
 The name is `ork2` until this replaces the previous `ork`. `ork2 setup` takes that tool's gate out.
 
 Two things are yours to do, because they are decisions about trust:
 
-- In Codex, trust the hook under `/hooks`. Codex ignores it until then.
+- In Codex, trust the hooks under `/hooks`. Codex ignores them until then.
 - Let agents use the gate without asking you. In Claude Code, allow `Bash(ork2 gate:*)` under
   `/permissions`. The gate runs nothing but tests, builds, checks and scripts named after one of
   these, so this allows what a project's own tests can do.
+
+A session that is already open is listed from its next prompt on. In Codex, only one that starts after
+the setup is.
 
 Commands in a sandbox take turns too. If they may not write to `~/.cache/ork`, those who wait see no
 name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWrite` in Claude Code's

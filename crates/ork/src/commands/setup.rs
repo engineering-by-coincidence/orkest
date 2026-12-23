@@ -1,4 +1,4 @@
-//! ork setup: install, check or remove the hook in every harness on this machine.
+//! ork setup: install, check or remove the hooks in every harness on this machine.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -95,9 +95,11 @@ fn handle(task: Task, installation: &Installation, program: &Path, codex: Option
 
 fn explain(obstacle: Obstacle) -> &'static str {
     match obstacle {
-        Obstacle::Untrusted => "Codex does not run it until you trust it, under /hooks in Codex",
-        Obstacle::Off => "it does not run, because hooks are switched off there",
-        Obstacle::Unknown => "Codex could not be asked whether it runs it",
+        Obstacle::Untrusted => {
+            "Codex does not run a hook until you trust it, under /hooks in Codex"
+        }
+        Obstacle::Off => "they do not run, because hooks are switched off there",
+        Obstacle::Unknown => "Codex could not be asked whether it runs them",
     }
 }
 
