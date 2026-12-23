@@ -181,13 +181,11 @@ fn a_run_goes_on_with_the_same_account_only() {
 
 #[test]
 fn what_a_worker_leaves_behind_does_not_hold_up_its_answer() {
-    let noise = "(while :; do echo noise; /bin/sleep 0.02; done) &\necho $! > \"$0.pid\"";
+    // This goes on for half a minute, or until nobody reads it any more.
+    let noise = "(i=0; while [ $((i += 1)) -le 1500 ]; do echo noise; /bin/sleep 0.02; done) &";
     let sandbox = codex(&format!("{}\n{noise}", print(WORKERS[1].2)));
     let run = sandbox.ork(&HAND);
     assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ANSWER\n"));
-    let id = fs::read_to_string(sandbox.path("bin/codex.pid")).unwrap();
-    let killed = sandbox.program("/bin/kill", &[id.trim()]).run();
-    assert_eq!(killed.code, Some(0));
 }
 
 #[test]
