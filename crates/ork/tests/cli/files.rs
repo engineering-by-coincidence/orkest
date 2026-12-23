@@ -121,8 +121,9 @@ fn claude_code_copies_at_session_start_and_tells_once_at_first_prompt() {
     fs::write(repo.main.join(".env.later"), "LATER=1\n").unwrap();
     let first_prompt = prompt("claude-code", ID, repo.linked.to_str().unwrap());
     let told = send(&repo.sandbox, "claude-code", &first_prompt).unwrap();
+    let (copied, _) = told.split_once("\n\n").expect("the guide follows");
     assert_eq!(
-        told,
+        copied,
         "Copied from the main checkout: .env, config/app.local.json."
     );
     assert!(!repo.linked.join(".env.later").exists());
@@ -164,13 +165,8 @@ fn nothing_is_said_when_nothing_was_copied_and_workers_skip_hook_copying() {
     for (harness, _) in HARNESSES {
         let repo = Repo::new();
         let first = prompt(harness, ID, repo.linked.to_str().unwrap());
-        let told = send(&repo.sandbox, harness, &first);
-        if harness == "antigravity" {
-            let text = told.unwrap();
-            assert!(!text.contains("main checkout"), "{text}");
-        } else {
-            assert_eq!(told, None, "{harness}");
-        }
+        let text = send(&repo.sandbox, harness, &first).unwrap();
+        assert!(!text.contains("main checkout"), "{harness}: {text}");
     }
 
     // Hook invocations from a worker of `ork run` (ORK_RUN set) never copy files.
@@ -420,6 +416,11 @@ fn ork_run_ignores_inherited_git_dir_and_index_file_from_another_repository() {
     assert!(!other_git.join("worktrees").exists());
 }
 
+fn assert_only_guide(text: Option<String>) {
+    let text = text.expect("first prompt includes the guide");
+    assert!(!text.contains("main checkout"), "{text}");
+}
+
 #[test]
 fn clear_take_over_does_not_recopy_removed_files_and_keeps_an_untold_note() {
     let repo = Repo::new();
@@ -445,14 +446,16 @@ fn clear_take_over_does_not_recopy_removed_files_and_keeps_an_untold_note() {
     assert!(!repo.linked.join(".env.extra").exists());
 
     // The untold note from `old` reaches `new` once on its first prompt.
-    let expected = Some("Copied from the main checkout: .env, .env.local.");
-    assert_eq!(ask("new").as_deref(), expected);
+    let first_new = ask("new").unwrap();
+    let (copied, _) = first_new.split_once("\n\n").expect("the guide follows");
+    assert_eq!(copied, "Copied from the main checkout: .env, .env.local.");
     assert_eq!(ask("new"), None);
 
     // Clearing again after the note was told neither re-copies a removed file nor repeats the note.
     fs::remove_file(repo.linked.join(".env")).unwrap();
     cc("new", "SessionEnd", "reason", "clear");
     assert_eq!(cc("newer", "SessionStart", "source", "clear"), None);
+    assert_only_guide(ask("newer"));
     assert_eq!(ask("newer"), None);
     assert!(!repo.linked.join(".env").exists());
 
@@ -472,6 +475,7 @@ fn clear_take_over_does_not_recopy_removed_files_and_keeps_an_untold_note() {
     );
     assert_eq!(send(&codex.sandbox, "codex", &clear), None);
     let next = prompt("codex", "new", cl);
+    assert_only_guide(send(&codex.sandbox, "codex", &next));
     assert_eq!(send(&codex.sandbox, "codex", &next), None);
     assert!(!codex.linked.join(".env").exists());
 }

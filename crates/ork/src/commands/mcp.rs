@@ -141,9 +141,10 @@ impl Server<'_> {
         let home = home(self.environment)?;
         let sessions = Sessions::new(home.root());
         let own = self.caller(&call.added, &sessions)?;
-        let desk = |own| Desk::new(&home, own, Access::Tool, self.environment);
+        let access = Access::Tool(&self.environment.program);
+        let desk = |own| Desk::new(&home, own, access, self.environment);
         Ok(match (tool, own) {
-            (Tool::Status {}, own) => status::look(&home, own)?.to_string(),
+            (Tool::Status {}, own) => status::look(&home, own, self.environment)?.to_string(),
             (_, None) => {
                 let program = self.environment.program.clone();
                 return Err(Error::UnknownSession(program));

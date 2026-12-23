@@ -125,15 +125,15 @@ Options:
 $ ork mail send --help
 Send a message
 
-Usage: ork mail send [OPTIONS] <TO> <TEXT>...
+Usage: ork mail send [OPTIONS] <TEXT>...
 
 Arguments:
-  <TO>       The name of a session, or "project" for every other one in this project
-  <TEXT>...  The message, or "-" to take it from standard input
+  <TEXT>...  The recipient (unless --to names it) and the message, or "-" to take it from standard input
 
 Options:
       --json     Print the report as JSON, if the command has one
       --quiet    Only for news that can wait: an idle agent does not wake up for it. Never for an answer
+      --to <TO>  The name or id of a session, or "project" for every other one in this project
   -h, --help     Print help
   -V, --version  Print version
 

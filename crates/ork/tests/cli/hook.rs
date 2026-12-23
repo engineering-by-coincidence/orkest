@@ -1,11 +1,12 @@
 //! ork hook, with events as the harnesses send them.
 
-use std::os::unix::fs::symlink;
+use std::fs;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::harness::{event, name, session};
+use crate::harness::{HARNESSES, access, agent, event, name, prompt, send, session};
 use crate::support::{Run, Sandbox};
 
 fn before_shell(command: &str) -> String {
@@ -195,5 +196,137 @@ fn a_failing_hook_never_blocks() {
         assert_eq!(run.code, Some(1), "{arguments:?}");
         assert_eq!(run.stdout, "", "{arguments:?}");
         assert!(run.stderr.starts_with("error: "), "{}", run.stderr);
+    }
+}
+
+#[test]
+fn every_harness_tells_what_ork_is_for_once_at_first_prompt_and_not_for_workers() {
+    for (harness, _) in HARNESSES {
+        let sandbox = Sandbox::new();
+        let ork2 = sandbox.path("ork2");
+        symlink(env!("CARGO_BIN_EXE_ork"), &ork2).unwrap();
+        let call_ork2 = |input: &Value| {
+            let run = sandbox
+                .program(ork2.to_str().unwrap(), &["hook", harness])
+                .input(&input.to_string())
+                .run();
+            assert_eq!((run.code, run.stderr.as_str()), (Some(0), ""));
+            run.stdout
+        };
+        let id = format!("solo-{harness}");
+        let first = call_ork2(&prompt(harness, &id, "/bin"));
+        let answer: Value = serde_json::from_str(&first).unwrap();
+        let text = if harness == "antigravity" {
+            answer["injectSteps"][0]["systemMessage"]["systemMessage"]
+                .as_str()
+                .unwrap()
+        } else {
+            answer["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+        };
+        if harness != "antigravity" {
+            assert!(text.len() <= 700, "{harness}: {} bytes", text.len());
+        }
+        assert_ork2_guide(harness, text);
+        // A second prompt in the same session does not repeat it.
+        assert_eq!(call_ork2(&prompt(harness, &id, "/bin")), "");
+    }
+
+    // Workers of `ork run` and `ork consult` (`ORK_RUN` set) get none of it.
+    let sandbox = Sandbox::new();
+    for (harness, _) in HARNESSES {
+        for input in [
+            prompt(harness, "worker", "/"),
+            event("SessionStart", "worker", json!({ "source": "compact" })),
+        ] {
+            let run = sandbox
+                .prepare(&["hook", harness])
+                .env("ORK_RUN", "1")
+                .input(&input.to_string())
+                .run();
+            assert_eq!((run.code, run.stdout.as_str()), (Some(0), ""), "{harness}");
+        }
+    }
+}
+
+fn assert_ork2_guide(harness: &str, text: &str) {
+    for part in [
+        "`ork2 gate -- <command>`",
+        "`ork2 run`",
+        "`ork2 consult`",
+        "`ork2 models`",
+        "`ork2 quota`",
+        "`ork2 <command> --help`",
+        &access(harness, "status", "status").replace("`ork ", "`ork2 "),
+        &access(harness, "mail send <name> '...'", "mail_send").replace("`ork ", "`ork2 "),
+    ] {
+        assert!(
+            text.contains(part),
+            "{harness} missing {part:?} in:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn compaction_and_clear_repeat_what_ork_is_for_without_compaction_changing_state() {
+    for harness in ["claude-code", "codex"] {
+        let sandbox = Sandbox::new();
+        let id = "work";
+        let first = send(&sandbox, harness, &prompt(harness, id, "/")).unwrap();
+        assert!(first.contains("`ork gate -- <command>`"), "{first}");
+        agent(&sandbox, harness, id, &["focus", "mid-turn"]).run();
+        send(
+            &sandbox,
+            harness,
+            &event(
+                "SubagentStart",
+                id,
+                json!({ "agent_id": "a1", "agent_type": "Explore" }),
+            ),
+        );
+        let before_session = session(&sandbox);
+        let session_file = fs::read_dir(sandbox.ork_home().join("sessions"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .unwrap();
+        let inode_before = fs::metadata(&session_file).unwrap().ino();
+
+        // Compaction in the middle of work returns the guide and changes nothing on file.
+        let compact = event(
+            "SessionStart",
+            id,
+            json!({ "source": "compact", "model": "wrong-model", "cwd": "/tmp" }),
+        );
+        let compacted = send(&sandbox, harness, &compact).unwrap();
+        assert!(compacted.len() <= 700, "{}", compacted.len());
+        assert!(compacted.contains("`ork run`"), "{compacted}");
+        assert_eq!(session(&sandbox), before_session, "{harness}");
+        assert_eq!(fs::metadata(&session_file).unwrap().ino(), inode_before);
+        assert_eq!(send(&sandbox, harness, &prompt(harness, id, "/")), None);
+
+        // After `/clear`, the new session gets the guide once on its first prompt.
+        let end_before_clear = if harness == "claude-code" {
+            event("SessionEnd", id, json!({ "reason": "clear" }))
+        } else {
+            event("Stop", id, Value::Null)
+        };
+        send(&sandbox, harness, &end_before_clear);
+        send(
+            &sandbox,
+            harness,
+            &event(
+                "SessionStart",
+                "cleared",
+                json!({ "source": "clear", "cwd": "/" }),
+            ),
+        );
+        let after_clear = send(&sandbox, harness, &prompt(harness, "cleared", "/")).unwrap();
+        assert!(after_clear.contains("`ork run`"), "{after_clear}");
+        assert_eq!(
+            send(&sandbox, harness, &prompt(harness, "cleared", "/")),
+            None
+        );
     }
 }

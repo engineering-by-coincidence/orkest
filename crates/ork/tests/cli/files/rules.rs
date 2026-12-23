@@ -13,6 +13,10 @@ use crate::harness::{prompt, send};
 use crate::support::Sandbox;
 use crate::worker::{WORKERS, call, install, print};
 
+fn first_paragraph(text: &str) -> &str {
+    text.split_once("\n\n").map_or(text, |(first, _)| first)
+}
+
 #[test]
 fn matches_root_ignored_dotenv_and_worktreeinclude_with_exceptions_from_subdirectory() {
     let repo = Repo::new();
@@ -55,7 +59,7 @@ fn matches_root_ignored_dotenv_and_worktreeinclude_with_exceptions_from_subdirec
     )
     .unwrap();
     assert_eq!(
-        told,
+        first_paragraph(&told),
         "Copied from the main checkout: .env, .env.local, .envrc, config/app.local.json, \
          nested/keep.txt."
     );
@@ -95,7 +99,7 @@ fn preserves_existing_files_empty_files_and_dangling_links_and_sets_private_mode
     )
     .unwrap();
     assert_eq!(
-        told,
+        first_paragraph(&told),
         "Copied from the main checkout: .env, extra/sub/data.bin."
     );
     assert_eq!(
@@ -161,7 +165,10 @@ fn leaves_out_links_non_regular_files_and_directories_leading_outside_worktree()
         &prompt("codex", ID, repo.linked.to_str().unwrap()),
     )
     .unwrap();
-    assert_eq!(told, "Copied from the main checkout: .env.");
+    assert_eq!(
+        first_paragraph(&told),
+        "Copied from the main checkout: .env."
+    );
     assert!(!repo.linked.join(".env.symlink").exists());
     assert!(!repo.linked.join(".env.internal_link").exists());
     assert!(!repo.linked.join(".env.pipe").exists());
@@ -225,7 +232,7 @@ fn file_count_and_byte_limits_and_git_failures_still_copy_dotenv_and_explain_why
     )
     .unwrap();
     assert_eq!(
-        told,
+        first_paragraph(&told),
         "Copied from the main checkout: .env. The rest was left out: more than 200 files."
     );
     assert!(repo.linked.join(".env").is_file());
@@ -245,7 +252,7 @@ fn file_count_and_byte_limits_and_git_failures_still_copy_dotenv_and_explain_why
     )
     .unwrap();
     assert_eq!(
-        told,
+        first_paragraph(&told),
         "Copied from the main checkout: .env. The rest was left out: more than 50 MB together."
     );
     assert!(repo.linked.join(".env").is_file());
@@ -290,7 +297,7 @@ fn file_count_and_byte_limits_and_git_failures_still_copy_dotenv_and_explain_why
     )
     .unwrap();
     assert_eq!(
-        told,
+        first_paragraph(&told),
         "Copied from the main checkout: .env. The rest was left out: git failed (git is not on PATH)."
     );
     assert_eq!(
@@ -416,7 +423,11 @@ fn main_worktree_bare_repository_submodule_and_outside_spawn_no_git_process() {
             "session_id": format!("place-{index}"),
             "cwd": place_str,
         });
-        assert_eq!(send(&sandbox, "codex", &event), None, "hook in {place_str}");
+        let told = send(&sandbox, "codex", &event).unwrap();
+        assert!(
+            !told.contains("main checkout"),
+            "hook in {place_str}: {told}"
+        );
         let run = sandbox.ork(&[
             "run", "--harness", "codex", "--model", "m-1", "--in", place_str, "Check.",
         ]);

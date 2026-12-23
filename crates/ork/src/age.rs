@@ -1,4 +1,4 @@
-//! How long ago something was.
+//! How long ago something was, and points in UTC.
 
 /// A duration in its largest unit.
 pub(crate) fn age(seconds: u64) -> String {
@@ -19,9 +19,44 @@ pub(crate) fn until(seconds: u64) -> String {
     }
 }
 
+/// A point in time since 1970, in UTC (`YYYY-MM-DD HH:MM:SS UTC`).
+pub(crate) fn utc(seconds: u64) -> String {
+    let day_seconds = seconds % 86_400;
+    let (hour, minute, second) = (
+        day_seconds / 3600,
+        day_seconds % 3600 / 60,
+        day_seconds % 60,
+    );
+    let days = seconds / 86_400 + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
+    let month = if march_month < 10 {
+        march_month + 3
+    } else {
+        march_month - 9
+    };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::age;
+    use super::{age, utc};
+
+    #[test]
+    fn utc_formats_epoch_seconds() {
+        assert_eq!(utc(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(utc(951_827_696), "2000-02-29 12:34:56 UTC");
+        assert_eq!(utc(1_798_054_516), "2026-12-23 19:35:16 UTC");
+    }
 
     #[test]
     fn an_age_has_one_unit() {

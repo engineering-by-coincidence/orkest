@@ -33,7 +33,9 @@ fn a_session_is_listed_from_its_first_event_to_its_last() {
     assert_eq!(idle["process"], std::process::id());
 
     let prompt = event("UserPromptSubmit", ID, json!({ "prompt": "go" }));
-    // It is alone, so there is nothing to tell its agent.
+    // Its first prompt tells its agent what ork is for, once.
+    let first = send(&sandbox, "claude-code", &prompt).unwrap();
+    assert!(first.contains("`ork gate -- <command>`"), "{first}");
     assert_eq!(send(&sandbox, "claude-code", &prompt), None);
     let working = session(&sandbox);
     assert_eq!(working["state"], "working");
@@ -402,7 +404,8 @@ fn a_link_to_a_worktree_leads_to_the_same_one() {
         let directory = directory.to_str().unwrap();
         send(&sandbox, "codex", &prompt("codex", id, directory))
     };
-    assert_eq!(start("first", &main), None);
+    let first = start("first", &main).unwrap();
+    assert!(!first.contains("Other agent sessions"), "{first}");
     let text = start("second", &link.join("src")).unwrap();
     assert!(text.contains(&name(&sandbox, "first")), "{text}");
     for session in sessions(&sandbox) {

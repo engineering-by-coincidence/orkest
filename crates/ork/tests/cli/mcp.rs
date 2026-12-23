@@ -130,6 +130,14 @@ fn a_client_learns_what_there_is() {
         assert_eq!(server["serverInfo"]["name"], "ork");
         let text = server["instructions"].as_str().unwrap();
         assert!(text.contains(focus), "{text}");
+        for command in [
+            "`gate -- <command>`", "`run`", "`consult`", "`models`", "`quota`",
+        ] {
+            assert!(
+                text.contains(command),
+                "{harness} missing {command} in {text}"
+            );
+        }
 
         // This one needs no answer, so the next answer is for the next request.
         let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
@@ -238,6 +246,16 @@ fn two_sessions_write_to_each_other() {
         let sent = client.call(OWN, "mail_send", &quiet).unwrap();
         assert!(sent.ends_with(": quiet messages start no turn"), "{sent}");
     }
+}
+
+#[test]
+fn mail_send_accepts_a_harness_id_and_refuses_user() {
+    let (sandbox, _) = two("codex");
+    let mut client = Client::new(&sandbox, "codex");
+    let by_id = json!({ "to": OTHER, "text": "By id", "quiet": true });
+    assert!(client.call(OWN, "mail_send", &by_id).is_ok());
+    let to_user = json!({ "to": "user", "text": "Reply" });
+    assert!(client.call(OWN, "mail_send", &to_user).is_err());
 }
 
 #[test]

@@ -93,17 +93,20 @@ themselves (`ORK_RUN` set) take no part in session labeling.
 
 ## Which terminal gets them
 
-Session labels are synced whenever a hook changes the session on file, at every prompt, in
-`ork focus` and the MCP `focus` tool, and after a background quota refresh. When a session ends, its
-nine labels are removed from any terminal carrying its `ork.session`.
+Session labels are synced whenever a hook changes the session on file, at every prompt, after a
+`/clear` handover, in `ork focus` and the MCP `focus` tool, and after a background quota refresh.
+When a session ends — or is later found gone after ending without `SessionEnd`, attempted at most
+once per gone session when `ork` runs in a terminal of Herdr and sharing one 300 ms interaction —
+its nine labels are removed from any terminal carrying its `ork.session`.
 
 The target terminal for a session is chosen in order:
 
 1. **The terminal in `HC_TERMINAL_ID`,** when it is live and its `pid` equals `getsid` of the
    process that called `ork`.
-2. **The live terminal that already carries `ork.session` with this session's id.** This covers
-   Codex's shared `app-server` — which detaches into its own POSIX session while keeping the
-   environment of the first window that started it — as well as the detached quota refresh process.
+2. **The live terminal that already carries `ork.session` with this session's id** (or the id it
+   just replaced across `/clear`). This covers Codex's shared `app-server` — which detaches into
+   its own POSIX session while keeping the environment of the first window that started it — as
+   well as the detached quota refresh process.
 3. **For Codex only, the single free Codex terminal in the session's directory:** a live local
    terminal (no `/` in `address`) whose `status.app` is `codex`, whose `cwd` resolves to the
    session's directory, and whose `ork.session` is unset or names a session that is no longer open.

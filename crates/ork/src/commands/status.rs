@@ -9,7 +9,7 @@ use ork_sessions::{Session, Sessions};
 use serde::Serialize;
 
 use crate::age::age;
-use crate::commands::{home, running};
+use crate::commands::{home, mail, running};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::table::Table;
@@ -36,11 +36,15 @@ pub(crate) struct Status {
 pub(crate) fn run(environment: &Environment) -> Result<Status, Error> {
     let home = home(environment)?;
     let own = running(&Sessions::new(home.root()), environment);
-    look(&home, own)
+    look(&home, own, environment)
 }
 
 /// What a session sees, if it is one that asks.
-pub(crate) fn look(home: &Home, own: Option<Session>) -> Result<Status, Error> {
+pub(crate) fn look(
+    home: &Home,
+    own: Option<Session>,
+    environment: &Environment,
+) -> Result<Status, Error> {
     let now = environment::now().as_secs();
     let sessions = Sessions::new(home.root())
         .open(now)
@@ -51,6 +55,7 @@ pub(crate) fn look(home: &Home, own: Option<Session>) -> Result<Status, Error> {
             session,
         })
         .collect();
+    mail::reconcile(home, None, environment);
     Ok(Status {
         sessions,
         you: own.map(|session| session.name),

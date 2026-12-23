@@ -170,7 +170,8 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 - **A session is gone** after a non-`clear` `SessionEnd`, or when its process has ended. **Across
   `/clear` it keeps its name, model, effort and unread mail,** matched by the `claude` process.
 - **At `SessionStart` a session without `session_title` gets its name** as `sessionTitle`. One that
-  already has a title is never changed.
+  already has a title is never changed. With `source` `compact`, `ork` repeats what `ork` is for and
+  changes nothing about the session.
 - **Model and effort stay** from the last event of the session itself that named them, and across
   `/clear` unless `SessionStart` names another.
 - **A session whose `Stop` names a running sub-agent is still working;** a background shell command
