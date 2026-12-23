@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 use std::{fmt, thread};
 
-use ork_harness::{Harness, Notice};
+use ork_harness::{Harness, Notice, WakeError};
 use ork_home::Home;
 use ork_mail::{Letter, Mail, Message};
 use ork_sessions::{Session, Sessions, State};
@@ -72,6 +72,8 @@ enum Outcome {
     Woken,
     /// The session was idle, and was told about it, but has not read it so far.
     Told,
+    /// The session was idle, and this program could not wake it. This is why. A hook tries again.
+    Later(String),
     /// It is read with the next prompt, or before when something else makes the agent work. This is why.
     Waiting(String),
 }
@@ -157,24 +159,14 @@ impl<'a> Desk<'a> {
     }
 
     fn notify(&self, session: &Session, message: &Message) -> Outcome {
-        let Some(harness) = Harness::from_name(&session.harness) else {
-            return Outcome::Waiting("this version does not know its harness".to_owned());
+        let Err(error) = tell(session, message, &self.sessions, self.environment) else {
+            return Outcome::Told;
         };
-        let route = self.sessions.route(session).unwrap_or_default();
-        let codex = self.environment.find("codex");
-        let access = Access::of(harness, &self.environment.program);
-        let result = harness.wake(&Notice {
-            to: &session.id,
-            home: session.home.as_deref(),
-            route: &route,
-            codex: codex.as_deref(),
-            from: &self.own.name,
-            text: &texts::notice(message, access),
-        });
-        result.map_or_else(
-            |error| Outcome::Waiting(error.to_string()),
-            |()| Outcome::Told,
-        )
+        let reason = error.to_string();
+        if error.is_final() || self.mail.leave(&session.key(), &message.id).is_err() {
+            return Outcome::Waiting(reason);
+        }
+        Outcome::Later(reason)
     }
 
     /// Waits until there is a message, as long as it should after the time that it has waited.
@@ -237,6 +229,40 @@ impl<'a> Desk<'a> {
     }
 }
 
+/// Wakes the sessions that other programs could not wake. This is for a hook, which runs outside of the
+/// sandbox of its agent, and reads the mail of its own session anyway.
+pub(crate) fn catch_up(home: &Home, own: &str, environment: &Environment) {
+    let sessions = Sessions::new(home.root());
+    for (mailbox, message) in Mail::new(home.root()).take_over() {
+        let open = sessions.open(environment::now().as_secs());
+        let mut open = open.unwrap_or_default().into_iter();
+        let is_meant = |it: &Session| it.key() == mailbox && it.key() != own;
+        let recipient = open.find(|it| is_meant(it) && it.state == State::Idle);
+        // The agent of this hook waits, so what is left after a failure is for the next one.
+        if recipient.is_some_and(|it| tell(&it, &message, &sessions, environment).is_err()) {
+            break;
+        }
+    }
+}
+
+/// Tells an idle session about a message, which makes it read that.
+fn tell(
+    session: &Session,
+    message: &Message,
+    sessions: &Sessions,
+    environment: &Environment,
+) -> Result<(), WakeError> {
+    let harness = Harness::from_name(&session.harness).ok_or(WakeError::NoHarness)?;
+    harness.wake(&Notice {
+        to: &session.id,
+        home: session.home.as_deref(),
+        route: &sessions.route(session).unwrap_or_default(),
+        codex: environment.find("codex").as_deref(),
+        from: &message.from,
+        text: &texts::notice(message, Access::of(harness, &environment.program)),
+    })
+}
+
 /// The session with this name. Agents shorten names, so its start will do if it fits no other one.
 fn named<'a>(name: &str, sessions: &'a [Session]) -> Option<&'a Session> {
     let start = format!("{name}-");
@@ -269,6 +295,11 @@ impl fmt::Display for Receipt {
             Outcome::Told => {
                 formatter.write_str("was idle and has been told, but has not read this yet")
             }
+            Outcome::Later(reason) => write!(
+                formatter,
+                "was idle, and this command could not wake it: {reason}. A hook tries again in a \
+                 moment. If that fails too, it reads this with its next prompt"
+            ),
             Outcome::Waiting(reason) => {
                 write!(
                     formatter,

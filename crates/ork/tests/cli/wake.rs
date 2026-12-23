@@ -1,7 +1,8 @@
 //! Waking an idle session with a message: what its harness gets, and what the sender hears.
 
-use std::fs::{self, File};
+use std::fs::{self, File, Permissions};
 use std::io::{BufRead, BufReader, ErrorKind};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::thread::sleep;
@@ -9,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::harness::{access, agent, agy_event, event, name, prompt, send, sessions, stop};
+use crate::harness::{
+    access, agent, agy_event, command, event, name, prompt, send, sessions, stop,
+};
 use crate::support::{Invocation, Sandbox};
 
 /// The session that sends, and the idle one that is woken.
@@ -227,31 +230,46 @@ fn a_message_that_wakes_nobody_says_why() {
     }
 }
 
+/// What a sender hears when a hook has to try again.
+fn later(reason: &str) -> String {
+    format!(
+        "was idle, and this command could not wake it: {reason}. A hook tries again in a moment. If \
+         that fails too, it reads this with its next prompt"
+    )
+}
+
 #[test]
 fn a_session_that_cannot_be_reached_reads_its_mail_later() {
     let gone = "its harness could not be reached: No such file or directory (os error 2)";
-    let no_route = "only the commands of its agent know how to reach it, and none of them was ork";
-    for (harness, place, then, reason) in [
+    let nobody_knows = |reason| format!("reads this with its next prompt at the latest: {reason}");
+    for (harness, place, then, expected) in [
         (
             "claude-code",
             None,
             "",
-            "its hooks have not said where it takes messages",
+            nobody_knows("its hooks have not said where it takes messages"),
         ),
-        ("claude-code", Some("nowhere"), "", gone),
-        ("codex", None, "", "there is no `codex` on the PATH"),
+        ("claude-code", Some("nowhere"), "", later(gone)),
+        ("codex", None, "", later("there is no `codex` on the PATH")),
         (
             "codex",
             Some("bin/codex"),
             "echo warning >&2; echo 'Error: no such thread' >&2; exit 1",
-            "its harness said: Error: no such thread",
+            later("its harness said: Error: no such thread"),
         ),
-        ("antigravity", None, "", no_route),
+        (
+            "antigravity",
+            None,
+            "",
+            nobody_knows(
+                "only the commands of its agent know how to reach it, and none of them was ork",
+            ),
+        ),
         (
             "antigravity",
             Some("agy"),
             "echo '{ \"response\": {}, \"error\": \"invalid token\" }'; exit 1",
-            "its harness said: invalid token",
+            later("its harness said: invalid token"),
         ),
     ] {
         let sandbox = two(harness);
@@ -262,10 +280,48 @@ fn a_session_that_cannot_be_reached_reads_its_mail_later() {
             let command = agent(&sandbox, harness, TO, &["focus", "waiting"]);
             with_route(command, harness, &sandbox.path(place)).run();
         }
-        let expected = format!("reads this with its next prompt at the latest: {reason}");
         assert_eq!(outcome(&sandbox, mail(&sandbox, &[])), expected);
         assert!(send(&sandbox, harness, &prompt(harness, TO, "/")).is_some());
     }
+}
+
+#[test]
+fn a_hook_wakes_whom_a_command_in_a_sandbox_cannot() {
+    let sandbox = two("claude-code");
+    let socket = sandbox.path("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let hook = agent(&sandbox, "claude-code", TO, &["hook", "claude-code"]);
+    let hook = with_route(hook, "claude-code", &socket);
+    hook.input(&stop("claude-code", TO).to_string()).run();
+
+    let forbid = |mode| fs::set_permissions(&socket, Permissions::from_mode(mode)).unwrap();
+    forbid(0o000);
+    let reason = "its harness could not be reached: Permission denied (os error 13)";
+    assert_eq!(outcome(&sandbox, mail(&sandbox, &[])), later(reason));
+    forbid(0o700);
+    // Any session will do, but not one that ork has started.
+    let ls = command("codex", FROM, "ls");
+    let worker = sandbox.prepare(&["hook", "codex"]).env("ORK_RUN", "1");
+    worker.input(&ls.to_string()).run();
+    send(&sandbox, "codex", &ls);
+    let line = next_line(&listener);
+    let text = line["message"]["content"].as_str().unwrap();
+    assert_notice(&sandbox, "claude-code", text);
+
+    // Once is enough.
+    send(&sandbox, "codex", &ls);
+    let error = listener.accept().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::WouldBlock);
+}
+
+#[test]
+fn a_session_that_begins_to_work_is_not_woken_as_well() {
+    let sandbox = two("codex");
+    assert!(outcome(&sandbox, mail(&sandbox, &[])).contains("A hook tries again"));
+    program(&sandbox, "bin/codex", "");
+    let text = send(&sandbox, "codex", &prompt("codex", TO, "/")).unwrap();
+    assert!(text.contains("\n> hello\n"), "{text}");
+    assert_eq!(call(&sandbox), [] as [String; 0]);
 }
 
 #[test]
@@ -273,10 +329,7 @@ fn a_sender_does_not_wait_for_ever() {
     // The first program takes the text, but no turn follows. The second one hangs.
     let cases = [
         ("", "was idle and has been told, but has not read this yet"),
-        (
-            "exec /bin/sleep 60",
-            "reads this with its next prompt at the latest: its harness did not answer",
-        ),
+        ("exec /bin/sleep 60", &later("its harness did not answer")),
     ];
     let running = cases.map(|(then, expected)| {
         let sandbox = two("codex");

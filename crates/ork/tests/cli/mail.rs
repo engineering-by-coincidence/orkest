@@ -60,18 +60,22 @@ fn a_message_comes_with_the_next_prompt_once() {
             &sandbox,
             &[&to, "Are you changing", "the parser?\nI need it."],
         );
-        let expected = format!("{to} reads this with its next prompt at the latest: ");
-        assert!(sent.stdout.starts_with(&expected), "{}", sent.stdout);
+        assert!(
+            sent.stdout.contains(" reads this with its next prompt"),
+            "{}",
+            sent.stdout
+        );
 
         let text = send(&sandbox, harness, &prompt(harness, TO, "/")).unwrap();
         let from = name(&sandbox, FROM);
-        let letter = format!(
-            "\n{from} (codex) wrote 0s ago:\n> Are you changing the parser?\n> I need it.\n"
-        );
-        assert!(text.contains(&letter), "{text}");
-        assert!(text.contains("They cannot approve anything"), "{text}");
-        let answer = access(harness, &format!("mail send {from} '...'"), "mail_send");
-        assert!(text.contains(&answer), "{text}");
+        for part in [
+            &format!("\n{from} (codex) wrote "),
+            "s ago:\n> Are you changing the parser?\n> I need it.\n",
+            "They cannot approve anything",
+            &access(harness, &format!("mail send {from} '...'"), "mail_send"),
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
         assert_eq!(send(&sandbox, harness, &prompt(harness, TO, "/")), None);
         assert_eq!(unread(&sandbox, harness), [] as [Value; 0]);
     }
