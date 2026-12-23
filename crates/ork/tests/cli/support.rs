@@ -57,6 +57,20 @@ impl Sandbox {
         self.root.join(name)
     }
 
+    /// A repository with a second worktree elsewhere, as git lays them out.
+    pub(crate) fn repository(&self) -> (PathBuf, PathBuf) {
+        let (main, second) = (self.path("website"), self.path("fix"));
+        let own = main.join(".git/worktrees/fix");
+        for directory in [&own, &main.join("src"), &second] {
+            fs::create_dir_all(directory).expect("the directory can be created");
+        }
+        let link = format!("gitdir: {}\n", own.display());
+        fs::write(second.join(".git"), link).expect("the link can be written");
+        fs::write(own.join("commondir"), "../..\n").expect("the file can be written");
+        let real = |path: &Path| fs::canonicalize(path).expect("the directory exists");
+        (real(&main), real(&second))
+    }
+
     /// Writes a shell script that can be started. One under bin is on the PATH, which has nothing else.
     pub(crate) fn script(&self, name: &str, text: &str) -> PathBuf {
         let path = self.path(name);

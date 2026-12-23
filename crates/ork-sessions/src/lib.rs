@@ -29,6 +29,11 @@ const FOCUS: &str = "focus";
 const ROUTE: &str = "route";
 const KINDS: [&str; 3] = [SESSION, FOCUS, ROUTE];
 
+/// What all worktrees of the repository around a directory share. Outside of one, the directory.
+pub fn project(directory: &Path) -> PathBuf {
+    Place::of(directory).project
+}
+
 /// The open sessions of one ork home.
 pub struct Sessions {
     directory: PathBuf,
