@@ -1,0 +1,237 @@
+//! The quota store. It owns freshness, locking and pace, and knows no CLI protocol.
+
+mod reading;
+
+use std::fs::{self, File, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::{io, thread};
+
+use ork_harness::usage::Usage;
+use ork_home::{create_private, replace};
+use serde::{Deserialize, Serialize};
+
+pub use reading::{PaceNote, Reading, Window, pace};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Account {
+    pub harness: String,
+    pub account: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Due,
+    Refresh,
+    Cached,
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    pub accounts: Vec<Reading>,
+    /// A cache failure never hides the answers that were obtained.
+    #[serde(skip)]
+    pub problem: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Saved {
+    account: Account,
+    tried: Option<u64>,
+    read: Option<u64>,
+    problem: Option<String>,
+    usage: Usage,
+}
+
+pub struct Quota {
+    directory: PathBuf,
+}
+
+impl Quota {
+    pub fn new(home: &Path) -> Self {
+        Self {
+            directory: home.join("quota"),
+        }
+    }
+
+    /// Waits for other readers before checking freshness. The clock is read after the wait,
+    /// and each successful answer is dated when it arrives, rather than when it was requested.
+    pub fn read(
+        &self,
+        accounts: &[Account],
+        mode: Mode,
+        now: impl Fn() -> u64 + Sync,
+        ask: impl Fn(&Account) -> Result<Usage, String> + Sync,
+    ) -> Report {
+        let (lock, mut problem) = if mode == Mode::Cached {
+            (None, None)
+        } else {
+            match self.lock() {
+                Ok(lock) => (Some(lock), None),
+                Err(error) => (None, Some(format!("quota cache: {error}"))),
+            }
+        };
+        let known = self.load();
+        let mut readings: Vec<_> = accounts
+            .iter()
+            .map(|account| saved(account, &known))
+            .collect();
+        if mode != Mode::Cached {
+            refresh(&mut readings, mode, &now, &ask);
+        }
+        if mode != Mode::Cached && lock.is_some() {
+            problem = self
+                .save(&readings)
+                .err()
+                .map(|error| format!("quota cache: {error}"));
+        }
+
+        Report {
+            accounts: readings.iter().map(Reading::from).collect(),
+            problem,
+        }
+    }
+
+    fn save(&self, readings: &[Saved]) -> io::Result<()> {
+        let bytes = serde_json::to_vec(readings).map_err(io::Error::other)?;
+        replace(&self.directory.join("readings.json"), &bytes)
+    }
+
+    fn load(&self) -> Vec<Saved> {
+        let content = fs::read(self.directory.join("readings.json")).unwrap_or_default();
+        serde_json::from_slice(&content).unwrap_or_default()
+    }
+
+    fn lock(&self) -> io::Result<File> {
+        let _ = create_private(&self.directory);
+        let path = self.directory.join("lock");
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .or_else(|refused| File::open(&path).map_err(|_| refused))?;
+        lock.lock()?;
+        Ok(lock)
+    }
+}
+
+fn saved(account: &Account, known: &[Saved]) -> Saved {
+    let previous = known.iter().find(|saved| {
+        saved.account.harness == account.harness && saved.account.account == account.account
+    });
+    Saved {
+        account: account.clone(),
+        tried: previous.and_then(|it| it.tried),
+        read: previous.and_then(|it| it.read),
+        problem: previous.map_or_else(|| Some("not read yet".to_owned()), |it| it.problem.clone()),
+        usage: previous.map_or_default(|it| it.usage.clone()),
+    }
+}
+
+fn refresh(
+    readings: &mut [Saved],
+    mode: Mode,
+    now: &(impl Fn() -> u64 + Sync),
+    ask: &(impl Fn(&Account) -> Result<Usage, String> + Sync),
+) {
+    let time = now();
+    thread::scope(|scope| {
+        let asked: Vec<_> = readings
+            .iter_mut()
+            .filter(|reading| mode == Mode::Refresh || due(reading, time))
+            .map(|reading| {
+                scope.spawn(move || {
+                    reading.record(ask(&reading.account), now());
+                })
+            })
+            .collect();
+        for answer in asked {
+            let _ = answer.join();
+        }
+    });
+}
+
+impl Saved {
+    fn record(&mut self, answer: Result<Usage, String>, now: u64) {
+        self.tried = Some(now);
+        match answer {
+            Ok(usage) => {
+                self.usage = usage;
+                self.read = self.tried;
+                self.problem = None;
+            }
+            Err(problem) => self.problem = Some(problem),
+        }
+    }
+}
+
+fn due(reading: &Saved, now: u64) -> bool {
+    let Some(tried) = reading.tried else {
+        return true;
+    };
+    let age = now.saturating_sub(tried);
+    let interval = if reading.account.harness == "antigravity" {
+        600
+    } else {
+        180
+    };
+    if age >= interval {
+        return true;
+    }
+    let reset = reading
+        .usage
+        .pools
+        .iter()
+        .flat_map(|pool| &pool.windows)
+        .filter_map(|window| window.resets)
+        .any(|reset| {
+            reading
+                .read
+                .is_some_and(|read| reset > read && reset <= now)
+        });
+    age >= 60 && reset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Account, Saved, due};
+    use ork_harness::usage::{Pool, Usage, Window};
+
+    #[test]
+    fn attempts_and_resets_control_freshness() {
+        let mut saved = Saved {
+            account: Account {
+                harness: "codex".into(),
+                account: "a".into(),
+                name: "A".into(),
+            },
+            tried: Some(1000),
+            read: Some(1000),
+            problem: None,
+            usage: Usage {
+                pools: vec![Pool {
+                    name: None,
+                    windows: vec![Window {
+                        name: "5h".into(),
+                        minutes: Some(300),
+                        left: 20.0,
+                        resets: Some(1010),
+                    }],
+                }],
+                ..Usage::default()
+            },
+        };
+        assert!(!due(&saved, 1059));
+        assert!(due(&saved, 1060));
+        saved.read = Some(1020);
+        assert!(!due(&saved, 1179));
+        assert!(due(&saved, 1180));
+        saved.account.harness = "antigravity".into();
+        assert!(!due(&saved, 1599));
+        assert!(due(&saved, 1600));
+        saved.tried = Some(2000);
+        assert!(!due(&saved, 1000));
+    }
+}

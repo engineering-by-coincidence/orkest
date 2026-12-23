@@ -12,6 +12,7 @@ ork-delegation = { workspace = true }
 ork-gate = { workspace = true }
 ork-harness = { workspace = true }
 ork-home = { workspace = true }
+ork-quota = { workspace = true }
 ork-mail = { workspace = true }
 ork-sessions = { workspace = true }
 serde = { workspace = true }

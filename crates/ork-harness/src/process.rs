@@ -1,11 +1,13 @@
 //! Programs of a harness, which may refuse or hang.
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 use std::{error, fmt, io, thread};
 
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::Value;
 
 /// How long a program may take that asks nobody else. The slowest one took 0.1 seconds in a test.
@@ -37,10 +39,12 @@ pub(crate) fn run_with(
 ) -> Result<Vec<u8>, CallError> {
     let command = command
         .current_dir("/")
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut process = command.spawn().map_err(CallError::Broken)?;
+    let group = Group::of(&process);
     // Read while it runs, because it stops when a pipe is full.
     let output = collect(process.stdout.take());
     let complaints = collect(process.stderr.take());
@@ -49,6 +53,7 @@ pub(crate) fn run_with(
         let _ = stdin.write_all(input.as_bytes());
     }
     let status = wait(&mut process, patience).map_err(CallError::Broken)?;
+    drop(group);
     let status = status.ok_or(CallError::Slow)?;
     let output = all(&output);
     if status.success() {
@@ -58,7 +63,7 @@ pub(crate) fn run_with(
 }
 
 /// Reads as long as there is something, and hands it over in pieces.
-fn collect(source: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+pub(crate) fn collect(source: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     let (sender, pieces) = mpsc::channel();
     if let Some(source) = source {
         let mut source = BufReader::new(source);
@@ -77,7 +82,7 @@ fn next(source: &mut impl BufRead) -> Option<Vec<u8>> {
     (!piece.is_empty()).then_some(piece)
 }
 
-fn all(pieces: &Receiver<Vec<u8>>) -> Vec<u8> {
+pub(crate) fn all(pieces: &Receiver<Vec<u8>>) -> Vec<u8> {
     let end = Instant::now() + LAST;
     let rest = || end.checked_duration_since(Instant::now());
     let pieces = std::iter::from_fn(|| pieces.recv_timeout(rest()?).ok());
@@ -85,11 +90,25 @@ fn all(pieces: &Receiver<Vec<u8>>) -> Vec<u8> {
 }
 
 /// What a program says about its failure: Antigravity in JSON, and Codex in its last line.
-fn complaint(output: &[u8], complaints: &[u8]) -> String {
+pub(crate) fn complaint(output: &[u8], complaints: &[u8]) -> String {
     let answer: Option<Value> = serde_json::from_slice(output).ok();
-    let error = answer.as_ref().and_then(|it| it.get("error")?.as_str());
+    let error = answer.as_ref().and_then(|it| {
+        it.get("error")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                (it.get("is_error")?.as_bool() == Some(true))
+                    .then(|| it.get("result")?.as_str())
+                    .flatten()
+            })
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    });
     let text = String::from_utf8_lossy(complaints);
-    let last = text.trim_end().lines().next_back();
+    let last = text
+        .trim_end()
+        .lines()
+        .next_back()
+        .filter(|line| !line.is_empty());
     error.or(last).unwrap_or("nothing about why").to_owned()
 }
 
@@ -120,3 +139,18 @@ impl fmt::Display for CallError {
 }
 
 impl error::Error for CallError {}
+
+/// Every request owns a process group, including any helpers the CLI starts.
+pub(crate) struct Group(Pid);
+
+impl Group {
+    pub(crate) fn of(child: &Child) -> Self {
+        Self(Pid::from_child(child))
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        let _ = kill_process_group(self.0, Signal::KILL);
+    }
+}

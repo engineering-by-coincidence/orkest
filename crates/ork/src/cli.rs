@@ -64,6 +64,15 @@ pub(crate) enum Command {
     },
     /// Show where this program keeps its state.
     Paths,
+    /// Show the quota left on each account on this machine.
+    Quota {
+        /// Ask every account, even when its last answer is fresh.
+        #[arg(long, conflicts_with = "cached")]
+        refresh: bool,
+        /// Show saved answers without asking any account.
+        #[arg(long)]
+        cached: bool,
+    },
     /// Hand a task to another model, which works here by itself.
     ///
     /// It can take long, so let this run in the background. What the CLI of the worker refuses when

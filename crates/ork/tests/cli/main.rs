@@ -18,6 +18,7 @@ mod mcp;
 mod models;
 mod paths;
 mod policy;
+mod quota;
 mod run;
 mod sandbox;
 mod setup;

@@ -14,7 +14,7 @@ impl<const COLUMNS: usize> fmt::Display for Table<COLUMNS> {
         }
         for (index, row) in self.0.iter().enumerate() {
             let line_break = if index == 0 { "" } else { "\n" };
-            let cells = row.iter().zip(widths);
+            let cells = row.iter().zip(widths).filter(|(_, width)| *width > 0);
             let cells: Vec<_> = cells
                 .map(|(cell, width)| format!("{cell:<width$}"))
                 .collect();
