@@ -7,7 +7,7 @@ use crate::LONGEST;
 #[derive(Debug)]
 pub enum MailError {
     Empty,
-    /// The message has this many bytes.
+    /// The message has this many bytes, with the marks of its lines.
     TooLong(usize),
     Store(io::Error),
 }
@@ -24,7 +24,8 @@ impl fmt::Display for MailError {
             Self::Empty => write!(formatter, "it is empty"),
             Self::TooLong(length) => write!(
                 formatter,
-                "it has {length} bytes, and {LONGEST} fit; put it into a file and send the path"
+                "its reader would get {length} bytes, and {LONGEST} fit; put it into a file and send the \
+                 path"
             ),
             Self::Store(error) => error.fmt(formatter),
         }

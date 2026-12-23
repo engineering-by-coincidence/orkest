@@ -5,6 +5,7 @@
 
 mod tools;
 
+use std::collections::HashSet;
 use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -45,7 +46,7 @@ struct Server<'a> {
     /// False when the harness has gone. Then nobody waits for an answer.
     is_open: AtomicBool,
     /// The requests that nobody waits for any more, although the harness is there.
-    cancelled: Mutex<Vec<Value>>,
+    cancelled: Mutex<HashSet<Value>>,
 }
 
 pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<(), Error> {
@@ -116,7 +117,7 @@ impl Server<'_> {
         }
     }
 
-    fn cancelled(&self) -> MutexGuard<'_, Vec<Value>> {
+    fn cancelled(&self) -> MutexGuard<'_, HashSet<Value>> {
         let cancelled = self.cancelled.lock();
         cancelled.unwrap_or_else(PoisonError::into_inner)
     }
@@ -124,7 +125,8 @@ impl Server<'_> {
     /// Calls a tool, and answers if somebody still waits for that. If it fails, its agent reads why.
     fn call(&self, id: &Value, params: Value) -> Result<(), Error> {
         let result = self.execute(id, params);
-        if self.cancelled().contains(id) {
+        // The client can give the same id to another request later.
+        if self.cancelled().remove(id) {
             return Ok(());
         }
         let is_error = result.is_err();

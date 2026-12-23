@@ -72,6 +72,51 @@ fn the_first_prompt_leaves_room_for_the_list_of_others() {
 }
 
 #[test]
+fn a_message_that_does_not_fit_beside_the_list_comes_with_the_next_hook() {
+    let sandbox = Sandbox::new();
+    let caption = "é".repeat(100);
+    for count in 0..25 {
+        let id = format!("session-{count}");
+        send(&sandbox, "codex", &prompt("codex", &id, "/"));
+        agent(&sandbox, "codex", &id, &["focus", &caption]).run();
+    }
+    send(&sandbox, "codex", &prompt("codex", FROM, "/bin"));
+    let start = event("SessionStart", TO, json!({ "source": "startup" }));
+    send(&sandbox, "claude-code", &start);
+    mail(&sandbox, &[&name(&sandbox, TO), &"a".repeat(5900)]);
+
+    let text = send(&sandbox, "claude-code", &prompt("claude-code", TO, "/")).unwrap();
+    assert!(text.len() < 10_000, "{}", text.len());
+    assert_eq!(text.matches(&caption).count(), 20);
+    assert!(
+        text.contains("\n- 5 more: see the ork tool `status`\n"),
+        "{text}"
+    );
+    assert!(!text.contains("aaa"), "{text}");
+    let text = send(&sandbox, "claude-code", &command("claude-code", TO, "ls")).unwrap();
+    assert!(text.contains(&"a".repeat(5900)), "{text}");
+}
+
+#[test]
+fn many_short_lines_count_with_their_marks() {
+    let sandbox = two("claude-code");
+    let to = name(&sandbox, TO);
+    let send_lines = |count: usize| {
+        let text = "a\n".repeat(count);
+        let command = ["mail", "send", &to, "-"];
+        agent(&sandbox, "codex", FROM, &command).input(&text).run()
+    };
+    let refused = send_lines(1501);
+    let reason =
+        "its reader would get 6003 bytes, and 6000 fit; put it into a file and send the path";
+    let expected = format!("error: could not send the message: {reason}\n");
+    assert_eq!(refused.stderr, expected);
+    assert_eq!(send_lines(1500).code, Some(0));
+    let text = send(&sandbox, "claude-code", &stop("claude-code", TO)).unwrap();
+    assert!(text.len() < 10_000, "{}", text.len());
+}
+
+#[test]
 fn a_message_is_forgotten_after_a_week() {
     let sandbox = two("claude-code");
     let to = name(&sandbox, TO);

@@ -17,12 +17,15 @@ pub use crate::error::MailError;
 /// How long a message is kept, whether it was read or not.
 const KEPT: Duration = Duration::from_hours(7 * 24);
 
-/// The most bytes in one message. A harness shows an agent only the start of what a hook says when
-/// that is longer than about 10,000 bytes.
+/// The most bytes in one message, with the marks that its lines get. A harness shows an agent only the
+/// start of what a hook says when that is longer than about 10,000 bytes.
 const LONGEST: usize = 6_000;
 
 /// The most bytes that one hook hands over, with some room for the words around them.
 const FITS: usize = 9_000;
+
+/// About how many bytes say from whom a message is.
+const HEAD: usize = 100;
 
 /// Two agents could answer each other for ever. When one has sent the other this many messages within
 /// this time, the ones that follow start no turn.
@@ -81,9 +84,9 @@ impl Mail {
     ) -> Result<Message, MailError> {
         let is_plain = |letter: &char| !letter.is_control() || matches!(letter, '\n' | '\t');
         let text: String = letter.text.trim().chars().filter(is_plain).collect();
-        match text.len() {
+        match size(&text) {
             0 => return Err(MailError::Empty),
-            length if length > LONGEST => return Err(MailError::TooLong(length)),
+            size if size > LONGEST => return Err(MailError::TooLong(size)),
             _ => {}
         }
         self.prune(now);
@@ -116,7 +119,7 @@ impl Mail {
     }
 
     /// Reads the oldest messages that are wanted, as many as one hook can hand over that says this many
-    /// bytes besides.
+    /// bytes besides. That can be none, but a hook that says nothing else always has room for one.
     pub fn take(
         &self,
         mailbox: &str,
@@ -126,13 +129,13 @@ impl Mail {
         let mut room = FITS.saturating_sub(besides);
         let mut taken = Vec::new();
         for message in self.unread(mailbox)?.into_iter().filter(is_wanted) {
-            let size = message.size();
-            if size > room && !taken.is_empty() {
+            let size = size(&message.text) + HEAD;
+            if size > room {
                 break;
             }
             // Another program may have been faster.
             if self.mark(mailbox, &message.id)? {
-                room = room.saturating_sub(size);
+                room -= size;
                 taken.push(message);
             }
         }
@@ -162,8 +165,8 @@ impl Mail {
     /// Takes over what other programs have left, one after the other: a mailbox, and a message in it
     /// that nobody has read.
     pub fn take_over(&self) -> impl Iterator<Item = (String, Message)> {
-        let untold = entries(&self.directory.join(UNTOLD)).into_iter();
-        untold.filter_map(|path| {
+        let untold = entries(&self.directory.join(UNTOLD)).unwrap_or_default();
+        untold.into_iter().filter_map(|path| {
             // Of several that try, only one can.
             fs::remove_file(&path).ok()?;
             let (mailbox, id) = path.file_name()?.to_str()?.split_once('.')?;
@@ -191,18 +194,16 @@ impl Mail {
     /// Removes what is too old, and the mailboxes that are empty then.
     fn prune(&self, now: Duration) {
         let oldest = number(now.saturating_sub(KEPT));
-        for mailbox in entries(&self.directory) {
+        for mailbox in entries(&self.directory).unwrap_or_default() {
             clear(&mailbox.join(READ), oldest);
             clear(&mailbox, oldest);
         }
     }
 }
 
-impl Message {
-    /// About how many bytes an agent reads. Each line gets a mark in front.
-    fn size(&self) -> usize {
-        self.text.len() + 2 * self.text.lines().count() + 100
-    }
+/// How many bytes an agent reads of a text. Each line gets a mark in front.
+fn size(text: &str) -> usize {
+    text.len() + 2 * text.lines().count()
 }
 
 /// True when this sender has sent a lot lately.
@@ -241,7 +242,7 @@ fn place(mailbox: &Path, message: &Message) -> io::Result<()> {
 /// The messages in a directory, the oldest first.
 fn messages(directory: &Path) -> io::Result<Vec<Message>> {
     let mut messages = Vec::new();
-    for (_, path) in files(directory) {
+    for (_, path) in files(directory)? {
         match fs::read(&path) {
             // One that another version of ork wrote must not hold up the rest.
             Ok(text) => messages.extend(serde_json::from_slice::<Message>(&text)),
@@ -255,26 +256,30 @@ fn messages(directory: &Path) -> io::Result<Vec<Message>> {
 
 /// The files of the messages in a directory with their numbers, the oldest first. Others are about to
 /// become one.
-fn files(directory: &Path) -> Vec<(u64, PathBuf)> {
+fn files(directory: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
     let number = |path: PathBuf| {
         let id = path.file_name()?.to_str()?.strip_suffix(".json")?;
         Some((u64::from_str_radix(id, 16).ok()?, path))
     };
-    let mut files: Vec<_> = entries(directory).into_iter().filter_map(number).collect();
+    let mut files: Vec<_> = entries(directory)?.into_iter().filter_map(number).collect();
     files.sort();
-    files
+    Ok(files)
 }
 
 /// Removes the messages before this number, and the directory if nothing is left in it.
 fn clear(directory: &Path, oldest: u64) {
-    for (_, path) in files(directory).iter().filter(|(id, _)| *id < oldest) {
+    let files = files(directory).unwrap_or_default();
+    for (_, path) in files.iter().filter(|(id, _)| *id < oldest) {
         let _ = fs::remove_file(path);
     }
     let _ = fs::remove_dir(directory);
 }
 
 /// What is in a directory, if there is one.
-fn entries(directory: &Path) -> Vec<PathBuf> {
-    let entries = fs::read_dir(directory).into_iter().flatten().flatten();
-    entries.map(|entry| entry.path()).collect()
+fn entries(directory: &Path) -> io::Result<Vec<PathBuf>> {
+    match fs::read_dir(directory) {
+        Ok(entries) => entries.map(|entry| Ok(entry?.path())).collect(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(ork_home::at(directory, &error)),
+    }
 }

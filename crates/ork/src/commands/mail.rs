@@ -27,6 +27,10 @@ const WAKING: Duration = Duration::from_secs(3);
 /// How long a hook wakes others before it lets its own agent go on.
 const FAVOUR: Duration = Duration::from_millis(500);
 
+/// How many seconds after a message hooks still try to wake its recipient. The machine may be busy, but
+/// each try can hold up another agent.
+const TRIED: u64 = 60;
+
 /// What a session does with its mail.
 pub(crate) struct Desk<'a> {
     sessions: Sessions,
@@ -156,7 +160,7 @@ impl<'a> Desk<'a> {
         let reason = match session.state {
             _ if is_quiet => "quiet messages start no turn",
             _ if message.is_quiet => "it has got many from you in the last minutes",
-            State::Working if session.is_asking() => return Outcome::Asking,
+            State::Working | State::Idle if session.is_asking() => return Outcome::Asking,
             State::Working => return Outcome::Working,
             State::Interrupted => "its user has interrupted it",
             State::Idle => return self.notify(session, message),
@@ -256,16 +260,22 @@ impl<'a> Desk<'a> {
 /// sandbox of its agent, and reads the mail of its own session anyway.
 pub(crate) fn catch_up(home: &Home, own: &str, environment: &Environment) {
     let start = Instant::now();
-    let sessions = Sessions::new(home.root());
-    for (mailbox, message) in Mail::new(home.root()).take_over() {
-        let open = sessions.open(environment::now().as_secs());
-        let mut open = open.unwrap_or_default().into_iter();
+    let (sessions, mail) = (Sessions::new(home.root()), Mail::new(home.root()));
+    for (mailbox, message) in mail.take_over() {
+        let now = environment::now().as_secs();
+        let mut open = sessions.open(now).unwrap_or_default().into_iter();
         let is_meant = |it: &Session| it.key() == mailbox && it.key() != own;
-        let recipient = open.find(|it| is_meant(it) && it.state == State::Idle);
-        let has_failed =
-            recipient.is_some_and(|it| tell(&it, &message, &sessions, environment).is_err());
-        // The next hook goes on with what is left.
-        if has_failed || start.elapsed() > FAVOUR {
+        let is_free = |it: &Session| it.state == State::Idle && !it.is_asking();
+        let recipient = open.find(|it| is_meant(it) && is_free(it));
+        let told = recipient.map(|it| tell(&it, &message, &sessions, environment));
+        // The next hook goes on with what is left, and with this one if it may work then.
+        if let Some(Err(error)) = told {
+            if !error.is_final() && now.saturating_sub(message.sent) < TRIED {
+                let _ = mail.leave(&mailbox, &message.id);
+            }
+            break;
+        }
+        if start.elapsed() > FAVOUR {
             break;
         }
     }
@@ -345,8 +355,8 @@ impl fmt::Display for Receipt {
             }
             Outcome::Later(reason) => write!(
                 formatter,
-                "was idle, and this command could not wake it: {reason}. A hook tries again in a \
-                 moment. If that fails too, it reads this with its next prompt"
+                "was idle, and this command could not wake it: {reason}. Hooks try again for a \
+                 minute. If that fails too, it reads this with its next prompt"
             ),
             Outcome::Waiting(reason) => {
                 write!(

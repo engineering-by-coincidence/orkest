@@ -276,6 +276,12 @@ fn a_call_that_was_cancelled_takes_no_message() {
     assert!(text.contains("\n> Here.\n"), "{text}");
     // Nobody waits for its answer, so the next one is for another request.
     client.request("ping", &Value::Null);
+
+    // One that has its id later is not cancelled.
+    agent(&sandbox, other, OTHER, &["mail", "send", &own, "Again."]).run();
+    client.asked = waiting - 1;
+    let text = client.call(OWN, "mail_read", &json!({})).unwrap();
+    assert!(text.contains("\n> Again.\n"), "{text}");
 }
 
 #[test]
