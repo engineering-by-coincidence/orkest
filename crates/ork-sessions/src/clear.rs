@@ -5,7 +5,9 @@ use std::{fs, io};
 
 use ork_home::replace;
 
-use crate::{CLEAR, FOCUS, Session, Sessions, Sighting, State, is_open, read, remove};
+use crate::{
+    CLEAR, FOCUS, Gone, Session, Sessions, Sighting, State, UNLABELED, is_open, read, remove,
+};
 
 /// Seconds after /clear during which a session that has ended still waits for the one that takes
 /// its place, so that mail sent in between finds it.
@@ -86,22 +88,32 @@ impl Sessions {
         if let Some(note) = self.take_note(old) {
             let _ = self.set_note(new, Some(&note));
         }
-        self.end(&old.harness, &old.id)
+        self.end(&old.harness, &old.id).map(|_| ())
     }
 
     /// Forgets any cleared session of a Claude Code process that has moved on without taking it over.
-    pub(crate) fn drop_cleared_in_process(&self, harness: &str, id: &str, process: u32) {
+    pub(crate) fn drop_cleared_in_process(
+        &self,
+        harness: &str,
+        id: &str,
+        process: u32,
+    ) -> Vec<Gone> {
         if harness != "claude-code" {
-            return;
+            return Vec::new();
         }
+        let mut dropped = Vec::new();
         for file in self.files(CLEAR).unwrap_or_default() {
-            let session = read(&file.with_extension(crate::SESSION));
-            if let Some(old) =
-                session.filter(|it| it.harness == harness && it.process == process && it.id != id)
-            {
-                let _ = self.end(&old.harness, &old.id);
+            let Some(old) = read(&file.with_extension(crate::SESSION))
+                .filter(|it| it.harness == harness && it.process == process && it.id != id)
+            else {
+                continue;
+            };
+            let unlabel = fs::File::create_new(file.with_extension(UNLABELED)).is_ok();
+            if let Ok(Some(session)) = self.end(&old.harness, &old.id) {
+                dropped.push(Gone { session, unlabel });
             }
         }
+        dropped
     }
 }
 

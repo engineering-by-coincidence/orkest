@@ -1,7 +1,7 @@
 //! Nested turns, resumed terminals, missing variables, hung cores, quota renewal, and workers.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::core::StandInCore;
 use super::{ID, send_in};
-use crate::harness::{agent, event, name, prompt, send, stop};
+use crate::harness::{agent, agy_event, event, name, prompt, send, stop};
 use crate::quota::{change_saved, claude, codex, read as read_quota};
 use crate::support::{Sandbox, wait_until};
 use crate::worker::{install, print, wait_for_words};
@@ -324,4 +324,126 @@ fn a_worker_goes_on_silently_when_the_herdr_socket_fails() {
         .run();
     assert_eq!((broken.code, broken.stdout.as_str()), (Some(0), "ANSWER\n"));
     assert!(!broken.stderr.contains("missing.sock"), "{}", broken.stderr);
+}
+
+#[test]
+fn killed_sessions_lose_labels_once_within_budget_and_status_skips_socket_when_none_are_gone() {
+    let sandbox = Sandbox::new();
+    let core = StandInCore::start(&sandbox);
+    for address in ["t1", "t2", "t3"] {
+        core.add_own_terminal(address, Path::new("/"));
+    }
+    core.set_label("t3", "user.tag", "keep");
+
+    // Open `live` on t1, and two Antigravity sessions on t2 and t3 whose locks will drop.
+    send_in(
+        &sandbox,
+        &core,
+        "t1",
+        "claude-code",
+        &prompt("claude-code", "live", "/"),
+    );
+    let locks = sandbox.user_home().join(".gemini/antigravity-cli/presence");
+    fs::create_dir_all(&locks).unwrap();
+    let lock_one = File::create(locks.join("dead-1.lock")).unwrap();
+    let lock_two = File::create(locks.join("dead-2.lock")).unwrap();
+    lock_one.lock().unwrap();
+    lock_two.lock().unwrap();
+    send_in(
+        &sandbox,
+        &core,
+        "t2",
+        "antigravity",
+        &agy_event("PreInvocation", "dead-1", "dead-1"),
+    );
+    send_in(
+        &sandbox,
+        &core,
+        "t3",
+        "antigravity",
+        &agy_event("PreInvocation", "dead-2", "dead-2"),
+    );
+
+    // While nobody is gone, `ork status --json` in Herdr makes zero socket connections.
+    core.clear_calls();
+    let status = core
+        .attach(sandbox.prepare(&["status", "--json"]), "t1")
+        .run();
+    assert_eq!(status.code, Some(0));
+    assert_eq!(core.calls(), [] as [(String, Value); 0]);
+
+    // Both Antigravity sessions die without `SessionEnd`. Running outside Herdr neither touches the
+    // socket nor spends the one Herdr cleanup attempt.
+    drop((lock_one, lock_two));
+    assert_eq!(sandbox.ork(&["status", "--json"]).code, Some(0));
+    assert_eq!(core.calls(), [] as [(String, Value); 0]);
+
+    // Running in Herdr clears both surviving terminals in one `terminal.list`, leaving `live` alone.
+    let status = core
+        .attach(sandbox.prepare(&["status", "--json"]), "t1")
+        .run();
+    assert_eq!(status.code, Some(0));
+    assert_eq!(core.labels("t1").get("ork.session").unwrap(), "live");
+    assert_eq!(core.labels("t2"), BTreeMap::new());
+    assert_eq!(
+        core.labels("t3"),
+        BTreeMap::from([("user.tag".into(), "keep".into())])
+    );
+    let list_calls = core
+        .calls()
+        .into_iter()
+        .filter(|(method, _)| method == "terminal.list")
+        .count();
+    assert_eq!(list_calls, 1);
+
+    // At most one attempt for each: a second `status --json` makes zero socket calls, and pruning
+    // later when a new session starts does not try `dead-1` again either.
+    core.set_label("t2", "ork.session", "dead-1");
+    core.clear_calls();
+    assert_eq!(
+        core.attach(sandbox.prepare(&["status", "--json"]), "t1")
+            .run()
+            .code,
+        Some(0)
+    );
+    assert_eq!(core.calls(), [] as [(String, Value); 0]);
+    send_in(
+        &sandbox,
+        &core,
+        "t1",
+        "claude-code",
+        &prompt("claude-code", "after", "/"),
+    );
+    assert_eq!(core.labels("t2").get("ork.session").unwrap(), "dead-1");
+}
+
+#[test]
+fn many_killed_sessions_share_one_silent_core_budget() {
+    let sandbox = Sandbox::new();
+    let locks = sandbox.user_home().join(".gemini/antigravity-cli/presence");
+    fs::create_dir_all(&locks).unwrap();
+    let silent = StandInCore::silent(&sandbox);
+    let mut guards = Vec::new();
+    for index in 0..6 {
+        let id = format!("hung-{index}");
+        let file = File::create(locks.join(format!("{id}.lock"))).unwrap();
+        file.lock().unwrap();
+        send(
+            &sandbox,
+            "antigravity",
+            &agy_event("PreInvocation", &id, &id),
+        );
+        guards.push(file);
+    }
+    drop(guards);
+    let started = Instant::now();
+    let run = silent
+        .attach(sandbox.prepare(&["status", "--json"]), "t1")
+        .run();
+    assert_eq!(run.code, Some(0));
+    assert!(
+        started.elapsed() < Duration::from_millis(1200),
+        "status took {:?}",
+        started.elapsed()
+    );
 }

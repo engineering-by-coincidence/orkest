@@ -180,6 +180,8 @@ sandbox: with that mode set, one could write to a directory that a command could
   because nothing would end it when the user refuses.
 - **Only an idle session is woken.** One that works gets its mail from a hook, and a text in its queue
   would start another turn for nothing.
+- **At `SessionStart` with `source` `compact`,** `ork` repeats what `ork` is for and changes nothing
+  about the session.
 - **Texts for an agent name the tools, not the commands.** A command in the sandbox may not write the
   files of `ork`.
 - `ork setup` reports a Codex hook that is installed but not trusted. It looks installed and does

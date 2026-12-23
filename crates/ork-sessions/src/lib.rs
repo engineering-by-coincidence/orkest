@@ -7,6 +7,7 @@
 mod agents;
 mod clear;
 mod focus;
+mod gone;
 mod life;
 mod name;
 mod note;
@@ -17,11 +18,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use ork_home::{at, beside, create_private, replace};
+use ork_home::{at, create_private, replace};
 use serde::{Deserialize, Serialize};
 
 pub use crate::agents::{Agent, SubAgent, SubAgents};
 pub use crate::focus::{FocusError, caption};
+pub use crate::gone::Gone;
 use crate::place::Place;
 
 /// Seconds after which a session that nothing was heard of is dropped. Its next event brings it
@@ -34,7 +36,8 @@ pub(crate) const FOCUS: &str = "focus";
 pub(crate) const ROUTE: &str = "route";
 pub(crate) const NOTE: &str = "note";
 pub(crate) const CLEAR: &str = "clear";
-const KINDS: [&str; 5] = [SESSION, FOCUS, ROUTE, NOTE, CLEAR];
+pub(crate) const UNLABELED: &str = "unlabeled";
+const KINDS: [&str; 6] = [SESSION, FOCUS, ROUTE, NOTE, CLEAR, UNLABELED];
 
 /// The root of the worktree around a directory, by its real path. Outside of a repository, the
 /// directory itself.
@@ -158,10 +161,12 @@ pub struct Recorded {
     pub is_new: bool,
     /// True when its agent begins to work for the first time since the session was opened.
     pub has_started: bool,
-    /// The key of the session that this one has taken over, if it did.
-    pub replaced: Option<String>,
+    /// The session that this one has taken over, if it did.
+    pub replaced: Option<Session>,
     /// True when the session on file changed.
     pub changed: bool,
+    /// Closed or killed sessions whose files were removed while recording this one.
+    pub gone: Vec<Gone>,
 }
 
 impl Sessions {
@@ -176,10 +181,11 @@ impl Sessions {
         let path = self.path(seen.harness, seen.id);
         // What a session left behind that was killed says nothing about the one that resumes it.
         let before = read(&path).filter(|before| is_open(&path, before, now));
+        let mut gone = Vec::new();
         let predecessor = if before.is_none() && seen.is_clear {
             self.predecessor(&seen, now)?
         } else {
-            self.drop_cleared_in_process(seen.harness, seen.id, seen.process);
+            gone = self.drop_cleared_in_process(seen.harness, seen.id, seen.process);
             None
         };
         let prior = before.as_ref().or(predecessor.as_ref());
@@ -224,19 +230,20 @@ impl Sessions {
             // A harness that stops using its lock must not make its sessions look closed.
             lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
         };
-        let _ = remove(&path.with_extension(CLEAR));
+        clear_markers(&path, before.is_none());
         let changed = before.as_ref() != Some(&session);
         if changed {
             create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
             if before.is_none() {
-                self.prune(now);
+                gone.extend(self.prune(now));
             }
             replace(&path, &serde_json::to_vec(&session)?)?;
         }
-        let replaced = match &predecessor {
+        let replaced = match predecessor {
             Some(old) => {
-                self.finish_take_over(old, &session)?;
-                Some(old.key())
+                self.finish_take_over(&old, &session)?;
+                gone.retain(|it| it.session.key() != old.key());
+                Some(old)
             }
             None => None,
         };
@@ -246,6 +253,7 @@ impl Sessions {
             has_started,
             replaced,
             changed,
+            gone,
         })
     }
 
@@ -312,13 +320,6 @@ impl Sessions {
         session.is_some_and(|session| session.process != process)
     }
 
-    /// Forgets a session that has ended.
-    pub fn end(&self, harness: &str, id: &str) -> io::Result<()> {
-        let path = self.path(harness, id);
-        let mut files = KINDS.iter().map(|kind| path.with_extension(kind));
-        files.try_for_each(|file| remove(&file))
-    }
-
     /// Sets what a session is doing, in one line, and returns that. An empty text takes it away.
     pub fn set_focus(&self, session: &Session, text: &str) -> Result<String, FocusError> {
         let text = focus::line(text)?;
@@ -360,28 +361,6 @@ impl Sessions {
         let sessions = self.open(now)?.into_iter();
         let its = sessions.filter(|it| it.harness == harness && it.process == process);
         Ok(its.max_by_key(|session| session.started))
-    }
-
-    /// Removes what the sessions left behind that could not say goodbye.
-    fn prune(&self, now: u64) {
-        let is_gone = |path: &&PathBuf| open(path, now).is_none();
-        let sessions = self.files(SESSION).unwrap_or_default();
-        for path in sessions.iter().filter(is_gone) {
-            // Its session may be opened again in this moment, and the file is a new one then. Under a
-            // name of its own nobody else replaces it, so what is in it now is certain.
-            let aside = beside(path);
-            let _ = fs::rename(path, &aside);
-            if open(&aside, now).is_some() {
-                let _ = fs::hard_link(&aside, path);
-            }
-            let _ = fs::remove_file(aside);
-        }
-        let others = [FOCUS, ROUTE, NOTE, CLEAR].map(|kind| self.files(kind).unwrap_or_default());
-        for path in others.concat() {
-            if !path.with_extension(SESSION).exists() {
-                let _ = fs::remove_file(path);
-            }
-        }
     }
 
     /// The files of one kind.
@@ -496,5 +475,12 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(path, &error)),
         _ => Ok(()),
+    }
+}
+
+fn clear_markers(path: &Path, reset_unlabeled: bool) {
+    let _ = remove(&path.with_extension(CLEAR));
+    if reset_unlabeled {
+        let _ = remove(&path.with_extension(UNLABELED));
     }
 }

@@ -13,9 +13,11 @@ ground-up rewrite as a single Rust binary. It does six jobs, for Claude Code, Co
   what they are doing. Hooks report all but the last, which an agent sets with `ork2 focus '...'`. A
   session that starts in a worktree where others are open is told so. It keeps its name after `/clear`,
   and in Claude Code the name is also the title of the session.
-- **Mail.** `ork2 mail send <name> '...'` sends a message to another session, whatever its harness, and
-  `ork2 mail send project '...'` to every other one in the project. Hooks hand it over
-  while the other agent works. An idle session is woken, and the sender is told what came of it.
+- **Mail.** `ork2 mail send <name> '...'` (or `--to <id>`) sends a message to another session, whatever
+  its harness, and `ork2 mail send project '...'` to every other one in the project. A host application
+  outside of any session can send one to a session too, on behalf of the user. Hooks hand it over while
+  the other agent works. An idle session is woken, the sender is told what came of it, and an open
+  sender hears when a recipient ends without having read its direct message.
 - **Delegation.** `ork2 run --harness codex --model <model> '...'` hands a task to another model, which
   works in this directory by itself. `ork2 consult` does the same with a question: there the model can
   read, but change nothing, and only `ork2 consult --web` lets it look things up on the web. Both go
@@ -32,7 +34,8 @@ ground-up rewrite as a single Rust binary. It does six jobs, for Claude Code, Co
   doing.
 
 Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
-commands.
+commands. Hooks and the server tell each session what `ork2` is for at its first prompt and after
+compaction, so nothing has to be added to project instruction files.
 
 ## Install
 

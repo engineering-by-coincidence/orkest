@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 use std::{fs, io, thread};
 
-use super::{ATTEMPTS, KEPT, Letter, Mail, MailError, write_in};
+use super::{ATTEMPTS, KEPT, Letter, Mail, MailError, ORK, USER, write_in};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -81,9 +81,10 @@ fn sending_while_empty_mailboxes_are_cleared_loses_no_message() {
     let mail = Mail::new(&home.0);
     let letter = Letter {
         from: "sender",
-        harness: "codex",
+        harness: Some("codex"),
         text: "hello",
         is_quiet: false,
+        to_project: false,
     };
     race(
         || mail.prune(KEPT * 2),
@@ -119,9 +120,10 @@ fn reading_while_empty_directories_are_cleared_succeeds() {
     let mail = Mail::new(&home.0);
     let letter = Letter {
         from: "sender",
-        harness: "codex",
+        harness: Some("codex"),
         text: "hello",
         is_quiet: true,
+        to_project: false,
     };
     race(
         || mail.prune(KEPT * 2),
@@ -176,10 +178,78 @@ fn clear_errors_are_retried_and_an_error_that_stays_is_reported() {
     symlink("/dev/fd", home.0.join("mail/to")).unwrap();
     let letter = Letter {
         from: "sender",
-        harness: "codex",
+        harness: Some("codex"),
         text: "hello",
         is_quiet: false,
+        to_project: false,
     };
     let failed = Mail::new(&home.0).send("to", letter, Duration::from_secs(1));
     assert!(matches!(failed, Err(MailError::Store(_))), "{failed:?}");
+}
+
+#[test]
+fn unreported_direct_messages_are_claimed_at_most_once_across_threads() {
+    let home = Directory::new();
+    let mail = Mail::new(&home.0);
+    let now = Duration::from_secs(10);
+    let send = |from: &str, harness: Option<&str>, text: &str, to_project: bool| {
+        let letter = Letter {
+            from,
+            harness,
+            text,
+            is_quiet: false,
+            to_project,
+        };
+        mail.send("ended", letter, now).unwrap()
+    };
+    let direct_a = send("sender-a", Some("codex"), "first", false);
+    let direct_b = send("sender-a", Some("codex"), "second", false);
+    send("closed-sender", Some("codex"), "closed", false);
+    send("sender-a", Some("codex"), "broadcast", true);
+    send(USER, None, "from user", false);
+    send(ORK, None, "from ork", false);
+
+    let claimed = thread::scope(|scope| {
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                scope.spawn(|| {
+                    mail.claim_unreported("ended", |from| from == "sender-a")
+                        .unwrap()
+                })
+            })
+            .collect();
+        let mut all = Vec::new();
+        for handle in handles {
+            all.extend(handle.join().unwrap());
+        }
+        all
+    });
+    let ids: Vec<_> = claimed.iter().map(|it| it.id.as_str()).collect();
+    assert_eq!(ids, [direct_a.id.as_str(), direct_b.id.as_str()]);
+    assert_eq!(mail.unread("ended").unwrap().len(), 6);
+
+    // Pruning after `KEPT` removes expired `reported/` markers and empty mailboxes too.
+    mail.prune(now + KEPT + Duration::from_secs(1));
+    assert!(!home.0.join("mail/ended").exists());
+}
+
+#[test]
+fn hand_over_preserves_both_messages_even_when_ids_collide_in_the_same_millisecond() {
+    let home = Directory::new();
+    let mail = Mail::new(&home.0);
+    let same_ms = Duration::from_millis(5_000);
+    let letter = |text| Letter {
+        from: "sender",
+        harness: Some("codex"),
+        text,
+        is_quiet: false,
+        to_project: false,
+    };
+    mail.send("old", letter("written to old"), same_ms).unwrap();
+    mail.send("new", letter("written to new"), same_ms).unwrap();
+    mail.hand_over("old", "new").unwrap();
+    let unread = mail.unread("new").unwrap();
+    let texts: Vec<_> = unread.iter().map(|it| it.text.as_str()).collect();
+    assert_eq!(texts, ["written to new", "written to old"]);
+    assert!(!home.0.join("mail/old").exists());
 }

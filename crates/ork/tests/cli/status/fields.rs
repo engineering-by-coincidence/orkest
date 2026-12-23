@@ -1,6 +1,6 @@
 //! Session `account` and worktree `branch` fields in `ork status --json`.
 
-use std::fs;
+use std::fs::{self, File};
 
 use serde_json::{Value, json};
 
@@ -121,4 +121,40 @@ fn status_json_reads_the_checked_out_branch_live_without_git() {
     assert_eq!(session(&solo)["branch"], Value::Null);
     let text = solo.ork(&["status"]).stdout;
     assert!(!text.contains("null"), "{text}");
+}
+
+#[test]
+fn herdr_unlabel_attempt_is_saved_for_a_herdr_terminal_and_cleaned_up_on_prune() {
+    let sandbox = Sandbox::new();
+    let locks = sandbox.user_home().join(".gemini/antigravity-cli/presence");
+    fs::create_dir_all(&locks).unwrap();
+    let lock = File::create(locks.join("gone-1.lock")).unwrap();
+    lock.lock().unwrap();
+    send(
+        &sandbox,
+        "antigravity",
+        &agy_event("PreInvocation", "gone-1", "gone-1"),
+    );
+    drop(lock);
+
+    let marker = sandbox.ork_home().join("sessions").join(format!(
+        "{}.unlabeled",
+        ork_sessions::key("antigravity", "gone-1")
+    ));
+    // Outside Herdr, looking does not claim the Herdr cleanup attempt.
+    assert_eq!(sandbox.ork(&["status", "--json"]).code, Some(0));
+    assert!(!marker.exists());
+
+    // Inside a Herdr terminal, the first check claims the single attempt, even if the socket fails.
+    let in_herdr = sandbox
+        .prepare(&["status", "--json"])
+        .env("HC_TERMINAL_ID", "t1")
+        .env("HC_TERMINAL_SOCKET", sandbox.path("missing.sock"))
+        .run();
+    assert_eq!(in_herdr.code, Some(0));
+    assert!(marker.exists());
+
+    // Starting the next session prunes both the dead session file and its marker.
+    send(&sandbox, "codex", &prompt("codex", "next", "/"));
+    assert!(!marker.exists());
 }

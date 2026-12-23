@@ -8,13 +8,20 @@ mod error;
 #[cfg(test)]
 mod tests;
 
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
 pub use crate::error::MailError;
+
+/// The sender of a message from outside of any session. No session can have this name.
+pub const USER: &str = "user";
+
+/// The sender of a notice from ork itself. No session can have this name.
+pub const ORK: &str = "ork";
 
 /// How long a message is kept, whether it was read or not.
 const KEPT: Duration = Duration::from_hours(7 * 24);
@@ -40,6 +47,10 @@ const ATTEMPTS: usize = 64;
 /// The messages that were read, inside a mailbox.
 const READ: &str = "read";
 
+/// Inside a mailbox: the unread direct messages whose sender was already told that the recipient
+/// ended.
+const REPORTED: &str = "reported";
+
 /// Beside the mailboxes: the messages of which their recipients do not know yet. Each is an empty file
 /// that is called after the mailbox and the message.
 const UNTOLD: &str = "untold";
@@ -49,14 +60,17 @@ pub struct Mail {
     directory: PathBuf,
 }
 
-/// What a session sends.
+/// What a session, the user, or ork sends.
 #[derive(Clone, Copy)]
 pub struct Letter<'a> {
-    /// The name and the harness of the session that sends it.
+    /// The name of the session that sends it, or [USER] or [ORK].
     pub from: &'a str,
-    pub harness: &'a str,
+    /// The harness of that session, when a session sends it.
+    pub harness: Option<&'a str>,
     pub text: &'a str,
     pub is_quiet: bool,
+    /// True when it goes to every other session of a project rather than one recipient alone.
+    pub to_project: bool,
 }
 
 /// A message in a mailbox.
@@ -64,12 +78,15 @@ pub struct Letter<'a> {
 pub struct Message {
     pub id: String,
     pub from: String,
-    pub harness: String,
+    pub harness: Option<String>,
     pub text: String,
     /// When it was sent, in seconds since 1970.
     pub sent: u64,
     /// True when it starts no turn and keeps none going.
     pub is_quiet: bool,
+    /// True when it was sent to a whole project rather than one session alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_project: bool,
 }
 
 impl Mail {
@@ -102,10 +119,11 @@ impl Mail {
             let message = Message {
                 id: format!("{number:x}"),
                 from: letter.from.to_owned(),
-                harness: letter.harness.to_owned(),
+                harness: letter.harness.map(str::to_owned),
                 text: text.clone(),
                 sent: now.as_secs(),
                 is_quiet,
+                to_project: letter.to_project,
             };
             if place(&mailbox, &message)? {
                 return Ok(message);
@@ -184,7 +202,8 @@ impl Mail {
         }
         let (from_dir, to_dir) = (self.directory.join(from), self.directory.join(to));
         move_messages(&from_dir.join(READ), &to_dir.join(READ))?;
-        move_messages(&from_dir, &to_dir)?;
+        move_messages(&from_dir.join(REPORTED), &to_dir.join(REPORTED))?;
+        move_unread(&from_dir, &to_dir)?;
         let untold = self.directory.join(UNTOLD);
         let prefix = format!("{from}.");
         for path in entries(&untold)? {
@@ -195,6 +214,26 @@ impl Mail {
             move_one(&path, &untold.join(format!("{to}.{id}")))?;
         }
         Ok(())
+    }
+
+    /// Claims the unread messages to this session alone whose sender is open and has not been told
+    /// that this session ended. Each message is claimed at most once across processes.
+    pub fn claim_unreported(
+        &self,
+        mailbox: &str,
+        is_open_sender: impl Fn(&str) -> bool,
+    ) -> io::Result<Vec<Message>> {
+        let reported = self.directory.join(mailbox).join(REPORTED);
+        let wants = |message: &Message| {
+            !message.to_project
+                && !matches!(message.from.as_str(), USER | ORK)
+                && !reported.join(file(&message.id)).exists()
+                && is_open_sender(&message.from)
+        };
+        if !self.unread(mailbox)?.iter().any(wants) {
+            return Ok(Vec::new());
+        }
+        write_in(&reported, || claim_in(self, mailbox, &reported, wants))
     }
 
     /// Moves a message to those that were read. False when it was not there.
@@ -218,8 +257,36 @@ impl Mail {
         let oldest = number(now.saturating_sub(KEPT));
         for mailbox in entries(&self.directory).unwrap_or_default() {
             clear(&mailbox.join(READ), oldest);
+            clear(&mailbox.join(REPORTED), oldest);
             clear(&mailbox, oldest);
         }
+    }
+}
+
+fn claim_in(
+    mail: &Mail,
+    mailbox: &str,
+    reported: &Path,
+    wants: impl Fn(&Message) -> bool,
+) -> io::Result<Vec<Message>> {
+    let lock = File::open(reported);
+    if let Ok(ref directory) = lock {
+        let _ = directory.lock();
+    }
+    let mut claimed = Vec::new();
+    for message in mail.unread(mailbox)?.into_iter().filter(wants) {
+        if claim_file(&reported.join(file(&message.id)))? {
+            claimed.push(message);
+        }
+    }
+    Ok(claimed)
+}
+
+fn claim_file(path: &Path) -> io::Result<bool> {
+    match File::create_new(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -336,15 +403,58 @@ fn move_messages(from: &Path, to: &Path) -> io::Result<()> {
     if files.is_empty() {
         return Ok(());
     }
-    ork_home::create_private(to)?;
-    for (_, path) in files {
-        let Some(name) = path.file_name() else {
-            continue;
-        };
-        move_one(&path, &to.join(name))?;
-    }
+    write_in(to, || {
+        for (_, path) in &files {
+            if let Some(name) = path.file_name() {
+                move_one(path, &to.join(name))?;
+            }
+        }
+        Ok(())
+    })?;
     let _ = fs::remove_dir(from);
     Ok(())
+}
+
+/// Moves unread messages into another mailbox without overwriting any message already there.
+fn move_unread(from: &Path, to: &Path) -> io::Result<()> {
+    let files = files(from)?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    write_in(to, || {
+        for (number, path) in &files {
+            move_one_unread(*number, path, to)?;
+        }
+        Ok(())
+    })?;
+    let _ = fs::remove_dir(from);
+    Ok(())
+}
+
+fn move_one_unread(mut number: u64, path: &Path, to: &Path) -> io::Result<()> {
+    let Some(name) = path.file_name() else {
+        return Ok(());
+    };
+    if !to.join(name).exists() && !to.join(READ).join(name).exists() {
+        return move_one(path, &to.join(name));
+    }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let Ok(mut message) = serde_json::from_slice::<Message>(&bytes) else {
+        let _ = fs::remove_file(path);
+        return Ok(());
+    };
+    loop {
+        number = number.saturating_add(1);
+        message.id = format!("{number:x}");
+        if place(to, &message)? {
+            let _ = fs::remove_file(path);
+            return Ok(());
+        }
+    }
 }
 
 fn move_one(from: &Path, to: &Path) -> io::Result<()> {

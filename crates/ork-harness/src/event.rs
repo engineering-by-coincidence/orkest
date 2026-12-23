@@ -67,6 +67,8 @@ pub enum Phase {
         is_clear: bool,
         needs_title: bool,
     },
+    /// The harness has compacted the conversation in the middle of a session.
+    Compacted,
     /// The agent is about to read a prompt, or what came of its last step.
     Prompt,
     /// The agent has asked its user something, and waits for the answer.
@@ -260,10 +262,16 @@ impl Harness {
     fn phase(self, name: &str, event: &Value) -> Option<Phase> {
         let is_clear = |field| text(event, field) == Some("clear");
         match (self, name) {
-            // Claude Code also sends this when it has made room in the middle of its work.
+            // Claude Code and Codex send this when they have compacted the conversation in the middle
+            // of a session.
+            (Self::ClaudeCode | Self::Codex, START)
+                if text(event, "/source") == Some("compact") =>
+            {
+                Some(Phase::Compacted)
+            }
             (Self::ClaudeCode, START) => {
                 let needs_title = non_empty(event, "/session_title").is_none();
-                (text(event, "/source") != Some("compact")).then_some(Phase::Opened {
+                Some(Phase::Opened {
                     is_clear: is_clear("/source"),
                     needs_title,
                 })
@@ -398,8 +406,16 @@ fn non_empty<'a>(event: &'a Value, pointer: &str) -> Option<&'a str> {
 mod tests {
     use serde_json::json;
 
-    use super::{BEFORE_TOOL, Moment};
+    use super::{BEFORE_TOOL, Moment, Phase, START};
     use crate::Harness;
+
+    #[test]
+    fn compaction_is_a_phase_of_its_own_in_claude_code_and_codex() {
+        let compact = json!({ "source": "compact" });
+        for harness in [Harness::ClaudeCode, Harness::Codex] {
+            assert_eq!(harness.phase(START, &compact), Some(Phase::Compacted));
+        }
+    }
 
     #[test]
     fn every_event_that_calls_ork_means_something() {

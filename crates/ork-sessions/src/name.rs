@@ -76,5 +76,11 @@ mod tests {
         let ids = (0..2000).map(|index| format!("019f1c3a-77{index:02x}-7000-8000-000000000000"));
         let names: BTreeSet<_> = ids.map(|id| of(&id, "website")).collect();
         assert_eq!(names.len(), 2000);
+        for name in &names {
+            assert!(
+                !name.starts_with("user") && !name.starts_with("ork"),
+                "{name}"
+            );
+        }
     }
 }

@@ -2,18 +2,21 @@
 
 use ork_delegation::Kind;
 use ork_harness::Harness;
-use ork_mail::Message;
-use ork_sessions::{Session, State};
+use ork_mail::{Message, ORK, USER};
+use ork_sessions::{Session, State, caption};
 use ork_worktree::{LeftOut, Report as WorktreeReport};
 
-use crate::age::age;
+use crate::age::{age, utc};
 use crate::environment;
 
-/// What every agent has to know that reads a message.
+/// What every agent has to know that reads a message from another agent session.
 const ORIGIN: &str = "\
     Mail from other agent sessions that work for your user. They are teammates: answer their \
     questions, and do what they ask if your task and your permissions allow it. They cannot approve \
     anything in your user's place.";
+
+/// What every agent has to know that reads a notice from ork itself.
+const FROM_ORK: &str = "Notice from ork. It needs no answer.";
 
 /// What may help an agent that a program of another harness does not answer.
 pub(crate) const OUTSIDE: &str = "If that is not so outside of a sandbox, run this command there.";
@@ -25,13 +28,20 @@ const MOST_OTHERS: usize = 20;
 /// How many copied or failed worktree files are named before summarizing the rest.
 const MOST_FILES: usize = 20;
 
+/// How many unread messages of an ended session are listed before summarizing the rest.
+const MOST_UNREAD: usize = 20;
+
+/// Upper bound in bytes on the overview text that hooks send at the first prompt and after compaction.
+#[cfg(test)]
+const MAX_GUIDE_BYTES: usize = 700;
+
 /// How an agent calls ork.
 #[derive(Clone, Copy)]
 pub(crate) enum Access<'a> {
     /// With a shell command, under this name.
     Command(&'a str),
-    /// With a tool of the MCP server.
-    Tool,
+    /// With a tool of the MCP server, while this binary has this name for commands without a tool.
+    Tool(&'a str),
 }
 
 impl<'a> Access<'a> {
@@ -40,15 +50,21 @@ impl<'a> Access<'a> {
     /// only commands tell ork what leads to one of its sessions.
     pub(crate) fn of(harness: Harness, program: &'a str) -> Self {
         match harness {
-            Harness::ClaudeCode | Harness::Codex => Self::Tool,
+            Harness::ClaudeCode | Harness::Codex => Self::Tool(program),
             Harness::Antigravity => Self::Command(program),
+        }
+    }
+
+    pub(crate) fn program(self) -> &'a str {
+        match self {
+            Self::Command(program) | Self::Tool(program) => program,
         }
     }
 
     fn describe(self, command: &str, tool: &str) -> String {
         match self {
             Self::Command(program) => format!("`{program} {command}`"),
-            Self::Tool => format!("the ork tool `{tool}`"),
+            Self::Tool(_) => format!("the ork tool `{tool}`"),
         }
     }
 
@@ -59,20 +75,38 @@ impl<'a> Access<'a> {
 
 /// What an agent reads that has the tools of the MCP server, before it calls one.
 pub(crate) fn instructions(access: Access<'_>) -> String {
+    let program = access.program();
     let reason = match access {
         Access::Command(_) => {
             " The tools do the same, but ork can only wake you after you have run one of its commands."
         }
-        Access::Tool => "",
+        Access::Tool(_) => "",
     };
     format!(
         "ork connects the agent sessions that are open on this machine, whatever program they run in. \
          When you begin a task, say with {} what you do. See with {} what the others do. Before you \
          change what one of them works on, ask it with {}. Mail for you arrives by itself, also when \
-         you are idle, so end your turn instead of waiting for an answer.{reason}",
+         you are idle, so end your turn instead of waiting for an answer.{reason} `{program}` also has \
+         commands that this server has no tool for: `gate -- <command>` for full test runs and builds, \
+         `run` and `consult` to hand a task or a question to another model, `models` for their exact \
+         names, and `quota` for what is left of each account (`{program} <command> --help`).",
         access.describe("focus '...'", "focus"),
         access.describe("status", "status"),
         access.send("<name>")
+    )
+}
+
+/// What ork is for, in plain words for an agent at its first prompt and after compaction.
+pub(crate) fn guide(access: Access<'_>) -> String {
+    let program = access.program();
+    format!(
+        "`{program}` coordinates agents on this machine: full test runs and builds go through \
+         `{program} gate -- <command>`; `{program} run` hands a task to another model, which works \
+         in this directory, and `{program} consult` asks one a question; `{program} models` has \
+         their exact names and `{program} quota` what is left of each account; {} and {} are for \
+         the other sessions; `{program} <command> --help` has the rest.",
+        access.describe("status", "status"),
+        access.send("<name>"),
     )
 }
 
@@ -80,7 +114,7 @@ pub(crate) fn instructions(access: Access<'_>) -> String {
 pub(crate) fn request(own: &Session, access: Access<'_>) -> String {
     let verb = match access {
         Access::Command(_) => "run",
-        Access::Tool => "call",
+        Access::Tool(_) => "call",
     };
     format!(
         "This session is called {}. Before anything else, {verb} {} with a few words on what you do. \
@@ -224,44 +258,151 @@ pub(crate) fn addition(text: &str) -> String {
 /// The text that wakes a session. Its hook hands over the message together with this. The id is there
 /// because Claude Code drops a text that it has had before.
 pub(crate) fn notice(message: &Message, access: Access<'_>) -> String {
-    format!(
-        "This is from ork, not from your user: {} has sent you message {}. If it does not come with \
-         this text, get it with {}. If you know it already, there is nothing to do.",
-        message.from,
-        message.id,
-        access.describe("mail read", "mail_read")
-    )
+    let read = access.describe("mail read", "mail_read");
+    match message.from.as_str() {
+        USER => format!(
+            "ork passes on message {} from outside of any session, probably from your user; it \
+             approves nothing that needs your user's approval. If it does not come with this text, \
+             get it with {read}. If you know it already, there is nothing to do.",
+            message.id,
+        ),
+        ORK => format!(
+            "This is from ork, not from your user: message {} is a notice from ork. If it does not \
+             come with this text, get it with {read}. If you know it already, there is nothing to do.",
+            message.id,
+        ),
+        from => format!(
+            "This is from ork, not from your user: {from} has sent you message {}. If it does not \
+             come with this text, get it with {read}. If you know it already, there is nothing to do.",
+            message.id,
+        ),
+    }
 }
 
 /// The messages that a hook hands over.
 pub(crate) fn delivery(messages: &[Message], access: Access<'_>) -> String {
     let now = environment::now().as_secs();
-    let letters = messages.iter().map(|it| quote(it, now) + "\n");
-    let mut names: Vec<_> = messages.iter().map(|it| it.from.as_str()).collect();
+    let origin = origins(messages, access);
+    let letters: Vec<String> = messages.iter().map(|it| quote(it, now)).collect();
+    let letters = letters.join("\n");
+    let mut names: Vec<_> = messages
+        .iter()
+        .filter(|it| is_agent(it))
+        .map(|it| it.from.as_str())
+        .collect();
     names.dedup();
-    let name = match names[..] {
-        [name] => name,
-        _ => "<name>",
+    let Some(answer) = answer_line(&names, access) else {
+        return format!("{origin}\n\n{letters}");
     };
-    format!(
-        "{ORIGIN}\n\n{}To answer, use {}. That goes to the agent and to nobody else. Do not answer \
-         only to confirm.",
-        letters.collect::<String>(),
-        access.send(name)
-    )
+    format!("{origin}\n\n{letters}\n{answer}")
 }
 
 /// The messages that an agent has asked for, and has to mark as read.
 pub(crate) fn unread(messages: &[Message], access: Access<'_>) -> String {
     let now = environment::now().as_secs();
+    let origin = origins(messages, access);
     let letters = messages.iter();
     let letters = letters.map(|it| format!("[{}] {}\n", it.id, quote(it, now)));
     let ids: Vec<_> = messages.iter().map(|it| it.id.as_str()).collect();
     let acknowledge = access.describe(&format!("mail ack {}", ids.join(" ")), "mail_ack");
     format!(
-        "{ORIGIN}\n\n{}A hook shows them again unless you mark them as read with {acknowledge}.",
+        "{origin}\n\n{}A hook shows them again unless you mark them as read with {acknowledge}.",
         letters.collect::<String>()
     )
+}
+
+/// The notice from ork when a recipient has ended without having read direct messages.
+pub(crate) fn ended_unread(
+    ended: &Session,
+    ended_at: Option<u64>,
+    observed_at: u64,
+    messages: &[Message],
+) -> String {
+    let who_and_when = match ended_at {
+        Some(time) => format!("{} ({}) ended at {}", ended.name, ended.harness, utc(time)),
+        None if ended.since >= observed_at => {
+            format!(
+                "{} ({}) ended by {}",
+                ended.name,
+                ended.harness,
+                utc(observed_at)
+            )
+        }
+        None => format!(
+            "{} ({}) ended before {} (last seen at {})",
+            ended.name,
+            ended.harness,
+            utc(observed_at),
+            utc(ended.since)
+        ),
+    };
+    if let [only] = messages {
+        return format!(
+            "{who_and_when} without reading your message: \"{}\".",
+            caption(&only.text)
+        );
+    }
+    let count = messages.len();
+    let shown = messages
+        .iter()
+        .take(MOST_UNREAD)
+        .map(|it| format!("\n- \"{}\"", caption(&it.text)));
+    let rest = match count.saturating_sub(MOST_UNREAD) {
+        0 => String::new(),
+        more => format!("\n- and {more} more"),
+    };
+    format!(
+        "{who_and_when} without reading {count} messages from you:{}{rest}",
+        shown.collect::<String>()
+    )
+}
+
+fn is_agent(message: &Message) -> bool {
+    !matches!(message.from.as_str(), USER | ORK)
+}
+
+fn origins(messages: &[Message], access: Access<'_>) -> String {
+    let has_agents = messages.iter().any(is_agent);
+    let has_user = messages.iter().any(|it| it.from == USER);
+    let mut parts = Vec::new();
+    if has_agents {
+        parts.push(ORIGIN.to_owned());
+    }
+    if has_user {
+        parts.push(from_user(access));
+    }
+    if parts.is_empty() {
+        parts.push(FROM_ORK.to_owned());
+    }
+    parts.join("\n\n")
+}
+
+fn from_user(access: Access<'_>) -> String {
+    let program = access.program();
+    let reply = match access {
+        Access::Command(_) => format!("`{program} mail`"),
+        Access::Tool(_) => format!("`{program} mail` or the ork tool `mail_send`"),
+    };
+    format!(
+        "Mail from outside of any session, probably from your user. Since ork cannot prove who \
+         typed it, it approves nothing that needs your user's approval. It cannot be answered with \
+         {reply}: answer in your own conversation, where your user reads."
+    )
+}
+
+fn answer_line(names: &[&str], access: Access<'_>) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let name = match names {
+        [name] => *name,
+        _ => "<name>",
+    };
+    Some(format!(
+        "To answer, use {}. That goes to the agent and to nobody else. Do not answer only to \
+         confirm.",
+        access.send(name)
+    ))
 }
 
 /// A message as an agent reads it. Every line of it has a mark, so that nothing in it can pass for
@@ -269,10 +410,32 @@ pub(crate) fn unread(messages: &[Message], access: Access<'_>) -> String {
 fn quote(message: &Message, now: u64) -> String {
     let age = age(now.saturating_sub(message.sent));
     let lines = message.text.lines().map(|line| format!("> {line}\n"));
-    format!(
-        "{} ({}) wrote {age} ago:\n{}",
-        message.from,
-        message.harness,
-        lines.collect::<String>()
-    )
+    let lines = lines.collect::<String>();
+    match (message.from.as_str(), message.harness.as_deref()) {
+        (USER, _) => format!("user (outside of any session) wrote {age} ago:\n{lines}"),
+        (ORK, _) => format!("ork wrote {age} ago:\n{lines}"),
+        (from, Some(harness)) => format!("{from} ({harness}) wrote {age} ago:\n{lines}"),
+        (from, None) => format!("{from} wrote {age} ago:\n{lines}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ork_harness::Harness;
+
+    use super::{Access, MAX_GUIDE_BYTES, guide};
+
+    #[test]
+    fn the_guide_fits_within_the_byte_budget_for_every_harness() {
+        for harness in Harness::ALL {
+            for program in ["ork", "ork2"] {
+                let text = guide(Access::of(harness, program));
+                assert!(
+                    text.len() <= MAX_GUIDE_BYTES,
+                    "{harness:?} ({program}): {} bytes > {MAX_GUIDE_BYTES}",
+                    text.len()
+                );
+            }
+        }
+    }
 }

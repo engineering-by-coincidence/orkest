@@ -7,10 +7,18 @@ use ork_delegation::Record;
 use ork_herdr::{SessionLabels, WorkerTerminal};
 use ork_home::Home;
 use ork_quota::Quota;
-use ork_sessions::{Session, Sessions, State, caption};
+use ork_sessions::{Recorded, Session, Sessions, State, caption};
 
 use crate::commands::quota;
 use crate::environment::{self, Environment};
+
+/// What a hook wants synced and cleared in one Herdr interaction.
+pub(crate) struct Sync<'a> {
+    pub(crate) harness: &'a str,
+    pub(crate) id: &'a str,
+    pub(crate) replaced: Option<&'a str>,
+    pub(crate) gone: &'a [String],
+}
 
 /// Updates a session's Herdr labels from a hook, and starts a background quota refresh if due.
 pub(crate) fn sync_from_hook(
@@ -20,15 +28,110 @@ pub(crate) fn sync_from_hook(
     id: &str,
     environment: &Environment,
 ) {
+    sync_session(
+        home,
+        sessions,
+        &Sync {
+            harness,
+            id,
+            replaced: None,
+            gone: &[],
+        },
+        environment,
+    );
+}
+
+/// Updates a session's Herdr labels, clears any `gone` ids in the same connection, and starts a
+/// background quota refresh if due.
+pub(crate) fn sync_session(
+    home: &Home,
+    sessions: &Sessions,
+    sync: &Sync<'_>,
+    environment: &Environment,
+) {
     if environment.is_worker || environment.herdr.is_none() {
         return;
     }
     let now = environment::now().as_secs();
-    let Some(session) = sessions.get(harness, id, now) else {
+    let open = sessions.open(now).unwrap_or_default();
+    let gone: Vec<&str> = sync
+        .gone
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !open.iter().any(|other| other.id == *id))
+        .collect();
+    let Some(session) = sessions.get(sync.harness, sync.id, now) else {
+        clear_many(environment, &gone);
         return;
     };
-    if write_labels(home, sessions, &session, environment) {
+    if write_labels(home, &open, &session, sync.replaced, &gone, environment) {
         maybe_refresh_quota(home, &session, environment);
+    }
+}
+
+/// Syncs or refreshes Herdr after a command or tool step, clearing any `gone` ids in one call.
+pub(crate) fn after_step(
+    home: &Home,
+    sessions: &Sessions,
+    harness: &str,
+    id: &str,
+    state: (bool, &[String]),
+    environment: &Environment,
+) {
+    let (changed, gone) = state;
+    if changed {
+        sync_session(
+            home,
+            sessions,
+            &Sync {
+                harness,
+                id,
+                replaced: None,
+                gone,
+            },
+            environment,
+        );
+    } else {
+        clear_owned(environment, gone);
+        refresh_if_due(home, sessions, harness, id, environment);
+    }
+}
+
+/// Syncs a recorded session and clears any pruned or discovered gone ids in one Herdr interaction.
+pub(crate) fn sync_recorded(
+    recorded: &Recorded,
+    force: bool,
+    extra_gone: &[String],
+    home: &Home,
+    sessions: &Sessions,
+    environment: &Environment,
+) {
+    let mut gone: Vec<String> = recorded
+        .gone
+        .iter()
+        .filter(|it| it.unlabel)
+        .map(|it| it.session.id.clone())
+        .collect();
+    for id in extra_gone {
+        if !gone.contains(id) {
+            gone.push(id.clone());
+        }
+    }
+    let replaced = recorded.replaced.as_ref().map(|old| old.id.as_str());
+    if force || recorded.changed || replaced.is_some() {
+        sync_session(
+            home,
+            sessions,
+            &Sync {
+                harness: &recorded.session.harness,
+                id: &recorded.session.id,
+                replaced,
+                gone: &gone,
+            },
+            environment,
+        );
+    } else {
+        clear_owned(environment, &gone);
     }
 }
 
@@ -64,20 +167,28 @@ pub(crate) fn renew_label(
     session: &Session,
     environment: &Environment,
 ) {
-    if environment.is_worker {
+    if environment.is_worker || environment.herdr.is_none() {
         return;
     }
-    let _ = write_labels(home, sessions, session, environment);
+    let now = environment::now().as_secs();
+    let open = sessions.open(now).unwrap_or_default();
+    let _ = write_labels(home, &open, session, None, &[], environment);
 }
 
-/// Removes a session's labels from Herdr when the session ends.
-pub(crate) fn clear(environment: &Environment, id: &str) {
-    if environment.is_worker {
+/// Removes the labels of several gone sessions from Herdr in one interaction.
+pub(crate) fn clear_many(environment: &Environment, ids: &[&str]) {
+    if environment.is_worker || ids.is_empty() {
         return;
     }
     if let Some(context) = &environment.herdr {
-        ork_herdr::clear(context, id);
+        ork_herdr::clear_many(context, ids);
     }
+}
+
+/// Removes the labels of owned session id strings from Herdr in one interaction.
+pub(crate) fn clear_owned(environment: &Environment, ids: &[String]) {
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    clear_many(environment, &refs);
 }
 
 /// Opens a child terminal in Herdr following `record`, ignoring any failure.
@@ -120,8 +231,10 @@ pub(crate) fn spawn_worker(
 
 fn write_labels(
     home: &Home,
-    sessions: &Sessions,
+    open: &[Session],
     session: &Session,
+    replaced: Option<&str>,
+    gone: &[&str],
     environment: &Environment,
 ) -> bool {
     let Some(context) = &environment.herdr else {
@@ -130,10 +243,9 @@ fn write_labels(
     let quota = Quota::new(home.root())
         .cached_for_model(&session.harness, &session.account, session.model.as_deref())
         .and_then(|slice| serde_json::to_string(&slice).ok());
-    let now = environment::now().as_secs();
-    let open = sessions.open(now).unwrap_or_default();
     let labels = SessionLabels {
         id: &session.id,
+        replaced,
         name: &session.name,
         harness: &session.harness,
         model: session.model.as_deref(),
@@ -147,6 +259,7 @@ fn write_labels(
     ork_herdr::sync(
         context,
         &labels,
+        gone,
         |id| open.iter().any(|other| other.id == id),
         |id| open.iter().any(|other| other.id == id && other.is_busy()),
     )

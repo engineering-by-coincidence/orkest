@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::rpc::{Core, Exchange, Status, Terminal};
-use crate::{Context, SessionLabels, WorkerTerminal, clear_on, spawn_on, sync_on};
+use crate::{Context, SessionLabels, WorkerTerminal, clear_many_on, clear_on, spawn_on, sync_on};
 
 #[derive(Default)]
 struct FakeCore {
@@ -126,6 +126,7 @@ fn context(terminal: &str, sid: u32) -> Context {
 fn sample<'a>() -> SessionLabels<'a> {
     SessionLabels {
         id: "s-1",
+        replaced: None,
         name: "strorbel-app-04",
         harness: "claude-code",
         model: Some("claude-opus-4-7"),
@@ -268,6 +269,72 @@ fn codex_shared_server_matches_unique_window_and_skips_ambiguous_ones() {
         &|_| false,
     ));
     assert_eq!(fake.labels("t2").get("ork.session").unwrap(), "s-2");
+
+    // Across `/clear` on t1 (with another free Codex window t3 in /work), `replaced` picks t1.
+    fake.add("t3", 103, "/work", Some("codex"));
+    let mut cleared = sample();
+    cleared.id = "s-1-cleared";
+    cleared.replaced = Some("s-1");
+    cleared.harness = "codex";
+    assert!(sync_on(
+        &mut Core::with_transport(&mut fake),
+        &ctx,
+        &cleared,
+        &|id| id == "s-1-cleared" || id == "s-2",
+        &|_| false,
+    ));
+    assert_eq!(fake.labels("t1").get("ork.session").unwrap(), "s-1-cleared");
+    assert!(fake.labels("t3").is_empty());
+}
+
+#[test]
+fn clear_many_skips_empty_lists_and_batches_multiple_gone_sessions_in_one_listing() {
+    let mut fake = FakeCore::default();
+    fake.add("t1", 100, "/work", None);
+    fake.add("t2", 200, "/work", None);
+    fake.add("t3", 300, "/work", None);
+
+    for (index, id) in [(0, "dead-1"), (1, "live"), (2, "dead-2")] {
+        let mut session = sample();
+        session.id = id;
+        let sid = u32::try_from((index + 1) * 100).unwrap();
+        let addr = format!("t{}", index + 1);
+        sync_on(
+            &mut Core::with_transport(&mut fake),
+            &context(&addr, sid),
+            &session,
+            &|_| true,
+            &|_| false,
+        );
+    }
+    fake.terminals[2]
+        .labels
+        .insert("user.tag".into(), "keep".into());
+    fake.calls.clear();
+
+    // Empty list touches nothing.
+    let ctx = context("t1", 100);
+    clear_many_on(&mut Core::with_transport(&mut fake), &ctx, &[]);
+    assert_eq!(fake.calls, [] as [(String, Value); 0]);
+
+    // Batch clear clears t1 via terminal.get and t3 via one terminal.list, leaving live t2 alone.
+    clear_many_on(
+        &mut Core::with_transport(&mut fake),
+        &ctx,
+        &["dead-1", "dead-2", "never-labeled"],
+    );
+    let list_calls = fake
+        .calls
+        .iter()
+        .filter(|(method, _)| method == "terminal.list")
+        .count();
+    assert_eq!(list_calls, 1);
+    assert!(fake.labels("t1").is_empty());
+    assert_eq!(fake.labels("t2").get("ork.session").unwrap(), "live");
+    assert_eq!(
+        fake.labels("t3"),
+        BTreeMap::from([("user.tag".into(), "keep".into())])
+    );
 }
 
 #[test]

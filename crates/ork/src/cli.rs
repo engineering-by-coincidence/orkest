@@ -167,10 +167,11 @@ pub(crate) enum MailAction {
         /// Only for news that can wait: an idle agent does not wake up for it. Never for an answer.
         #[arg(long)]
         quiet: bool,
-        /// The name of a session, or "project" for every other one in this project.
-        to: String,
-        /// The message, or "-" to take it from standard input.
-        #[arg(required = true, allow_hyphen_values = true)]
+        /// The name or id of a session, or "project" for every other one in this project.
+        #[arg(long, value_name = "TO")]
+        to: Option<String>,
+        /// The recipient (unless --to names it) and the message, or "-" to take it from standard input.
+        #[arg(required = true, allow_hyphen_values = true, value_name = "TEXT")]
         text: Vec<String>,
     },
     /// Wait until there is a message, and show it.

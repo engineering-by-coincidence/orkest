@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::{FROM, TO, mail, two};
 use crate::harness::{agent, command, event, name, prompt, send, sessions, stop};
+use crate::support::{Sandbox, wait_until};
 
 const NEW: &str = "cleared";
 
@@ -90,4 +91,136 @@ fn unread_mail_and_pending_wakes_move_to_the_new_session_in_codex() {
     assert_eq!(run.stdout, "no mail\n");
     assert_eq!(sessions(&sandbox).len(), 2);
     assert_eq!(name(&sandbox, NEW), to);
+}
+
+#[test]
+fn a_message_written_to_an_old_session_just_after_clear_moves_to_the_new_one_once() {
+    let sandbox = Sandbox::new();
+    // `FROM` is in `/`; `early` (idle codex) and `TO` (claude-code) are in `/` too.
+    // Loop until we pick an id for `early` whose generated name sorts before `TO`'s name, so that
+    // `mail send project` looks up `[early, TO]` first, then wakes `early` BEFORE writing to `TO`.
+    send(&sandbox, "codex", &prompt("codex", FROM, "/"));
+    send(&sandbox, "claude-code", &prompt("claude-code", TO, "/"));
+    let to_name = name(&sandbox, TO);
+    let early_id = (0..200)
+        .map(|n| format!("early-{n}"))
+        .find(|candidate| {
+            send(&sandbox, "codex", &prompt("codex", candidate, "/"));
+            let early_name = name(&sandbox, candidate);
+            if early_name < to_name {
+                send(&sandbox, "codex", &stop("codex", candidate));
+                true
+            } else {
+                send(
+                    &sandbox,
+                    "codex",
+                    &event("SessionEnd", candidate, Value::Null),
+                );
+                false
+            }
+        })
+        .expect("found a session name that sorts before TO");
+
+    // When `mail send project` wakes `early` (after looking up `[early, TO]`), pause `bin/codex`
+    // while the test process itself clears `TO` -> `NEW`, then let `mail send project` proceed to
+    // write `TO`'s copy into `TO`'s stale mailbox and forward it to `NEW`.
+    let (ready, cleared) = (sandbox.path("ready"), sandbox.path("cleared"));
+    let ork = env!("CARGO_BIN_EXE_ork");
+    let early_turn = prompt("codex", &early_id, "/");
+    sandbox.script(
+        "bin/codex",
+        &format!(
+            "if [ \"$3\" = '{early_id}' ]; then\n  \
+               echo > '{}'\n  \
+               until [ -e '{}' ]; do /bin/sleep 0.01; done\n  \
+               echo '{early_turn}' | '{ork}' hook codex > /dev/null\n\
+             fi",
+            ready.display(),
+            cleared.display(),
+        ),
+    );
+
+    let sending = agent(
+        &sandbox,
+        "codex",
+        FROM,
+        &["mail", "send", "project", "written after clear"],
+    )
+    .start();
+    wait_until("early recipient wake", || ready.exists());
+    send(
+        &sandbox,
+        "claude-code",
+        &event("SessionEnd", TO, json!({ "reason": "clear" })),
+    );
+    send(
+        &sandbox,
+        "claude-code",
+        &event("SessionStart", NEW, json!({ "source": "clear" })),
+    );
+    fs::write(&cleared, "").unwrap();
+
+    let sent = sending.finish();
+    assert_eq!((sent.code, sent.stderr.as_str()), (Some(0), ""));
+    assert_eq!(name(&sandbox, NEW), to_name);
+
+    // `NEW` reads the forwarded message once on its next prompt, and nothing is left behind.
+    let delivered = send(&sandbox, "claude-code", &prompt("claude-code", NEW, "/")).unwrap();
+    assert_eq!(
+        delivered.matches("> written after clear\n").count(),
+        1,
+        "{delivered}"
+    );
+    assert_eq!(
+        send(&sandbox, "claude-code", &prompt("claude-code", NEW, "/")),
+        None
+    );
+}
+
+#[test]
+fn direct_mail_sent_across_repeated_clears_is_never_lost() {
+    let sandbox = two("claude-code");
+    let to_name = name(&sandbox, TO);
+    let mut current_id = TO.to_owned();
+    let mut delivered_all = String::new();
+
+    for round in 0..6 {
+        let next_id = format!("cleared-{round}");
+        let msg = format!("round-message-{round}");
+        let sending = agent(
+            &sandbox,
+            "codex",
+            FROM,
+            &["mail", "send", "--to", &to_name, &msg],
+        )
+        .start();
+        send(
+            &sandbox,
+            "claude-code",
+            &event("SessionEnd", &current_id, json!({ "reason": "clear" })),
+        );
+        send(
+            &sandbox,
+            "claude-code",
+            &event("SessionStart", &next_id, json!({ "source": "clear" })),
+        );
+        let run = sending.finish();
+        assert_eq!((run.code, run.stderr.as_str()), (Some(0), ""), "{round}");
+        current_id = next_id;
+        if let Some(text) = send(
+            &sandbox,
+            "claude-code",
+            &prompt("claude-code", &current_id, "/"),
+        ) {
+            delivered_all.push_str(&text);
+        }
+    }
+    for round in 0..6 {
+        let expected = format!("> round-message-{round}\n");
+        assert_eq!(
+            delivered_all.matches(&expected).count(),
+            1,
+            "{expected} in {delivered_all}"
+        );
+    }
 }

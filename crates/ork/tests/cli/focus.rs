@@ -151,12 +151,17 @@ fn a_session_that_starts_beside_others_is_told_so_once() {
             };
             send(&sandbox, harness, &prompt(harness, id, directory))
         };
-        assert_eq!(start("first", "/"), None);
+        let first_told = start("first", "/").unwrap();
+        assert!(!first_told.contains("Other agent sessions"), "{first_told}");
         focus(&sandbox, "first", "fixing the parser");
-        let alone = start("elsewhere", "/bin");
-        // Its commands alone know what leads to an Antigravity session, so it has to run one.
-        assert_eq!(alone.is_some(), harness == "antigravity", "{alone:?}");
-        assert!(!alone.unwrap_or_default().contains("Other agent sessions"));
+        let alone = start("elsewhere", "/bin").unwrap();
+        // Every harness learns what ork is for; Antigravity also has to run a command so it can be woken.
+        assert_eq!(
+            alone.contains("This session is called "),
+            harness == "antigravity",
+            "{alone}"
+        );
+        assert!(!alone.contains("Other agent sessions"), "{alone}");
 
         let text = start("second", "/").unwrap();
         let first = name(&sandbox, "first");
@@ -197,7 +202,10 @@ fn a_session_that_was_closed_in_between_is_told_again() {
     send(&sandbox, "codex", &prompt("codex", "other", "/"));
     let open = |source: &str| {
         let open = event("SessionStart", ID, json!({ "source": source }));
-        assert_eq!(send(&sandbox, "claude-code", &open), None);
+        assert_eq!(
+            send(&sandbox, "claude-code", &open).is_some(),
+            source == "compact"
+        );
         send(&sandbox, "claude-code", &prompt("claude-code", ID, "/"))
     };
     let first = open("startup");

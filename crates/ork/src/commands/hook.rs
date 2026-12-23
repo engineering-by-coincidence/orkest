@@ -70,12 +70,12 @@ fn note_command(
             now,
         )
         .map_err(Error::Record)?;
-    after_step(
+    herdr::after_step(
         &home,
         &sessions,
         harness.name(),
         &event.id,
-        changed,
+        (changed, &[]),
         environment,
     );
     Ok(())
@@ -115,8 +115,15 @@ fn on_command(
     let changed = sessions
         .goes_on(harness.name(), id, model, effort, now)
         .map_err(Error::Record)?;
-    after_step(&home, &sessions, harness.name(), id, changed, environment);
-    mail::catch_up(&home, &mailbox, environment);
+    let gone = mail::catch_up(&home, &mailbox, environment);
+    herdr::after_step(
+        &home,
+        &sessions,
+        harness.name(),
+        id,
+        (changed, &gone),
+        environment,
+    );
     // It has seen what it is about to mark as read. The next hook has the rest.
     if command.line.contains(&format!("{program} mail ack")) {
         return Ok(None);
@@ -132,22 +139,43 @@ fn handle(
     event: &SessionEvent,
     environment: &Environment,
 ) -> Result<(Moment, Option<String>, Option<String>), Error> {
-    let home = home(environment)?;
     let access = Access::of(harness, &environment.program);
+    if event.phase == Phase::Compacted {
+        let text = (event.agent == event.id).then(|| texts::guide(access));
+        return Ok((Moment::Start, text, None));
+    }
+    let home = home(environment)?;
     let sessions = Sessions::new(home.root());
+    let now = environment::now().as_secs();
+    if event.agent != event.id {
+        if handle_sub_agent(harness, event, &sessions, now)? {
+            herdr::sync_from_hook(&home, &sessions, harness.name(), &event.id, environment);
+        }
+        return Ok((Moment::Stop, None, None));
+    }
+    handle_own(harness, event, &home, &sessions, environment)
+}
+
+fn handle_own(
+    harness: Harness,
+    event: &SessionEvent,
+    home: &Home,
+    sessions: &Sessions,
+    environment: &Environment,
+) -> Result<(Moment, Option<String>, Option<String>), Error> {
+    let access = Access::of(harness, &environment.program);
     let (name, id) = (harness.name(), &event.id[..]);
     let now = environment::now().as_secs();
     let nothing = (Moment::Stop, None, None);
-    if event.agent != event.id {
-        if handle_sub_agent(harness, event, &sessions, now)? {
-            herdr::sync_from_hook(&home, &sessions, name, id, environment);
-        }
-        return Ok(nothing);
-    }
-    let record = |state| record_session(harness, event, state, &home, &sessions, environment);
+    let record = |state| record_session(harness, event, state, home, sessions, environment);
+    let record_quiet = |state| {
+        let recorded = record(state)?;
+        herdr::sync_recorded(&recorded, false, &[], home, sessions, environment);
+        Ok((Moment::Stop, None, None))
+    };
     let sync_if = |changed: bool| {
         if changed {
-            herdr::sync_from_hook(&home, &sessions, name, id, environment);
+            herdr::sync_from_hook(home, sessions, name, id, environment);
         }
     };
     let effort = effort(&event.effort);
@@ -158,60 +186,57 @@ fn handle(
         {
             Ok(nothing)
         }
-        Phase::SubagentStart | Phase::SubagentStop => Ok(nothing),
+        Phase::SubagentStart | Phase::SubagentStop | Phase::Compacted => Ok(nothing),
         Phase::Question => {
-            sync_if(
-                sessions
-                    .asks(name, id, event.model.as_deref(), effort, now)
-                    .map_err(Error::Record)?,
-            );
+            let changed = sessions
+                .asks(name, id, event.model.as_deref(), effort, now)
+                .map_err(Error::Record)?;
+            sync_if(changed);
             Ok(nothing)
         }
         Phase::Step => {
             let changed = sessions
                 .goes_on(name, id, event.model.as_deref(), effort, now)
                 .map_err(Error::Record)?;
-            after_step(&home, &sessions, name, id, changed, environment);
+            herdr::after_step(home, sessions, name, id, (changed, &[]), environment);
             Ok(nothing)
         }
-        Phase::Prompt => {
-            let recorded = record(State::Working)?;
-            herdr::sync_from_hook(&home, &sessions, name, id, environment);
-            on_prompt(&recorded, &home, &sessions, access, environment)
-        }
+        Phase::Prompt => on_prompt(
+            &record(State::Working)?,
+            home,
+            sessions,
+            access,
+            environment,
+        ),
         Phase::Stop { sub_agents } => {
-            let has_sub_agent = sub_agents.as_ref().is_some_and(|it| !it.is_empty());
-            let recorded = record(if has_sub_agent {
+            let state = if sub_agents.as_ref().is_some_and(|it| !it.is_empty()) {
                 State::Working
             } else {
                 State::Idle
-            })?;
-            on_stop(harness, &recorded, &home, &sessions, access, environment)
+            };
+            on_stop(
+                harness,
+                &record(state)?,
+                home,
+                sessions,
+                access,
+                environment,
+            )
         }
-        Phase::Opened { needs_title, .. } => {
-            let recorded = record(State::Idle)?;
-            if recorded.is_new {
-                let files = populate(&recorded.session.directory, environment);
-                let _ = sessions.set_note(&recorded.session, files.as_deref());
-            }
-            sync_if(recorded.changed || recorded.replaced.is_some());
-            Ok((
-                Moment::Start,
-                None,
-                needs_title.then_some(recorded.session.name),
-            ))
-        }
-        Phase::Failed => record(State::Idle).map(|it| (sync_if(it.changed), nothing).1),
-        Phase::Interrupted => record(State::Interrupted).map(|it| (sync_if(it.changed), nothing).1),
+        Phase::Opened { needs_title, .. } => Ok(on_opened(
+            record(State::Idle)?,
+            *needs_title,
+            home,
+            sessions,
+            environment,
+        )),
+        Phase::Failed => record_quiet(State::Idle),
+        Phase::Interrupted => record_quiet(State::Interrupted),
         Phase::Ended { is_clear: true } => {
             sync_if(sessions.clear(name, id, now).map_err(Error::Record)?);
             Ok(nothing)
         }
-        Phase::Ended { is_clear: false } => {
-            sessions.end(name, id).map_err(Error::Record)?;
-            herdr::clear(environment, id);
-            Ok(nothing)
-        }
+        Phase::Ended { is_clear: false } => on_ended(home, sessions, (name, id), now, environment),
     }
 }
 
@@ -251,8 +276,11 @@ fn record_session(
     let recorded = sessions.record(seen, now).map_err(Error::Record)?;
     if let Some(previous) = &recorded.replaced {
         Mail::new(home.root())
-            .hand_over(previous, &recorded.session.key())
+            .hand_over(&previous.key(), &recorded.session.key())
             .map_err(Error::Mailbox)?;
+    }
+    for gone in &recorded.gone {
+        mail::notify_ended(home, &gone.session, None, None, environment);
     }
     note_route(&recorded.session, sessions, environment);
     Ok(recorded)
@@ -328,20 +356,16 @@ fn on_stop(
     let (name, id) = (harness.name(), recorded.session.id.as_str());
     // It is idle before it looks for mail. A sender does the reverse, so one of the two always
     // notices the other.
-    mail::catch_up(home, &mailbox, environment);
+    let gone = mail::catch_up(home, &mailbox, environment);
     if !harness.can_keep_going(recorded.session.stops) {
-        if recorded.changed {
-            herdr::sync_from_hook(home, sessions, name, id, environment);
-        }
+        herdr::sync_recorded(recorded, false, &gone, home, sessions, environment);
         mail::start_again(home, &recorded.session, environment)?;
         return Ok((Moment::Stop, None, None));
     }
     let letters = letters(home, &mailbox, access, 0, |message| !message.is_quiet)?;
     let now = environment::now().as_secs();
     let kept = letters.is_some() && sessions.keep_going(name, id, now).unwrap_or(false);
-    if recorded.changed || kept {
-        herdr::sync_from_hook(home, sessions, name, id, environment);
-    }
+    herdr::sync_recorded(recorded, kept, &gone, home, sessions, environment);
     Ok((Moment::Stop, letters, None))
 }
 
@@ -354,14 +378,16 @@ fn on_prompt(
     environment: &Environment,
 ) -> Result<(Moment, Option<String>, Option<String>), Error> {
     let mailbox = recorded.session.key();
-    mail::catch_up(home, &mailbox, environment);
+    let gone = mail::catch_up(home, &mailbox, environment);
+    herdr::sync_recorded(recorded, true, &gone, home, sessions, environment);
     let files = first_files(recorded, sessions, environment);
     let newcomer = recorded.has_started.then_some(&recorded.session);
     let welcome = newcomer
         .map(|own| welcome(own, sessions, access))
         .transpose()?
         .flatten();
-    let start = join([files, welcome]);
+    let guide = recorded.has_started.then(|| texts::guide(access));
+    let start = join([files, welcome, guide]);
     let besides = start.as_ref().map_or(0, String::len);
     let letters = letters(home, &mailbox, access, besides, |_| true)?;
     Ok((Moment::Prompt, join([start, letters]), None))
@@ -398,19 +424,39 @@ fn effort(effort: &EventEffort) -> Effort<'_> {
         EventEffort::Named(level) => Effort::Named(level),
     }
 }
-fn after_step(
+
+fn on_opened(
+    recorded: Recorded,
+    needs_title: bool,
     home: &Home,
     sessions: &Sessions,
-    harness: &str,
-    id: &str,
-    changed: bool,
     environment: &Environment,
-) {
-    if changed {
-        herdr::sync_from_hook(home, sessions, harness, id, environment);
-    } else {
-        herdr::refresh_if_due(home, sessions, harness, id, environment);
+) -> (Moment, Option<String>, Option<String>) {
+    if recorded.is_new {
+        let files = populate(&recorded.session.directory, environment);
+        let _ = sessions.set_note(&recorded.session, files.as_deref());
     }
+    herdr::sync_recorded(&recorded, false, &[], home, sessions, environment);
+    (
+        Moment::Start,
+        None,
+        needs_title.then_some(recorded.session.name),
+    )
+}
+
+fn on_ended(
+    home: &Home,
+    sessions: &Sessions,
+    target: (&str, &str),
+    now: u64,
+    environment: &Environment,
+) -> Result<(Moment, Option<String>, Option<String>), Error> {
+    let (name, id) = target;
+    if let Some(ended) = sessions.end(name, id).map_err(Error::Record)? {
+        mail::notify_ended(home, &ended, Some(now), None, environment);
+    }
+    mail::reconcile_and_clear(home, None, id, environment);
+    Ok((Moment::Stop, None, None))
 }
 
 /// The command may need the gate in a sandbox where it cannot create the lock. `ork setup` did, in

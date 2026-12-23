@@ -82,8 +82,8 @@ pub(crate) fn list(harness: Harness) -> Vec<Value> {
                 "properties": {
                     "to": {
                         "type": "string",
-                        "description": "The name of a session as `status` shows it, or \"project\" for \
-                            every other one in this project.",
+                        "description": "The name or id of a session as `status` shows it, or \"project\" \
+                            for every other one in this project.",
                     },
                     "text": { "type": "string" },
                     "quiet": {

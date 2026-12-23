@@ -33,6 +33,8 @@ pub struct Context {
 /// What a terminal of an agent session carries as labels.
 pub struct SessionLabels<'a> {
     pub id: &'a str,
+    /// The earlier session id that this session took over on `/clear`, when it did.
+    pub replaced: Option<&'a str>,
     pub name: &'a str,
     pub harness: &'a str,
     pub model: Option<&'a str>,
@@ -56,21 +58,34 @@ pub struct WorkerTerminal<'a> {
     pub env: BTreeMap<String, String>,
 }
 
-/// Updates the labels of a session's terminal. Returns true when a terminal carries this session.
+/// Updates the labels of a session's terminal, and removes any `gone_ids` in the same connection.
+/// Returns true when a terminal carries this session.
 pub fn sync(
     context: &Context,
     session: &SessionLabels<'_>,
+    gone_ids: &[&str],
     is_open: impl Fn(&str) -> bool,
     is_working: impl Fn(&str) -> bool,
 ) -> bool {
     let mut core = Core::connect(&context.socket);
-    sync_on(&mut core, context, session, &is_open, &is_working)
+    let synced = sync_on(&mut core, context, session, &is_open, &is_working);
+    clear_many_on(&mut core, context, gone_ids);
+    synced
 }
 
 /// Removes all session labels of `session_id` from any terminal that still carries it.
 pub fn clear(context: &Context, session_id: &str) {
+    clear_many(context, &[session_id]);
+}
+
+/// Removes all session labels of each id in `session_ids` from any terminal that still carries it,
+/// within one shared connection budget.
+pub fn clear_many(context: &Context, session_ids: &[&str]) {
+    if session_ids.is_empty() {
+        return;
+    }
     let mut core = Core::connect(&context.socket);
-    clear_on(&mut core, context, session_id);
+    clear_many_on(&mut core, context, session_ids);
 }
 
 /// Opens a child terminal below the caller's terminal, ignoring any failure.
@@ -98,7 +113,8 @@ fn sync_on<Transport: Exchange>(
         if busy_with_other(&terminal, session.id, is_working) {
             return false;
         }
-        let listed = (label_of(&terminal) != Some(session.id)).then(|| core.list().ok());
+        let need_list = label_of(&terminal) != Some(session.id) || session.replaced.is_some();
+        let listed = need_list.then(|| core.list().ok());
         (terminal, listed.flatten())
     } else {
         let Ok(terminals) = core.list() else {
@@ -117,7 +133,7 @@ fn sync_on<Transport: Exchange>(
         for former in terminals
             .iter()
             .filter(|it| is_live(it) && it.address != chosen.address)
-            .filter(|it| label_of(it) == Some(session.id))
+            .filter(|it| carries_session_or_replaced(it, session))
         {
             let _ = apply_diff(core, former, &BTreeMap::new());
         }
@@ -127,24 +143,53 @@ fn sync_on<Transport: Exchange>(
     true
 }
 
+#[cfg(test)]
 fn clear_on<Transport: Exchange>(core: &mut Core<Transport>, context: &Context, session_id: &str) {
+    clear_many_on(core, context, &[session_id]);
+}
+
+fn clear_many_on<Transport: Exchange>(
+    core: &mut Core<Transport>,
+    context: &Context,
+    session_ids: &[&str],
+) {
+    if session_ids.is_empty() {
+        return;
+    }
     let empty = BTreeMap::new();
+    let mut skipped = None;
     if let Ok(terminal) = core.get(&context.terminal)
-        && is_live(&terminal)
-        && label_of(&terminal) == Some(session_id)
+        && carries_any(&terminal, session_ids)
     {
         let _ = apply_diff(core, &terminal, &empty);
-        return;
+        if carries_all(&terminal, session_ids) {
+            return;
+        }
+        skipped = Some(terminal.address);
     }
     let Ok(terminals) = core.list() else {
         return;
     };
     for terminal in terminals
         .iter()
-        .filter(|it| is_live(it) && label_of(it) == Some(session_id))
+        .filter(|it| Some(it.address.as_str()) != skipped.as_deref())
+        .filter(|it| carries_any(it, session_ids))
     {
         let _ = apply_diff(core, terminal, &empty);
     }
+}
+
+fn carries_session_or_replaced(terminal: &Terminal, session: &SessionLabels<'_>) -> bool {
+    let label = label_of(terminal);
+    label == Some(session.id) || (session.replaced.is_some() && label == session.replaced)
+}
+
+fn carries_any(terminal: &Terminal, session_ids: &[&str]) -> bool {
+    is_live(terminal) && label_of(terminal).is_some_and(|id| session_ids.contains(&id))
+}
+
+fn carries_all(terminal: &Terminal, session_ids: &[&str]) -> bool {
+    label_of(terminal).is_some_and(|id| session_ids.iter().all(|wanted| *wanted == id))
 }
 
 fn spawn_on<Transport: Exchange>(
@@ -197,6 +242,13 @@ fn choose(
         .find(|it| is_live(it) && label_of(it) == Some(session.id))
     {
         return Some(existing.clone());
+    }
+    if let Some(previous) = session.replaced
+        && let Some(handed_over) = terminals
+            .iter()
+            .find(|it| is_live(it) && label_of(it) == Some(previous))
+    {
+        return Some(handed_over.clone());
     }
     if session.harness != "codex" {
         return None;
