@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 clap = { workspace = true }
+ork-delegation = { workspace = true }
 ork-gate = { workspace = true }
 ork-harness = { workspace = true }
 ork-home = { workspace = true }

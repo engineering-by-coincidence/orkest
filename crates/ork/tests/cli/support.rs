@@ -245,6 +245,15 @@ fn reader<Stream: Read + Send + 'static>(stream: Option<Stream>) -> thread::Join
     })
 }
 
+/// Waits for something that another program does.
+pub(crate) fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + TIME_LIMIT;
+    while !ready() {
+        assert!(Instant::now() < deadline, "waited too long for {what}");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// Compares text with a file under tests/cli/snapshots. Run "cargo xtask bless" to accept a change.
 #[expect(
     clippy::disallowed_methods,

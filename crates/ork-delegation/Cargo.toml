@@ -1,0 +1,17 @@
+[package]
+name = "ork-delegation"
+description = "Runs the CLI of another vendor for a session, and keeps a record of it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ork-harness = { workspace = true }
+ork-home = { workspace = true }
+rustix = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
