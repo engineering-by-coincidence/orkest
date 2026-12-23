@@ -59,7 +59,7 @@ impl Machine {
         machine.write(".codex/hooks.json", "{}");
         machine.write(".codex/servers.json", "{}");
         machine.write(".gemini/config/hooks.json", "{}");
-        machine.codex(true, &["trusted"; 7]);
+        machine.codex(true, &["trusted"; 10]);
         machine
     }
 
@@ -173,6 +173,7 @@ fn every_harness_gets_hooks_that_work() {
         "PermissionRequest": group("claude-code", 10),
         "PostToolUse": group("claude-code", 10),
         "PostToolUseFailure": group("claude-code", 10),
+        "SubagentStart": group("claude-code", 10),
         "SubagentStop": group("claude-code", 10),
         "SessionStart": group("claude-code", 10),
         "UserPromptSubmit": group("claude-code", 10),
@@ -187,6 +188,9 @@ fn every_harness_gets_hooks_that_work() {
         "PreToolUse": shell("Bash|request_user_input", "codex"),
         "PermissionRequest": group("codex", 10),
         "PostToolUse": group("codex", 10),
+        "SubagentStart": group("codex", 10),
+        "SubagentStop": group("codex", 10),
+        "SessionStart": group("codex", 10),
         "UserPromptSubmit": group("codex", 10),
         "Stop": group("codex", 10),
         // Codex allows no more for these two.
@@ -285,8 +289,8 @@ fn the_rest_of_a_file_stays_as_it_was() {
     let shell = group.replace("\"timeout\": 10", "\"timeout\": 60");
     let group = group.replace("\n                \"matcher\": \"Bash\",", "");
     let new = [
-        "PermissionRequest", "PostToolUse", "PostToolUseFailure", "SubagentStop", "SessionStart",
-        "UserPromptSubmit", "StopFailure", "Interrupt", "SessionEnd",
+        "PermissionRequest", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop",
+        "SessionStart", "UserPromptSubmit", "StopFailure", "Interrupt", "SessionEnd",
     ];
     let new = new.map(|event| format!(",\n        \"{event}\": [\n            {group}\n        ]"));
     let after = SETTINGS

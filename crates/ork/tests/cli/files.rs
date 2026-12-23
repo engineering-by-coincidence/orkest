@@ -419,3 +419,59 @@ fn ork_run_ignores_inherited_git_dir_and_index_file_from_another_repository() {
     assert_eq!(fs::read(other_git.join("HEAD")).unwrap(), head_before);
     assert!(!other_git.join("worktrees").exists());
 }
+
+#[test]
+fn clear_take_over_does_not_recopy_removed_files_and_keeps_an_untold_note() {
+    let repo = Repo::new();
+    let linked = repo.linked.to_str().unwrap();
+    fs::write(repo.main.join(".env"), "PORT=4100\n").unwrap();
+    fs::write(repo.main.join(".env.local"), "LOCAL=1\n").unwrap();
+    let cc = |id: &str, name: &str, key: &str, val: &str| {
+        let extra = json!({ key: val, "cwd": linked });
+        send(&repo.sandbox, "claude-code", &event(name, id, extra))
+    };
+    let ask = |id: &str| {
+        let msg = prompt("claude-code", id, linked);
+        send(&repo.sandbox, "claude-code", &msg)
+    };
+
+    // Session opens and copies files, then the user removes `.env.local` and clears before prompting.
+    assert_eq!(cc("old", "SessionStart", "source", "startup"), None);
+    fs::remove_file(repo.linked.join(".env.local")).unwrap();
+    fs::write(repo.main.join(".env.extra"), "EXTRA=1\n").unwrap();
+    cc("old", "SessionEnd", "reason", "clear");
+    assert_eq!(cc("new", "SessionStart", "source", "clear"), None);
+    assert!(!repo.linked.join(".env.local").exists());
+    assert!(!repo.linked.join(".env.extra").exists());
+
+    // The untold note from `old` reaches `new` once on its first prompt.
+    let expected = Some("Copied from the main checkout: .env, .env.local.");
+    assert_eq!(ask("new").as_deref(), expected);
+    assert_eq!(ask("new"), None);
+
+    // Clearing again after the note was told neither re-copies a removed file nor repeats the note.
+    fs::remove_file(repo.linked.join(".env")).unwrap();
+    cc("new", "SessionEnd", "reason", "clear");
+    assert_eq!(cc("newer", "SessionStart", "source", "clear"), None);
+    assert_eq!(ask("newer"), None);
+    assert!(!repo.linked.join(".env").exists());
+
+    // Codex does the same when `SessionStart` (`source: "clear"`) takes over an idle session.
+    let codex = Repo::new();
+    let cl = codex.linked.to_str().unwrap();
+    fs::write(codex.main.join(".env"), "PORT=4200\n").unwrap();
+    let first = send(&codex.sandbox, "codex", &prompt("codex", "old", cl)).unwrap();
+    assert!(first.contains("Copied from the main checkout: .env."));
+    let stop = event("Stop", "old", json!({ "cwd": cl }));
+    send(&codex.sandbox, "codex", &stop);
+    fs::remove_file(codex.linked.join(".env")).unwrap();
+    let clear = event(
+        "SessionStart",
+        "new",
+        json!({ "source": "clear", "cwd": cl }),
+    );
+    assert_eq!(send(&codex.sandbox, "codex", &clear), None);
+    let next = prompt("codex", "new", cl);
+    assert_eq!(send(&codex.sandbox, "codex", &next), None);
+    assert!(!codex.linked.join(".env").exists());
+}

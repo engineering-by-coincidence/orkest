@@ -1,5 +1,7 @@
 //! ork status, with sessions that harnesses report through ork hook.
 
+mod more;
+
 use std::fs::{self, File};
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -124,6 +126,7 @@ fn every_harness_says_in_its_own_way_what_its_session_does() {
 fn activity(sandbox: &Sandbox) -> String {
     let text = sandbox.ork(&["status"]).stdout;
     let column = text.split("  ").nth(1).expect("there is a second column");
+    let column = column.split(" (").next().unwrap_or(column);
     let (activity, _age) = column.rsplit_once(' ').expect("it says since when");
     activity.to_owned()
 }

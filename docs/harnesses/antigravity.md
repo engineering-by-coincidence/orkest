@@ -77,9 +77,10 @@ Seen in interactive sessions. The documentation calls a session a conversation.
 | The user presses `Esc`                              | None                                             |
 | `/clear`, `/exit`, or its process ends or is killed | None                                             |
 
-- Every event has `conversationId`, `cwd` and `modelName`.
-- **A sub-agent has a conversation of its own** and sends its own events. There `rootConversationId`
-  names the conversation of its parent. In all others the two are the same.
+- Every event has `conversationId`, `cwd` and `modelName`, which has the effort at the end of its name.
+- **A sub-agent has a conversation of its own** and sends its own events, from its first `PreInvocation`
+  to its `Stop`, without a kind. There `rootConversationId` names the conversation of its parent. In
+  all others the two are the same. Interrupting one with `Esc` sends no event.
 - `fullyIdle` in `Stop` can stay `false` after a sub-agent has ended, so it says little.
 - **An open conversation is locked.** While it is open, also in a headless run, the process holds a lock
   on `~/.gemini/antigravity-cli/presence/<conversationId>.lock`. After `/clear`, `/exit` or `kill -9`
@@ -159,7 +160,11 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
 - **`ork` keeps its files in `~/.cache/ork`.** In most other places in the user's home, the gate could
   not take turns here.
 - **A session is gone** when its lock is free or its process has ended. The lock counts only if it was
-  held when a hook looked, so that `ork` still works when a later version drops it.
+  held when a hook looked, so that `ork` still works when a later version drops it. **`/clear` opens a
+  new session,** since it sends no event and frees the old lock.
+- **Running sub-agents** come from their events up to their `Stop`. Because `Esc` sends no event and
+  `PreInvocation` also runs before each step of a turn, a `PreInvocation` of the session empties the
+  list only when the session was not working; those still working come back on their next event.
 - **After `Esc` a session looks as if it were working,** until its next event. So does one that asks for
   permission, and one whose user has refused it.
 - **A session can be woken once it has run a command of `ork`.** That is where `ork` sees the address

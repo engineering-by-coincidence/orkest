@@ -4,6 +4,8 @@
 //! agent says about it is in another one beside that, and so is what leads to it from outside. A
 //! session that is killed leaves its files behind, and the operating system says that it is gone.
 
+mod agents;
+mod clear;
 mod focus;
 mod life;
 mod name;
@@ -18,6 +20,7 @@ use std::{fs, io};
 use ork_home::{at, beside, create_private, replace};
 use serde::{Deserialize, Serialize};
 
+pub use crate::agents::{Agent, SubAgent, SubAgents};
 pub use crate::focus::FocusError;
 use crate::place::Place;
 
@@ -26,11 +29,12 @@ use crate::place::Place;
 const KEPT: u64 = 7 * 24 * 60 * 60;
 
 /// The files of a session, by their extensions.
-const SESSION: &str = "json";
-const FOCUS: &str = "focus";
-const ROUTE: &str = "route";
-const NOTE: &str = "note";
-const KINDS: [&str; 4] = [SESSION, FOCUS, ROUTE, NOTE];
+pub(crate) const SESSION: &str = "json";
+pub(crate) const FOCUS: &str = "focus";
+pub(crate) const ROUTE: &str = "route";
+pub(crate) const NOTE: &str = "note";
+pub(crate) const CLEAR: &str = "clear";
+const KINDS: [&str; 5] = [SESSION, FOCUS, ROUTE, NOTE, CLEAR];
 
 /// The same directory in the main worktree of its repository, for a real path. If there is no such
 /// worktree, what all worktrees share. Outside of a repository, the directory itself.
@@ -81,6 +85,7 @@ pub struct Session {
     /// The home of its harness, if that is not the usual one. A second account has one.
     pub home: Option<PathBuf>,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub directory: PathBuf,
     pub worktree: PathBuf,
     /// What all worktrees of a repository share.
@@ -88,6 +93,8 @@ pub struct Session {
     pub state: State,
     /// When it came into this state, in seconds since 1970.
     pub since: u64,
+    /// Its sub-agents that work now.
+    pub agents: Vec<Agent>,
     /// Which of its agents have asked its user something and got no answer yet, and when. Its own agent
     /// has the id of the session here, a sub-agent another one.
     pub asking: BTreeMap<String, u64>,
@@ -103,16 +110,28 @@ pub struct Session {
     pub lock: Option<PathBuf>,
 }
 
+/// What an event says about the effort of a session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Effort<'a> {
+    Unchanged,
+    Default,
+    Named(&'a str),
+}
+
 /// A session as one of its hooks sees it.
 pub struct Sighting<'a> {
     pub harness: &'a str,
     pub id: &'a str,
     pub home: Option<PathBuf>,
     pub model: Option<String>,
+    pub effort: Effort<'a>,
     pub directory: PathBuf,
     pub state: State,
+    pub sub_agents: SubAgents<'a>,
     /// True when its agent has just come to an end.
     pub is_done: bool,
+    /// True when the harness has just cleared an earlier session for this one.
+    pub is_clear: bool,
     pub process: u32,
     /// A file that its harness may keep locked while it is open.
     pub lock: Option<PathBuf>,
@@ -121,10 +140,12 @@ pub struct Sighting<'a> {
 /// A session after one of its hooks has seen it.
 pub struct Recorded {
     pub session: Session,
-    /// True when ork sees this open session for the first time.
+    /// True when ork sees this open session for the first time, without an earlier one behind it.
     pub is_new: bool,
     /// True when its agent begins to work for the first time since the session was opened.
     pub has_started: bool,
+    /// The key of the session that this one has taken over, if it did.
+    pub replaced: Option<String>,
 }
 
 impl Sessions {
@@ -138,29 +159,33 @@ impl Sessions {
     pub fn record(&self, seen: Sighting<'_>, now: u64) -> io::Result<Recorded> {
         let path = self.path(seen.harness, seen.id);
         // What a session left behind that was killed says nothing about the one that resumes it.
-        let before = read(&path).filter(|before| before.is_open(now));
-        let is_new = before.is_none();
+        let before = read(&path).filter(|before| is_open(&path, before, now));
+        let predecessor = if before.is_none() && seen.is_clear {
+            self.predecessor(&seen, now)?
+        } else {
+            self.drop_cleared_in_process(seen.harness, seen.id, seen.process);
+            None
+        };
+        let prior = before.as_ref().or(predecessor.as_ref());
+        let is_new = prior.is_none();
         let place = Place::of(&seen.directory);
         let stops = before.as_ref().map_or(0, |before| before.stops);
         let started = before.as_ref().and_then(|before| before.started);
         let has_started = started.is_none() && seen.state == State::Working;
-        let asking = before.as_ref().map(|before| before.asking.clone());
-        let mut asking = asking.unwrap_or_default();
-        // Its own agent has gone on or is done. A sub-agent can still wait while the session works.
-        asking.retain(|agent, _| agent != seen.id && seen.state == State::Working);
+        let (agents, asking) = agents::retained(before.as_ref(), &seen);
         let session = Session {
-            // It keeps its name when it moves to another project.
-            name: before.as_ref().map_or_else(
-                || name::of(seen.id, &place.name()),
-                |before| before.name.clone(),
-            ),
+            // It keeps its name when it moves to another project, and when it is cleared.
+            name: prior.map_or_else(|| name::of(seen.id, &place.name()), |it| it.name.clone()),
             harness: seen.harness.to_owned(),
             id: seen.id.to_owned(),
             home: seen.home,
-            // Not every event has it.
-            model: seen
-                .model
-                .or_else(|| before.as_ref().and_then(|before| before.model.clone())),
+            // Not every event has these, and a cleared session runs in the same process.
+            model: seen.model.or_else(|| prior.and_then(|it| it.model.clone())),
+            effort: match seen.effort {
+                Effort::Unchanged => prior.and_then(|it| it.effort.clone()),
+                Effort::Default => None,
+                Effort::Named(effort) => Some(effort.to_owned()),
+            },
             directory: seen.directory,
             worktree: place.worktree,
             project: place.project,
@@ -169,6 +194,7 @@ impl Sessions {
                 .as_ref()
                 .filter(|before| before.state == seen.state)
                 .map_or(now, |before| before.since),
+            agents,
             asking,
             stops: if seen.is_done {
                 stops.saturating_add(1)
@@ -181,6 +207,7 @@ impl Sessions {
             // A harness that stops using its lock must not make its sessions look closed.
             lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
         };
+        let _ = remove(&path.with_extension(CLEAR));
         if before.as_ref() != Some(&session) {
             create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
             if before.is_none() {
@@ -188,24 +215,50 @@ impl Sessions {
             }
             replace(&path, &serde_json::to_vec(&session)?)?;
         }
+        let replaced = match &predecessor {
+            Some(old) => {
+                self.finish_take_over(old, &session)?;
+                Some(old.key())
+            }
+            None => None,
+        };
         Ok(Recorded {
             session,
             is_new,
             has_started,
+            replaced,
         })
     }
 
-    /// Notes that an agent of a session has asked its user something.
-    pub fn asks(&self, harness: &str, id: &str, agent: &str, now: u64) -> io::Result<()> {
+    /// Notes that the session's own agent has asked its user something.
+    pub fn asks(
+        &self,
+        harness: &str,
+        id: &str,
+        model: Option<&str>,
+        effort: Effort<'_>,
+        now: u64,
+    ) -> io::Result<()> {
         self.change(harness, id, now, |session| {
-            session.go_on(agent, now);
-            session.asking.insert(agent.to_owned(), now);
+            session.note_model(model, effort);
+            session.go_on(now);
+            session.asking.insert(id.to_owned(), now);
         })
     }
 
-    /// Notes that an agent of a session goes on with its work, so it waits for no answer.
-    pub fn goes_on(&self, harness: &str, id: &str, agent: &str, now: u64) -> io::Result<()> {
-        self.change(harness, id, now, |session| session.go_on(agent, now))
+    /// Notes that the session's own agent goes on with its work, so it waits for no answer.
+    pub fn goes_on(
+        &self,
+        harness: &str,
+        id: &str,
+        model: Option<&str>,
+        effort: Effort<'_>,
+        now: u64,
+    ) -> io::Result<()> {
+        self.change(harness, id, now, |session| {
+            session.note_model(model, effort);
+            session.go_on(now);
+        })
     }
 
     /// Notes that a hook makes an agent go on that was done.
@@ -214,7 +267,7 @@ impl Sessions {
     }
 
     /// Changes what is on file about an open session. One that is not there comes with its next prompt.
-    fn change(
+    pub(crate) fn change(
         &self,
         harness: &str,
         id: &str,
@@ -222,7 +275,7 @@ impl Sessions {
         change: impl FnOnce(&mut Session),
     ) -> io::Result<()> {
         let path = self.path(harness, id);
-        let Some(before) = read(&path).filter(|before| before.is_open(now)) else {
+        let Some(before) = read(&path).filter(|before| is_open(&path, before, now)) else {
             return Ok(());
         };
         let mut session = before.clone();
@@ -298,7 +351,7 @@ impl Sessions {
             }
             let _ = fs::remove_file(aside);
         }
-        let others = [FOCUS, ROUTE, NOTE].map(|kind| self.files(kind).unwrap_or_default());
+        let others = [FOCUS, ROUTE, NOTE, CLEAR].map(|kind| self.files(kind).unwrap_or_default());
         for path in others.concat() {
             if !path.with_extension(SESSION).exists() {
                 let _ = fs::remove_file(path);
@@ -307,7 +360,7 @@ impl Sessions {
     }
 
     /// The files of one kind.
-    fn files(&self, kind: &str) -> io::Result<Vec<PathBuf>> {
+    pub(crate) fn files(&self, kind: &str) -> io::Result<Vec<PathBuf>> {
         let entries = match fs::read_dir(&self.directory) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             entries => entries?,
@@ -318,7 +371,7 @@ impl Sessions {
         Ok(paths.filter(is_whole).collect())
     }
 
-    fn path(&self, harness: &str, id: &str) -> PathBuf {
+    pub(crate) fn path(&self, harness: &str, id: &str) -> PathBuf {
         let path = self.directory.join(key(harness, id));
         path.with_extension(SESSION)
     }
@@ -344,14 +397,23 @@ impl Session {
         })
     }
 
-    /// One of its agents is at work, and has the answer if it has asked something.
-    fn go_on(&mut self, agent: &str, now: u64) {
-        self.asking.remove(agent);
-        if agent == self.id {
-            self.stops = 0;
-            // A hook of someone else can keep an agent going that was done, and no event says so.
-            self.work(now);
+    fn note_model(&mut self, model: Option<&str>, effort: Effort<'_>) {
+        if let Some(model) = model {
+            self.model = Some(model.to_owned());
         }
+        match effort {
+            Effort::Unchanged => {}
+            Effort::Default => self.effort = None,
+            Effort::Named(effort) => self.effort = Some(effort.to_owned()),
+        }
+    }
+
+    /// Its own agent is at work, and has the answer if it has asked something.
+    fn go_on(&mut self, now: u64) {
+        self.asking.remove(&self.id);
+        self.stops = 0;
+        // A hook of someone else can keep an agent going that was done, and no event says so.
+        self.work(now);
     }
 
     /// When its user has stopped its agent, only a prompt makes it work again.
@@ -367,30 +429,31 @@ impl Session {
     pub fn is_asking(&self) -> bool {
         self.asking.contains_key(&self.id) || (self.state == State::Idle && !self.asking.is_empty())
     }
+}
 
-    fn is_open(&self, now: u64) -> bool {
-        // A lock that is held says nothing when the process has ended. The session was opened again then.
-        let is_locked = self.lock.as_deref().and_then(life::is_locked);
-        now.saturating_sub(self.since) < KEPT
-            && life::exists(self.process)
-            && is_locked != Some(false)
-    }
+pub(crate) fn is_open(path: &Path, session: &Session, now: u64) -> bool {
+    // A lock that is held says nothing when the process has ended. The session was opened again then.
+    let is_locked = session.lock.as_deref().and_then(life::is_locked);
+    now.saturating_sub(session.since) < KEPT
+        && clear::is_fresh(path, now)
+        && life::exists(session.process)
+        && is_locked != Some(false)
 }
 
 /// What the hooks of a session have written, whether it is still open or not.
-fn read(path: &Path) -> Option<Session> {
+pub(crate) fn read(path: &Path) -> Option<Session> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 /// An open session, with what its agent says.
 fn open(path: &Path, now: u64) -> Option<Session> {
-    let session = read(path).filter(|session| session.is_open(now))?;
+    let session = read(path).filter(|session| is_open(path, session, now))?;
     let focus = fs::read_to_string(path.with_extension(FOCUS)).ok();
     Some(Session { focus, ..session })
 }
 
 /// Removes a file that may be gone already.
-fn remove(path: &Path) -> io::Result<()> {
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(path, &error)),
         _ => Ok(()),

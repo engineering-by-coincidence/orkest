@@ -8,10 +8,11 @@ ground-up rewrite as a single Rust binary. It does six jobs, for Claude Code, Co
   Mocha, Playwright, pytest, unittest, `cargo test` or `tsc`, ESLint on more than single files, a
   production build, or a package script named after one of these. Other build tools can take their
   turn, but nobody makes them.
-- **Presence.** `ork2 status` lists the open sessions: which harness and model, in which worktree,
-  whether they work, wait or ask their user something, and what they are doing. Hooks report all but
-  the last, which an agent sets with `ork2 focus '...'`. A session that starts in a worktree where
-  others are open is told so.
+- **Presence.** `ork2 status` lists the open sessions: which harness, model and effort, in which
+  worktree, whether they work, wait or ask their user something, how many sub-agents work for them, and
+  what they are doing. Hooks report all but the last, which an agent sets with `ork2 focus '...'`. A
+  session that starts in a worktree where others are open is told so. It keeps its name after `/clear`,
+  and in Claude Code the name is also the title of the session.
 - **Mail.** `ork2 mail send <name> '...'` sends a message to another session, whatever its harness, and
   `ork2 mail send project '...'` to every other one in the project. Hooks hand it over
   while the other agent works. An idle session is woken, and the sender is told what came of it.
