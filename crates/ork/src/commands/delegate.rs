@@ -1,15 +1,17 @@
 //! ork run and ork consult: hand a task or a question to another model, through its own CLI.
 
+use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
-use ork_delegation::{Kind, Order, Policy, Record, RunError, Runs, real_directory};
+use ork_delegation::{Kind, Order, Policy, Record, Run, RunError, Runs, real_directory};
 use ork_harness::{Launcher, Worker};
-use ork_sessions::{Sessions, in_main_worktree};
+use ork_home::Home;
+use ork_sessions::{Sessions, in_main_worktree, worktree};
 use serde::Serialize;
 
-use crate::age::age;
+use crate::age::{age, until};
 use crate::cli::Request;
-use crate::commands::{home, running, text};
+use crate::commands::{home, quota, running, text};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::output::{self, Format};
@@ -22,10 +24,18 @@ struct Report {
     answer: Option<String>,
 }
 
+struct Prepared {
+    launcher: Launcher,
+    run: Run,
+    prompt: String,
+    credit_note: Option<String>,
+}
+
 /// Lets a worker do what is requested, and shows its answer. False if there is none.
 pub(crate) fn run(
     kind: Kind,
     request: &Request,
+    web: bool,
     format: Format,
     environment: &Environment,
 ) -> Result<bool, Error> {
@@ -34,45 +44,33 @@ pub(crate) fn run(
     }
     let home = home(environment)?;
     let runs = Runs::new(home.root());
-    let text = text(&request.text)?;
-    if text.is_empty() {
-        return Err(Error::NoText);
-    }
-    let (launcher, mut order) = match request.after {
-        Some(id) => resume(id, &runs, environment)?,
-        None => begin(kind, request, environment)?,
-    };
-    let continues_same = order.after.is_some() && order.kind == kind;
-    order.kind = kind;
-    order.caller = running(&Sessions::new(home.root()), environment).map(|own| own.name);
-    order.directory = real_directory(&order.directory)
-        .map_err(|error| Error::NoDirectory(order.directory.clone(), error))?;
-    check(&order, environment)?;
-    let files = (kind == Kind::Run && !continues_same)
-        .then(|| ork_worktree::populate(&order.directory, environment.find("git").as_deref()))
-        .as_ref()
-        .and_then(texts::copied_files);
-    // One that goes on with the same kind of work knows the rules.
-    let text = if continues_same {
-        text
-    } else {
-        texts::order(kind, files.as_deref(), &text, &environment.program)
-    };
-    let now = environment::now().as_secs();
     let program = &environment.program;
-    let fail = |error| failure(error, &runs, program);
-    let mut run = runs.begin(order, &text, now).map_err(fail)?;
-    output::note(&introduction(&run.record, program));
-    let answer = run.work(&launcher, &text, texts::AFTER_REFUSAL, request.limit);
+    let mut prepared = prepare(kind, request, web, &home, &runs, environment)?;
+    output::note(&introduction(&prepared.run.record, program));
+    if let Some(note) = &prepared.credit_note {
+        output::note(note);
+    }
+    if kind == Kind::Consult
+        && prepared.launcher.worker == Worker::Antigravity
+        && !prepared.run.record.order.web
+    {
+        output::note("antigravity cannot switch web search off; this model may search");
+    }
+    let answer = prepared.run.work(
+        &prepared.launcher,
+        &prepared.prompt,
+        texts::AFTER_REFUSAL,
+        request.limit,
+    );
     let report = Report {
-        answer: answer.map_err(fail)?,
-        record: run.record.clone(),
+        answer: answer.map_err(|error| failure(error, &runs, program))?,
+        record: prepared.run.record.clone(),
     };
     // Claude Code takes its usual effort when it does not know the one that it gets, and only says so on
     // its standard error. Codex writes something there in most runs.
-    if launcher.worker == Worker::ClaudeCode
+    if prepared.launcher.worker == Worker::ClaudeCode
         && report.answer.is_some()
-        && let Some(warning) = run.complaint()
+        && let Some(warning) = prepared.run.complaint()
     {
         output::note(&warning);
     }
@@ -81,6 +79,73 @@ pub(crate) fn run(
     }
     output::note(&conclusion(&report.record, program));
     Ok(report.answer.is_some())
+}
+
+fn prepare(
+    kind: Kind,
+    request: &Request,
+    web: bool,
+    home: &Home,
+    runs: &Runs,
+    environment: &Environment,
+) -> Result<Prepared, Error> {
+    let text = text(&request.text)?;
+    if text.is_empty() {
+        return Err(Error::NoText);
+    }
+    let (launcher, mut order) = match request.after {
+        Some(id) => resume(id, runs, environment)?,
+        None => begin(kind, request, environment)?,
+    };
+    let continues_same = order.after.is_some() && order.kind == kind;
+    order.kind = kind;
+    order.web = kind == Kind::Consult && (web || (continues_same && order.web));
+    order.caller = running(&Sessions::new(home.root()), environment).map(|own| own.name);
+    order.directory = real_directory(&order.directory)
+        .map_err(|error| Error::NoDirectory(order.directory.clone(), error))?;
+    let (allows_credits, policy_file) = check_policy(&order, environment)?;
+    let program = &environment.program;
+    let fail = |error| failure(error, runs, program);
+    if kind == Kind::Run
+        && let Some((id, root)) = runs.active_in_worktree(&order.directory, worktree)
+    {
+        return Err(fail(RunError::SameWorktree(id, root)));
+    }
+    let credit_note = check_allowance(
+        &launcher, &order, allows_credits, &policy_file, home, environment,
+    )?;
+    let mut run = runs
+        .begin(order, environment::now().as_secs(), worktree)
+        .map_err(fail)?;
+    let files = (kind == Kind::Run && !continues_same)
+        .then(|| {
+            ork_worktree::populate(
+                &run.record.order.directory,
+                environment.find("git").as_deref(),
+            )
+        })
+        .as_ref()
+        .and_then(texts::copied_files);
+    // One that goes on with the same kind of work knows the rules.
+    let prompt = if continues_same {
+        text
+    } else {
+        texts::order(kind, files.as_deref(), &text, program)
+    };
+    run.set_prompt(&prompt)
+        .map_err(RunError::Start)
+        .map_err(fail)?;
+    if let Some(codex_home) =
+        watched_codex_home(&launcher, &run.record.order, allows_credits, environment)
+    {
+        run.stop_on_credits(&codex_home);
+    }
+    Ok(Prepared {
+        launcher,
+        run,
+        prompt,
+        credit_note,
+    })
 }
 
 /// Shows what a worker does until it has ended. False if there is no answer.
@@ -124,24 +189,113 @@ pub(crate) fn steer(id: u32, words: &[String], environment: &Environment) -> Res
     Ok(())
 }
 
-/// Refuses what the user does not allow to be used there.
-fn check(order: &Order, environment: &Environment) -> Result<(), Error> {
+/// Refuses what the user does not allow to be used there, and reports whether policy allows
+/// spending bought credits.
+fn check_policy(order: &Order, environment: &Environment) -> Result<(bool, PathBuf), Error> {
     let user_home = environment.user_home.as_deref();
     let user_home = user_home.ok_or_else(|| io::Error::other("HOME is not an absolute path"));
     let policy = user_home.and_then(Policy::read).map_err(Error::Policy)?;
+    let file = policy.file().to_path_buf();
     // A worktree can be anywhere, and still belongs to its repository.
     let places = [&*order.directory, &in_main_worktree(&order.directory)];
-    policy.check(order, &places).map_err(Error::NotAllowed)
+    let allows_credits = policy.check(order, &places).map_err(Error::NotAllowed)?;
+    Ok((allows_credits, file))
+}
+
+/// Checks the account's allowance before starting a worker. Returns a one-line note when going on
+/// spends bought credits that the policy allows.
+fn check_allowance(
+    launcher: &Launcher,
+    order: &Order,
+    allows_credits: bool,
+    policy_file: &Path,
+    home: &Home,
+    environment: &Environment,
+) -> Result<Option<String>, Error> {
+    let Some(reading) =
+        quota::reading_for(launcher.worker, launcher, &order.account, home, environment)
+    else {
+        return Ok(None);
+    };
+    let now = environment::now().as_secs();
+    let Some(exhausted) = reading.used_up(&order.model, now) else {
+        return Ok(None);
+    };
+    if exhausted.has_credits && allows_credits {
+        return Ok(Some(format!(
+            "the {} allowance on the account of {} is used up; spending bought credits as allowed \
+             by policy",
+            exhausted.window, order.account
+        )));
+    }
+    let reset = exhausted
+        .resets
+        .filter(|time| *time > now)
+        .map_or_else(String::new, |time| {
+            format!(", and resets in {}", until(time - now))
+        });
+    let reason = if exhausted.has_credits {
+        format!(
+            "the {} allowance on the account of {} is used up{reset}; going on would spend its \
+             bought credits\nonly the user allows that, with \"credits\": true in {}",
+            exhausted.window,
+            order.account,
+            policy_file.display()
+        )
+    } else {
+        format!(
+            "the {} allowance on the account of {} is used up{reset}",
+            exhausted.window, order.account
+        )
+    };
+    Err(Error::AllowanceUsedUp(reason))
+}
+
+fn watched_codex_home(
+    launcher: &Launcher,
+    order: &Order,
+    allows_credits: bool,
+    environment: &Environment,
+) -> Option<PathBuf> {
+    if launcher.worker != Worker::Codex
+        || allows_credits
+        || Worker::Codex
+            .account_variables()
+            .contains(&order.account.as_str())
+    {
+        return None;
+    }
+    launcher.home.clone().or_else(|| {
+        environment
+            .user_home
+            .as_ref()
+            .map(|home| home.join(Worker::Codex.usual_home()))
+    })
+}
+
+fn check_model(worker: Worker, model: &str) -> Result<(), Error> {
+    if worker == Worker::OpenCode
+        && let Some(native) = Worker::native_for(model)
+    {
+        return Err(Error::NativeHarness {
+            model: model.to_owned(),
+            worker: native,
+        });
+    }
+    Ok(())
 }
 
 /// What went wrong with a run, and what helps instead.
 fn failure(error: RunError, runs: &Runs, program: &str) -> Error {
-    let way_out = match error {
+    let way_out = match &error {
         RunError::GoesOn(id) => Some(format!(
             "to tell it something: {program} run steer {id} '...'"
         )),
+        RunError::SameWorktree(id, _) => Some(format!(
+            "wait for it with {program} run follow {id}, or use another worktree"
+        )),
         RunError::HasEnded(id) => {
-            let record = runs.find(id).ok();
+            let record = runs.find(*id).ok();
             record.and_then(|record| next(&record, program))
         }
         _ => None,
@@ -156,12 +310,14 @@ fn begin(
     environment: &Environment,
 ) -> Result<(Launcher, Order), Error> {
     let worker = request.harness.unwrap_or(Worker::ClaudeCode);
+    let model = request.model.clone().unwrap_or_default();
+    check_model(worker, &model)?;
     let launcher = launcher(worker, environment)?;
     let here = environment.directory.clone().unwrap_or_default();
     let order = Order {
         kind,
         harness: worker.name().to_owned(),
-        model: request.model.clone().unwrap_or_default(),
+        model,
         effort: request.effort.clone(),
         directory: request
             .directory
@@ -172,6 +328,7 @@ fn begin(
         caller: None,
         after: None,
         session: None,
+        web: false,
     };
     Ok((launcher, order))
 }
@@ -182,6 +339,7 @@ fn resume(id: u32, runs: &Runs, environment: &Environment) -> Result<(Launcher, 
     let order = order.map_err(|error| failure(error, runs, &environment.program))?;
     let worker = Worker::from_name(&order.harness);
     let worker = worker.ok_or(Error::Delegation(RunError::Unknown(id), None))?;
+    check_model(worker, &order.model)?;
     let mut launcher = launcher(worker, environment)?;
     launcher.home.clone_from(&order.home);
     let account = environment.account(&launcher);

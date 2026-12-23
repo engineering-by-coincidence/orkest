@@ -26,7 +26,13 @@ pub(crate) struct Cli {
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     /// Ask another model, which can read here but change nothing.
-    Consult(Request),
+    Consult {
+        /// Let the model look things up on the web.
+        #[arg(long)]
+        web: bool,
+        #[command(flatten)]
+        request: Request,
+    },
     /// Say what this session is doing, for the other agents.
     Focus {
         /// A few words. An empty text takes them away.

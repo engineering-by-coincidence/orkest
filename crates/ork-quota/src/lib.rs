@@ -10,7 +10,7 @@ use ork_harness::usage::Usage;
 use ork_home::{create_private, replace};
 use serde::{Deserialize, Serialize};
 
-pub use reading::{PaceNote, Reading, Window, pace};
+pub use reading::{Exhausted, PaceNote, Pool, Reading, Window, pace};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Account {
@@ -34,7 +34,7 @@ pub struct Report {
     pub problem: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Saved {
     account: Account,
     tried: Option<u64>,
@@ -90,6 +90,33 @@ impl Quota {
             accounts: readings.iter().map(Reading::from).collect(),
             problem,
         }
+    }
+
+    /// Reads one account, asking it only when its saved reading is due, without dropping the saved
+    /// readings of other accounts.
+    pub fn read_one(
+        &self,
+        account: &Account,
+        now: impl Fn() -> u64,
+        ask: impl FnOnce(&Account) -> Result<Usage, String>,
+    ) -> Reading {
+        let lock = self.lock().ok();
+        let mut known = self.load();
+        let mut entry = saved(account, &known);
+        if due(&entry, now()) {
+            entry.record(ask(&entry.account), now());
+            if let Some(existing) = known.iter_mut().find(|it| {
+                it.account.harness == account.harness && it.account.account == account.account
+            }) {
+                existing.clone_from(&entry);
+            } else {
+                known.push(entry.clone());
+            }
+            if lock.is_some() {
+                let _ = self.save(&known);
+            }
+        }
+        Reading::from(&entry)
     }
 
     fn save(&self, readings: &[Saved]) -> io::Result<()> {

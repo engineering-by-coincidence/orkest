@@ -10,14 +10,14 @@ with ORK_RUN=2
      PWD=SANDBOX
 And now?
 
-$ codex exec --json --skip-git-repo-check --disable apps --disable plugins --model m-1 --ignore-user-config -c sandbox_mode="read-only" -c approval_policy="never" -c model_reasoning_effort="high" -
+$ codex exec --json --skip-git-repo-check --disable apps --disable plugins --model m-1 --ignore-user-config -c sandbox_mode="read-only" -c approval_policy="never" -c web_search="disabled" -c model_reasoning_effort="high" -
 with ORK_RUN=1
      PWD=SANDBOX
 Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
 
 Why?
 
-$ codex exec resume s-1 --json --skip-git-repo-check --disable apps --disable plugins --model m-1 --ignore-user-config -c sandbox_mode="read-only" -c approval_policy="never" -c model_reasoning_effort="high" -
+$ codex exec resume s-1 --json --skip-git-repo-check --disable apps --disable plugins --model m-1 --ignore-user-config -c sandbox_mode="read-only" -c approval_policy="never" -c web_search="disabled" -c model_reasoning_effort="high" -
 with ORK_RUN=2
      PWD=SANDBOX
 And now?

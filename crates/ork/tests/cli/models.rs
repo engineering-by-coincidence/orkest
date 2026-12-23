@@ -155,3 +155,35 @@ fn a_cli_does_not_take_the_session_that_calls_for_its_own() {
     assert_eq!((run.code, run.stderr.as_str()), (Some(0), ""));
     assert_eq!(run.stdout, "opencode  /----set-set\n");
 }
+
+#[test]
+fn opencode_leaves_out_models_that_have_a_cli_of_their_own() {
+    let sandbox = Sandbox::new();
+    sandbox.script(
+        "bin/opencode",
+        r#"[ "$*" = models ] || exit 1
+/bin/cat <<'END'
+opencode/free
+opencode/claude-opus-4-6
+opencode/gpt-5-nano
+opencode/gpt-oss-120b
+openrouter/anthropic/claude-sonnet-4
+openrouter/~anthropic/claude-fable-5
+openrouter/openai/gpt-6-sol
+openrouter/~openai/gpt-oss-20b:free
+openrouter/google/gemini-3-pro
+openrouter/~google/gemma-3-27b-it
+openrouter/deepseek/deepseek-v4
+END"#,
+    );
+    let run = sandbox.ork(&["models", "opencode"]);
+    let expected = "\
+opencode  opencode/free
+opencode  opencode/gpt-oss-120b
+opencode  openrouter/~openai/gpt-oss-20b:free
+opencode  openrouter/~google/gemma-3-27b-it
+opencode  openrouter/deepseek/deepseek-v4
+";
+    assert_eq!((run.code, run.stderr.as_str()), (Some(0), ""));
+    assert_eq!(run.stdout, expected);
+}

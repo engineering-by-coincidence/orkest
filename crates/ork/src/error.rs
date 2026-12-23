@@ -5,6 +5,7 @@ use std::io;
 use std::path::PathBuf;
 
 use ork_delegation::{Refusal, RunError};
+use ork_harness::Worker;
 use ork_home::HomeError;
 use ork_mail::MailError;
 use ork_sessions::FocusError;
@@ -30,6 +31,11 @@ pub(crate) enum Error {
     /// The file with what the user allows makes no sense.
     Policy(io::Error),
     NotAllowed(Refusal),
+    NativeHarness {
+        model: String,
+        worker: Worker,
+    },
+    AllowanceUsedUp(String),
     /// What helps instead, if anything does.
     Delegation(RunError, Option<String>),
     Gate(io::Error),
@@ -113,6 +119,14 @@ impl Error {
                 write!(formatter, "could not read what the user allows: {error}")
             }
             Self::NotAllowed(refusal) => write!(formatter, "{refusal}"),
+            Self::NativeHarness { model, worker } => write!(
+                formatter,
+                "opencode is only for models with open weights; {model} has a CLI of its own, `{}` \
+                 (use --harness {})",
+                worker.program(),
+                worker.name()
+            ),
+            Self::AllowanceUsedUp(reason) => write!(formatter, "{reason}"),
             Self::Delegation(error, way_out) => {
                 write!(formatter, "{error}")?;
                 let mut way_out = way_out.iter();
@@ -133,18 +147,7 @@ impl Error {
             Self::Focus(error) => write!(formatter, "could not set the text: {error}"),
             Self::Send(error) => write!(formatter, "could not send the message: {error}"),
             Self::Mailbox(error) => write!(formatter, "could not open the mailbox: {error}"),
-            Self::NoRecipient { to, others } => {
-                write!(formatter, "`{to}` is no other open session")?;
-                let introduction = if others.is_empty() {
-                    ", and there is none"
-                } else {
-                    "; these are:"
-                };
-                write!(formatter, "{introduction}")?;
-                others
-                    .iter()
-                    .try_for_each(|it| write!(formatter, "\n  {it}"))
-            }
+            Self::NoRecipient { to, others } => no_recipient(formatter, to, others),
             Self::NoMessage(id) => {
                 write!(formatter, "this session has no message with the id `{id}`")
             }
@@ -157,6 +160,19 @@ impl Error {
             ),
         }
     }
+}
+
+fn no_recipient(formatter: &mut fmt::Formatter<'_>, to: &str, others: &[String]) -> fmt::Result {
+    write!(formatter, "`{to}` is no other open session")?;
+    let introduction = if others.is_empty() {
+        ", and there is none"
+    } else {
+        "; these are:"
+    };
+    write!(formatter, "{introduction}")?;
+    others
+        .iter()
+        .try_for_each(|it| write!(formatter, "\n  {it}"))
 }
 
 impl fmt::Display for Error {

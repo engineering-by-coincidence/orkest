@@ -29,6 +29,13 @@ pub struct Window {
     pub pace: Option<f64>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Exhausted {
+    pub window: String,
+    pub resets: Option<u64>,
+    pub has_credits: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaceNote {
     RunsOutEarly,
@@ -62,6 +69,67 @@ impl From<&Saved> for Reading {
                 })
                 .collect(),
         }
+    }
+}
+
+impl Pool {
+    /// Whether this pool limits `model`: unnamed pools count for every model, and named pools
+    /// count when one of their words is part of `model`, whatever the case.
+    pub fn counts_for(&self, model: &str) -> bool {
+        let Some(name) = self.name.as_deref().filter(|name| !name.trim().is_empty()) else {
+            return true;
+        };
+        let model = model.to_lowercase();
+        name.split(|letter: char| !letter.is_alphanumeric() && letter != '-' && letter != '.')
+            .map(|word| word.trim_matches(['-', '.']))
+            .filter(|word| word.chars().any(char::is_alphabetic))
+            .map(str::to_lowercase)
+            .filter(|word| !matches!(word.as_str(), "and" | "or"))
+            .any(|word| model.contains(&word))
+    }
+}
+
+impl Reading {
+    /// Which allowance of this account is used up for `model` at `now`, if a fresh reading says
+    /// so. Unknown or failed readings refuse nothing.
+    pub fn used_up(&self, model: &str, now: u64) -> Option<Exhausted> {
+        if self.read.is_none() || self.problem.is_some() {
+            return None;
+        }
+        if self.account.harness == "kiro" {
+            let credits = self.credits.as_ref().filter(|it| !it.unlimited)?;
+            return (credits.left? <= 0.0).then(|| Exhausted {
+                window: "credits".to_owned(),
+                resets: credits.resets.filter(|reset| *reset > now),
+                has_credits: false,
+            });
+        }
+        let exhausted = self
+            .pools
+            .iter()
+            .filter(|pool| pool.counts_for(model))
+            .flat_map(|pool| pool.windows.iter().map(move |window| (pool, window)))
+            .filter(|(_, window)| {
+                window.allowance.left < 0.5
+                    && window.allowance.resets.is_none_or(|reset| reset > now)
+            })
+            .max_by_key(|(_, window)| window.allowance.resets.unwrap_or(0));
+        let (pool, window) = exhausted?;
+        let name = pool.name.as_deref().filter(|name| !name.trim().is_empty());
+        let label = name.map_or_else(
+            || window.allowance.name.clone(),
+            |pool| format!("{pool} {}", window.allowance.name),
+        );
+        let has_credits = self.account.harness == "codex"
+            && self
+                .credits
+                .as_ref()
+                .is_some_and(|it| it.unlimited || it.left.is_some_and(|left| left > 0.0));
+        Some(Exhausted {
+            window: label,
+            resets: window.allowance.resets,
+            has_credits,
+        })
     }
 }
 
@@ -195,6 +263,125 @@ mod tests {
         assert_eq!(
             make(24.0, nine_tenths, week).pace_note(Some(nine_tenths), nine_tenths),
             None
+        );
+    }
+
+    #[test]
+    fn unnamed_and_matching_named_pools_count_for_a_model() {
+        let pool = |name: Option<&str>| super::Pool {
+            name: name.map(str::to_owned),
+            windows: Vec::new(),
+        };
+        assert!(pool(None).counts_for("claude-opus-4-6"));
+        assert!(pool(Some("Fable")).counts_for("claude-fable-5"));
+        assert!(!pool(Some("Fable")).counts_for("claude-opus-4-6"));
+        assert!(pool(Some("Gemini Models")).counts_for("gemini-4-carbon-high"));
+        assert!(!pool(Some("Gemini Models")).counts_for("claude-sonnet-4-6"));
+        assert!(pool(Some("Claude & GPT-OSS")).counts_for("claude-sonnet-4-6"));
+        assert!(pool(Some("Claude & GPT-OSS")).counts_for("gpt-oss-120b-medium"));
+        assert!(!pool(Some("Claude & GPT-OSS")).counts_for("gpt-6-sol"));
+        assert!(pool(Some("GPT-5.3-Codex-Spark")).counts_for("gpt-5.3-codex-spark"));
+        assert!(!pool(Some("GPT-5.3-Codex-Spark")).counts_for("gpt-6-sol"));
+    }
+
+    #[test]
+    fn used_up_checks_matching_pools_half_percent_threshold_and_resets() {
+        use super::{Exhausted, Pool, Reading};
+        use crate::Account;
+        use ork_harness::usage::Credits;
+
+        let window = |name: &str, left: f64, resets: Option<u64>| ReadingWindow {
+            allowance: Window {
+                name: name.into(),
+                minutes: Some(300),
+                left,
+                resets,
+            },
+            pace: None,
+        };
+        let mut reading = Reading {
+            account: Account {
+                harness: "codex".into(),
+                account: "/u/.codex".into(),
+                name: "Codex".into(),
+            },
+            plan: None,
+            read: Some(100),
+            problem: None,
+            pools: vec![
+                Pool {
+                    name: None,
+                    windows: vec![window("5h", 0.5, Some(500))],
+                },
+                Pool {
+                    name: Some("Fable".into()),
+                    windows: vec![window("weekly", 0.0, Some(900))],
+                },
+            ],
+            credits: None,
+        };
+        assert_eq!(reading.used_up("gpt-6-sol", 200), None);
+        assert_eq!(
+            reading.used_up("claude-fable-5", 200),
+            Some(Exhausted {
+                window: "Fable weekly".into(),
+                resets: Some(900),
+                has_credits: false,
+            })
+        );
+        assert_eq!(reading.used_up("claude-fable-5", 900), None);
+
+        reading.pools[0].windows[0].allowance.left = 0.4;
+        reading.credits = Some(Credits {
+            left: Some(12.5),
+            currency: None,
+            unlimited: false,
+            resets: None,
+        });
+        assert_eq!(
+            reading.used_up("gpt-6-sol", 200),
+            Some(Exhausted {
+                window: "5h".into(),
+                resets: Some(500),
+                has_credits: true,
+            })
+        );
+        reading.problem = Some("offline".into());
+        assert_eq!(reading.used_up("gpt-6-sol", 200), None);
+    }
+
+    #[test]
+    fn kiro_is_used_up_only_when_bounded_credits_reach_zero() {
+        use super::{Exhausted, Reading};
+        use crate::Account;
+        use ork_harness::usage::Credits;
+
+        let make = |left: Option<f64>, unlimited: bool| Reading {
+            account: Account {
+                harness: "kiro".into(),
+                account: "/u/.kiro".into(),
+                name: "Kiro".into(),
+            },
+            plan: None,
+            read: Some(100),
+            problem: None,
+            pools: Vec::new(),
+            credits: Some(Credits {
+                left,
+                currency: None,
+                unlimited,
+                resets: Some(800),
+            }),
+        };
+        assert_eq!(make(Some(0.01), false).used_up("auto", 200), None);
+        assert_eq!(make(None, true).used_up("auto", 200), None);
+        assert_eq!(
+            make(Some(0.0), false).used_up("auto", 200),
+            Some(Exhausted {
+                window: "credits".into(),
+                resets: Some(800),
+                has_credits: false,
+            })
         );
     }
 }

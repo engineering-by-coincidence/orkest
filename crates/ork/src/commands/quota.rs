@@ -1,10 +1,11 @@
 //! ork quota: saved allowances, refreshed only when they are due.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ork_harness::usage::{self, Credits, Usage};
 use ork_harness::{Launcher, Worker};
+use ork_home::Home;
 use ork_quota::{Account, Mode, PaceNote, Quota, Reading, Window};
 use serde::Serialize;
 
@@ -64,6 +65,51 @@ pub(crate) fn run(refresh: bool, cached: bool, environment: &Environment) -> Res
     })
 }
 
+/// Reads the single account that a worker run will use, refreshing it only when it is due.
+pub(crate) fn reading_for(
+    worker: Worker,
+    launcher: &Launcher,
+    account_id: &str,
+    home: &Home,
+    environment: &Environment,
+) -> Option<Reading> {
+    if worker == Worker::OpenCode || worker.account_variables().contains(&account_id) {
+        return None;
+    }
+    let (name, probe_home) = if worker == Worker::ClaudeCode {
+        let path = PathBuf::from(account_id);
+        let usual = environment
+            .user_home
+            .as_ref()
+            .map(|user| user.join(".claude"));
+        let name = claude_name(&path, usual.as_deref());
+        (name, (usual.as_ref() != Some(&path)).then_some(path))
+    } else {
+        (worker_label(worker).to_owned(), launcher.home.clone())
+    };
+    let account = Account {
+        harness: worker.name().to_owned(),
+        account: account_id.to_owned(),
+        name,
+    };
+    let probe = Launcher {
+        worker,
+        program: launcher.program.clone(),
+        without: launcher.without.clone(),
+        home: probe_home,
+    };
+    Some(Quota::new(home.root()).read_one(
+        &account,
+        || environment::now().as_secs(),
+        |_| {
+            probe
+                .worker
+                .usage(&probe, environment::now().as_secs(), &environment.temporary)
+                .map_err(|error| error.to_string())
+        },
+    ))
+}
+
 fn ask_probe(probe: &Probe, environment: &Environment) -> Result<Usage, String> {
     match probe {
         Probe::Cli(launcher) => launcher
@@ -107,15 +153,10 @@ fn accounts(environment: &Environment) -> Vec<(Account, Probe)> {
         if worker == Worker::ClaudeCode {
             installed.extend(claude_accounts(environment, &launcher));
         } else {
-            let name = match worker {
-                Worker::Codex => "Codex",
-                Worker::Antigravity => "Antigravity",
-                _ => "Kiro",
-            };
             let account = Account {
                 harness: worker.name().to_owned(),
                 account: environment.account(&launcher),
-                name: name.to_owned(),
+                name: worker_label(worker).to_owned(),
             };
             installed.push((account, Probe::Cli(launcher)));
         }
@@ -123,24 +164,35 @@ fn accounts(environment: &Environment) -> Vec<(Account, Probe)> {
     installed
 }
 
+fn worker_label(worker: Worker) -> &'static str {
+    match worker {
+        Worker::Codex => "Codex",
+        Worker::Antigravity => "Antigravity",
+        _ => "Kiro",
+    }
+}
+
+fn claude_name(home: &Path, usual: Option<&Path>) -> String {
+    if usual == Some(home) {
+        return "Claude Code".to_owned();
+    }
+    let name = home
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let suffix = name.strip_prefix(".claude-").unwrap_or(name);
+    format!("Claude Code {suffix}")
+}
+
 fn claude_accounts(environment: &Environment, base: &Launcher) -> Vec<(Account, Probe)> {
     let worker = Worker::ClaudeCode;
+    let usual = environment
+        .user_home
+        .as_ref()
+        .map(|home| home.join(".claude"));
     let mut installed = Vec::new();
     for home in usage::claude_homes(&environment.places()) {
-        let usual = environment
-            .user_home
-            .as_ref()
-            .map(|home| home.join(".claude"));
-        let name = home
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        let suffix = name.strip_prefix(".claude-").unwrap_or(name);
-        let name = if usual.as_ref() == Some(&home) {
-            "Claude Code".to_owned()
-        } else {
-            format!("Claude Code {suffix}")
-        };
+        let name = claude_name(&home, usual.as_deref());
         let account = Account {
             harness: worker.name().to_owned(),
             account: home.display().to_string(),

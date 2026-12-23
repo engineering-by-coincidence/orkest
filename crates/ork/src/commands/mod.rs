@@ -28,8 +28,8 @@ use crate::output::{self, Format};
 pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Error> {
     let format = Format::from_json_flag(cli.json);
     match &cli.command {
-        Command::Consult(request) => {
-            let is_answered = delegate::run(Kind::Consult, request, format, environment)?;
+        Command::Consult { web, request } => {
+            let is_answered = delegate::run(Kind::Consult, request, *web, format, environment)?;
             Ok(success(is_answered))
         }
         Command::Focus { text } => {
@@ -71,7 +71,9 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
                     delegate::steer(*id, text, environment)?;
                     true
                 }
-                (None, Some(request)) => delegate::run(Kind::Run, request, format, environment)?,
+                (None, Some(request)) => {
+                    delegate::run(Kind::Run, request, false, format, environment)?
+                }
                 (None, None) => return Err(Error::NoText),
             };
             Ok(success(is_answered))

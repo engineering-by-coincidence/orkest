@@ -362,3 +362,102 @@ fn a_request_that_cannot_work_is_refused() {
     }
     assert!(!Path::new(&sandbox.ork_home()).join("runs").exists());
 }
+
+#[test]
+fn web_lookup_is_switched_on_only_with_the_flag_and_antigravity_notes_its_search() {
+    let mut calls = Vec::new();
+    for (harness, program, output) in WORKERS {
+        let sandbox = Sandbox::new();
+        install(&sandbox, program, &print(output));
+        let first = [
+            "consult", "--web", "--harness", harness, "--model", "m-1", "Look", "it", "up.",
+        ];
+        let again = ["consult", "--after", "1", "And", "now?"];
+        for arguments in [&first[..], &again] {
+            let run = sandbox.ork(arguments);
+            assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ANSWER\n"));
+            if harness == "antigravity" {
+                assert!(
+                    !run.stderr.contains("may search"),
+                    "with --web antigravity needs no warning: {}",
+                    run.stderr
+                );
+            }
+            calls.push(call(&sandbox).show());
+        }
+    }
+    assert_snapshot("consult_web.txt", &calls.join("\n"));
+
+    // Without --web, Antigravity says in one line that its model may search.
+    let sandbox = Sandbox::new();
+    install(&sandbox, "agy", &print(WORKERS[2].2));
+    let without_web = sandbox.ork(&[
+        "consult", "--harness", "antigravity", "--model", "m-1", "Why?",
+    ]);
+    assert_eq!(
+        (without_web.code, without_web.stdout.as_str()),
+        (Some(0), "ANSWER\n")
+    );
+    let search_notes: Vec<_> = without_web
+        .stderr
+        .lines()
+        .filter(|line| line.contains("this model may search"))
+        .collect();
+    assert_eq!(search_notes.len(), 1, "{}", without_web.stderr);
+
+    // ork run has no --web option: user settings decide there.
+    let run_web = sandbox.ork(&[
+        "run", "--web", "--harness", "antigravity", "--model", "m-1", "Go.",
+    ]);
+    assert_eq!(run_web.code, Some(2));
+}
+
+#[test]
+fn opencode_takes_only_open_weight_models_and_names_the_native_cli_for_others() {
+    let sandbox = Sandbox::new();
+    install(&sandbox, "opencode", &print(WORKERS[3].2));
+
+    for (model, cli, harness) in [
+        (
+            "openrouter/anthropic/claude-sonnet-4",
+            "claude",
+            "claude-code",
+        ),
+        (
+            "openrouter/~anthropic/claude-fable-5",
+            "claude",
+            "claude-code",
+        ),
+        ("opencode/claude-opus-4-6", "claude", "claude-code"),
+        ("openrouter/openai/gpt-6-sol", "codex", "codex"),
+        ("openrouter/~openai/o3-pro", "codex", "codex"),
+        ("openrouter/google/gemini-3-pro", "agy", "antigravity"),
+        ("~google/gemini-flash-latest", "agy", "antigravity"),
+    ] {
+        for command in ["consult", "run"] {
+            let refused = sandbox.ork(&[command, "--harness", "opencode", "--model", model, "Go."]);
+            assert_eq!(refused.code, Some(1), "{command} {model}");
+            assert!(refused.stderr.contains(cli), "{}", refused.stderr);
+            assert!(refused.stderr.contains(harness), "{}", refused.stderr);
+        }
+    }
+
+    for open_model in [
+        "openrouter/openai/gpt-oss-120b",
+        "openrouter/~openai/gpt-oss-20b:free",
+        "gpt-oss-120b",
+        "openrouter/google/gemma-3-27b-it",
+        "openrouter/~google/gemma-2-9b-it",
+        "gemma-3-12b",
+        "openrouter/deepseek/deepseek-v4",
+    ] {
+        let allowed = sandbox.ork(&[
+            "consult", "--harness", "opencode", "--model", open_model, "Why?",
+        ]);
+        assert_eq!(
+            (allowed.code, allowed.stdout.as_str()),
+            (Some(0), "ANSWER\n"),
+            "{open_model}"
+        );
+    }
+}

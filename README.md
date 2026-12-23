@@ -18,8 +18,9 @@ ground-up rewrite as a single Rust binary. It does six jobs, for Claude Code, Co
   while the other agent works. An idle session is woken, and the sender is told what came of it.
 - **Delegation.** `ork2 run --harness codex --model <model> '...'` hands a task to another model, which
   works in this directory by itself. `ork2 consult` does the same with a question: there the model can
-  read, but change nothing. Both go through Claude Code, Codex, Antigravity, OpenCode or Kiro, say on
-  whose account, and print the answer. With `--after <number>` they go on with a conversation.
+  read, but change nothing, and only `ork2 consult --web` lets it look things up on the web. Both go
+  through Claude Code, Codex, Antigravity, OpenCode or Kiro, say on whose account, and print the answer.
+  With `--after <number>` they go on with a conversation.
   `ork2 run follow <number>` shows what a model does, and `ork2 run steer <number> '...'` tells it
   something meanwhile. `ork2 models` lists the exact names of the models that they offer.
 - **Quota.** `ork2 quota` shows what is left of each account, when it resets, and whether it lasts until
@@ -98,7 +99,10 @@ list in `~/.config/ork/policy.json` what may be used there:
 
 ```json
 {
-  "~/work": [{ "harness": "claude-code" }, { "harness": "codex", "model": "gpt-*" }],
+  "~/work": [
+    { "harness": "claude-code" },
+    { "harness": "codex", "model": "gpt-*", "credits": true }
+  ],
   "~/hobby": [{ "harness": "claude-code", "account": "~/.claude-private" }]
 }
 ```
@@ -106,8 +110,10 @@ list in `~/.config/ork/policy.json` what may be used there:
 The closest directory counts. A worktree has to obey what its repository says as well. An account is what
 `ork2 run` calls it: the home with the login, or the name of the variable with a key. For OpenCode and
 Kiro, `ork2` always names the home of the login, also when a key in the environment pays, so a policy
-cannot tell the two apart there. A mistake in this file, such as a directory that does not exist, stops
-both commands everywhere.
+cannot tell the two apart there. `"credits": true` lets a Codex run spend bought credits once the
+account's allowance is used up; without it, such a run is refused at the start and stopped if it reaches
+them while it works. A mistake in this file, such as a directory that does not exist, stops both commands
+everywhere.
 
 ## Develop
 
