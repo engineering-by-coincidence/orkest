@@ -46,36 +46,52 @@ done"#;
 /// How many lines a worker's complaint can have.
 const LINES: usize = 5;
 
+/// How often a worker is sent back to work after its CLI has given up.
+const MOST_RETURNS: usize = 10;
+
+/// How a turn of a worker ended.
+struct End {
+    /// Its answer, or why there is none.
+    outcome: Result<String, String>,
+    /// What someone wants to tell it next.
+    addition: Option<String>,
+    /// True when its CLI gave up because something was refused.
+    gave_up: bool,
+}
+
 impl Run {
     /// Lets the worker do what it is told, for so long at most, and tells it more if someone wants
-    /// that. Returns its answer. If there is none, the record says why.
+    /// that. When its CLI gives up because of a refusal, it is sent back to work with the other text.
+    /// Returns its answer. If there is none, the record says why.
     pub fn work(
         &mut self,
         launcher: &Launcher,
         text: &str,
+        after_refusal: &str,
         limit: Duration,
     ) -> Result<Option<String>, RunError> {
         let mut text = text.to_owned();
+        let mut returns = 0;
         loop {
             let turn = self.turn(launcher, &text, limit);
             let turn = turn.map_err(RunError::Start).inspect_err(|error| {
                 self.end(Err(error.to_string()));
             });
-            let (outcome, addition) = turn?;
-            match addition {
-                Some(addition) => text = addition,
-                None => return Ok(self.end(outcome)),
-            }
+            let end = turn?;
+            text = match end.addition {
+                Some(addition) => addition,
+                None if end.gave_up && returns < MOST_RETURNS => {
+                    returns += 1;
+                    after_refusal.to_owned()
+                }
+                None => return Ok(self.end(end.outcome)),
+            };
+            self.log(&format!("> {text}"));
         }
     }
 
-    /// Lets the worker do one turn. Returns its answer or why there is none, and what to tell it next.
-    fn turn(
-        &mut self,
-        launcher: &Launcher,
-        text: &str,
-        limit: Duration,
-    ) -> io::Result<(Result<String, String>, Option<String>)> {
+    /// Lets the worker do one turn.
+    fn turn(&mut self, launcher: &Launcher, text: &str, limit: Duration) -> io::Result<End> {
         let order = &self.record.order;
         let turn = Turn {
             may_write: order.kind == Kind::Run,
@@ -100,7 +116,8 @@ impl Run {
         let is_late = self.listen(&mut child, &lines, &mut stream, limit)?;
         let _ = watch.kill().and_then(|()| watch.wait());
         let can_go_on = !is_late && stream.session().is_some();
-        let addition = can_go_on.then(|| self.addition());
+        let addition = can_go_on.then(|| self.addition()).flatten();
+        let gave_up = can_go_on && stream.gave_up();
         let outcome = stream.finish().map_err(|reason| {
             if is_late {
                 return "its time was up".to_owned();
@@ -108,7 +125,11 @@ impl Run {
             let reason = reason.or_else(|| self.complaint());
             reason.unwrap_or_else(|| "it ended without a word".to_owned())
         });
-        Ok((outcome, addition.flatten()))
+        Ok(End {
+            outcome,
+            addition,
+            gave_up,
+        })
     }
 
     /// Writes down what the worker reports, until it has ended. Stops it when someone wants to tell it
@@ -166,11 +187,10 @@ impl Run {
     }
 
     /// Takes what someone wants to tell the worker. That one waits until it is gone.
-    fn addition(&mut self) -> Option<String> {
+    fn addition(&self) -> Option<String> {
         let path = self.directory.join(ADDITION);
         let text = fs::read_to_string(&path).ok()?;
         fs::remove_file(path).ok()?;
-        self.log(&format!("> {text}"));
         Some(text)
     }
 

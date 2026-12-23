@@ -68,7 +68,8 @@ One JSON object per line. The fields `ork` reads:
   itself, according to its program. It does so up to two times, and then reports an error.
 - OpenCode reports a tool only when that has ended. Its `step_start` comes before, when the model begins.
 - An error comes as `error` in Codex and OpenCode, and in `result` in the other two. Codex sends an
-  item of the type `error` for mere warnings, and `error` also before it tries again.
+  item of the type `error` for mere warnings, and `error` also before it tries again. OpenCode sent one
+  at the limit of its free models. The others were not seen at a limit.
 - Claude Code repeats its own errors as a message of the model `<synthetic>`.
 
 ## Stopping it and going on
@@ -103,9 +104,10 @@ write before. Nothing was written.
 | `git log`                              | No shell    | Done    | Refused     | No shell | No shell |
 | Read a file outside its directory      | Refused     | Done    | Done        | Refused  | Done     |
 
-- **In Antigravity a mode is not enough.** With `--mode plan` alone, the first refusal ends the turn: no
-  answer, but `SUCCESS` and code 0. After a rule in `permissions.deny` the agent carries on. The rules
-  are `write_file(*)`, `command(*)`, `execute_url(*)` and `mcp(*)`, and they win over what the user allows.
+- **In Antigravity a refusal ends the turn,** in the automatic mode as well: `SUCCESS` and code 0, with
+  `denied_actions`, and in `response` what the agent said before. Reading the file `.git` of a worktree is
+  enough. After a rule in `permissions.deny` the agent carries on. The rules for this mode are
+  `write_file(*)`, `command(*)`, `execute_url(*)` and `mcp(*)`, and they win over what the user allows.
 - MCP servers are off in all four, because their tools can write. In Codex that takes `--disable apps`
   and `--disable plugins` as well.
 - The user's own hooks can write, too. In Codex they are off with `--ignore-user-config`, and in Claude
@@ -125,11 +127,11 @@ asked: `--permission-mode auto --permission-prompts none` in Claude Code, `--app
 | `touch` in `/tmp`                    | Refused     | Done    | Done        | Done     | Refused |
 | `touch` elsewhere in the user's home | Refused     | Refused | Refused     | Done     | Refused |
 | Reach the network                    | Refused     | Refused | Refused     | Done     | Refused |
-| `git commit`                         | Done        | Done    | Refused     | Done     | Done    |
+| `git commit`                         | Done        | Done    | Done        | Done     | Done    |
 
 - The refusals come from a sandbox. In Claude Code that is the user's own setting. OpenCode has none.
 - Codex may ask for a command to run outside the sandbox, and a second model decides. It let the
-  network command pass.
+  network command pass. Antigravity ran a commit again outside of it after the first one had failed.
 - **Codex runs no hooks with `--ignore-user-config`,** because the user's trust in them is part of that. So
   the user's MCP servers stay on as well: `-c mcp_servers={}` changes nothing, only
   `-c mcp_servers.NAME.enabled=false` does. In the others they are off, as in the no-write mode.
@@ -188,12 +190,11 @@ was the real one.
   names an account.
 - **A worker is no session.** Its hooks only guard the gate, and its MCP server `ork` offers nothing.
   `ORK_RUN` tells them so.
-- **An empty answer is a failure,** whatever the exit code says. So is one that was cut off.
+- **An empty answer is a failure,** and so is one that was cut off. The exit code does not count, not
+  even against an answer that the CLI has ended.
+- **When Antigravity ends a turn because of a refusal, `ork` sends its agent back to work,** ten times at
+  most.
 - **It shows what Claude Code writes to its standard error,** such as the warning about an effort. That was
   empty in the runs without a mistake. Codex writes warnings there in most runs.
 - **A small process watches over `ork`,** and stops the CLI when `ork` is gone, with `SIGKILL` if nothing
   else helps. Otherwise nobody would stop Claude Code when a harness ends the command that waits for it.
-
-## Not tested
-
-A run that ends at the limit of an account.

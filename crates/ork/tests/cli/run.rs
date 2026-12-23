@@ -82,6 +82,42 @@ fn a_question_can_come_after_a_task_and_the_other_way_round() {
     }
 }
 
+/// Antigravity ends a turn like this when it refuses something, whatever its agent was about to do.
+const GIVEN_UP: &str = r#"{"event":"init","conversation_id":"s-1"}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","text_delta":"I look."}}
+{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"/.git"}}}}
+{"event":"step_update","step_update":{"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"error":{"message":"denied"}}}}
+{"event":"result","result":{"status":"SUCCESS","response":"I look.","denied_actions":[{"action":"read_file"}]}}"#;
+
+#[test]
+fn a_refusal_is_not_the_end_of_the_work() {
+    for (refusals, turns, code, answer) in [(2, 3, 0, "ANSWER\n"), (99, 11, 1, "")] {
+        let sandbox = Sandbox::new();
+        let count = sandbox.path("count").display().to_string();
+        let work = format!(
+            "echo >> '{count}'\nif [ $(/usr/bin/wc -l < '{count}') -le {refusals} ]; then\n{}\nexit\nfi\n{}",
+            print(GIVEN_UP),
+            print(WORKERS[2].2)
+        );
+        install(&sandbox, "agy", &work);
+        let hand = [
+            "run", "--harness", "antigravity", "--model", "m-1", "Do it.",
+        ];
+        let run = sandbox.ork(&hand);
+        assert_eq!((run.code, run.stdout.as_str()), (Some(code), answer));
+        let is_refused = run.stderr.contains(": it was refused read_file\n");
+        assert_eq!(is_refused, answer.is_empty(), "{}", run.stderr);
+
+        assert_eq!(fs::read_to_string(count).unwrap().lines().count(), turns);
+        let call = call(&sandbox);
+        assert!(call.words.contains("--conversation s-1"), "{}", call.words);
+        let text = "What you tried last was refused";
+        assert!(call.input.contains(text), "{}", call.input);
+        let log = sandbox.ork(&["run", "follow", "1"]).stdout;
+        assert_eq!(log.matches(&format!("> {text}")).count(), turns - 1);
+    }
+}
+
 #[test]
 fn whoever_hands_out_a_task_learns_how_to_reach_the_worker() {
     let run = answering().ork(&HAND);

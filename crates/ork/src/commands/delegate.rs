@@ -59,7 +59,7 @@ pub(crate) fn run(
     let fail = |error| failure(error, &runs, program);
     let mut run = runs.begin(order, &text, now).map_err(fail)?;
     output::note(&introduction(&run.record, program));
-    let answer = run.work(&launcher, &text, request.limit);
+    let answer = run.work(&launcher, &text, texts::AFTER_REFUSAL, request.limit);
     let report = Report {
         answer: answer.map_err(fail)?,
         record: run.record.clone(),
