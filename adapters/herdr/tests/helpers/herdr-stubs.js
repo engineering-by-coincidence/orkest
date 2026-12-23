@@ -95,6 +95,14 @@ function makeElement(tag, elementId = null) {
   return proxy;
 }
 
+Object.defineProperty(globalThis, "window", {
+  value: {
+    paint_path: (_path, bg) => makeElement("paint_path", bg),
+  },
+  configurable: true,
+  writable: true,
+});
+
 class InputStateStub {
   constructor(opts = {}) {
     this.placeholder = opts.placeholder || "";
@@ -162,17 +170,31 @@ const state = {
   windowValue: null,
   layoutValue: defaultLayout(),
   layoutOptionsValue: { sidebar_button: "rail", helpers: "show" },
+  keysList: [],
+  machinesList: [],
+  updatesValue: { app: { ready: false, available: false, downloading: false }, mode: "auto" },
   spacesList: [],
   panesList: [],
   terminalsList: [],
   agentsList: [],
   focusedValue: null,
   terminalRowsHandler: () => null,
+  readTextFileHandler: async () => null,
   execHandler: async () => ({ code: 0, stdout: "{}", stderr: "" }),
   hcHandler: async () => ({ code: 0, stdout: "{}", stderr: "" }),
   pickFolderResult: null,
   sharedMap: new Map(),
-  calls: { exec: [], hc: [], run: [], notify: [], badge: [], overlays: [], closedOverlays: [] },
+  calls: {
+    exec: [],
+    hc: [],
+    run: [],
+    notify: [],
+    badge: [],
+    overlays: [],
+    closedOverlays: [],
+    agentOrder: [],
+    watchedFolders: [],
+  },
 };
 
 export function setChecking(flag) {
@@ -200,17 +222,34 @@ export function resetHerdrStubs(overrides = {}) {
         };
   state.layoutValue = overrides.layout ?? defaultLayout();
   state.layoutOptionsValue = { sidebar_button: "rail", helpers: "show", ...overrides.layoutOptions };
+  state.keysList = overrides.keys ?? [];
+  state.machinesList = overrides.machines ?? [];
+  state.updatesValue = overrides.updates ?? {
+    app: { ready: false, available: false, downloading: false },
+    mode: "auto",
+  };
   state.spacesList = overrides.spaces ?? [];
   state.panesList = overrides.panes ?? [];
   state.terminalsList = overrides.terminals ?? [];
   state.agentsList = overrides.agents ?? [];
   state.focusedValue = overrides.focused ?? null;
   state.terminalRowsHandler = overrides.terminalRows ?? (() => null);
+  state.readTextFileHandler = overrides.readTextFile ?? (async () => null);
   state.execHandler = overrides.exec ?? (async () => ({ code: 0, stdout: "{}", stderr: "" }));
   state.hcHandler = overrides.hc ?? (async () => ({ code: 0, stdout: "{}", stderr: "" }));
   state.pickFolderResult = overrides.pickFolderResult ?? null;
   state.sharedMap = new Map(Object.entries(overrides.shared || {}));
-  state.calls = { exec: [], hc: [], run: [], notify: [], badge: [], overlays: [], closedOverlays: [] };
+  state.calls = {
+    exec: [],
+    hc: [],
+    run: [],
+    notify: [],
+    badge: [],
+    overlays: [],
+    closedOverlays: [],
+    agentOrder: [],
+    watchedFolders: [],
+  };
 }
 
 export function getHerdrCalls() {
@@ -300,6 +339,17 @@ export function collectElementTexts(root) {
   return out;
 }
 
+function makePathBuilder() {
+  const b = {
+    move_to: () => b,
+    line_to: () => b,
+    curve_to: () => b,
+    close: () => b,
+    build: () => ({}),
+  };
+  return b;
+}
+
 globalThis.__HERDR_STUBS__ = {
   herdr: {
     agents: () => state.agentsList,
@@ -312,16 +362,19 @@ globalThis.__HERDR_STUBS__ = {
     focused: () => state.focusedValue,
     hc: async (args = []) => (state.calls.hc.push(args), state.hcHandler(args)),
     home: () => state.homeDir,
+    keys: () => state.keysList,
     layout: () => state.layoutValue,
     layoutOptions: () => state.layoutOptionsValue,
+    machines: () => state.machinesList,
     nextCommand: () => new Promise(() => {}),
     notify: (n) => (state.calls.notify.push(n), "note-1"),
     openOverlay: (spec) => (state.calls.overlays.push(spec), "overlay-1"),
     panes: () => state.panesList,
     pickFolder: async () => state.pickFolderResult,
     props: () => state.propsValue,
-    readTextFile: async () => null,
+    readTextFile: async (p) => state.readTextFileHandler(p),
     run: (name, args) => (state.calls.run.push({ name, args }), null),
+    setAgentOrder: (order) => (state.calls.agentOrder.push(order), null),
     setBadge: (text) => (state.calls.badge.push(text), null),
     setShared: (key, val) => (state.sharedMap.set(key, val), null),
     settings: () => state.settingsValue,
@@ -330,6 +383,11 @@ globalThis.__HERDR_STUBS__ = {
     terminalRows: (t, from, count) => state.terminalRowsHandler(t, from, count),
     terminals: () => state.terminalsList,
     theme: () => state.themeValue,
+    updates: () => state.updatesValue,
+    watchFolder: (folder) => {
+      state.calls.watchedFolders.push(folder);
+      return Object.assign(new Promise(() => {}), { cancel() {} });
+    },
     window: () => state.windowValue,
   },
   gpuiBase: {
@@ -342,12 +400,13 @@ globalThis.__HERDR_STUBS__ = {
     v_flex: () => makeElement("v_flex"),
   },
   gpuiKit: {
-    Background: { linear_gradient: (...args) => ({ gradient: args }) },
+    Background: {
+      linear_gradient: (...args) => ({ gradient: args }),
+      solid: (color) => ({ solid: color }),
+    },
     PathBuilder: {
-      fill: () => {
-        const b = { move_to: () => b, line_to: () => b, close: () => b, build: () => ({}) };
-        return b;
-      },
+      fill: () => makePathBuilder(),
+      stroke: () => makePathBuilder(),
     },
     View: ViewStub,
     div: () => makeElement("div"),
@@ -365,10 +424,11 @@ const STUB_URLS = {
 const EXPORTS = {
   herdr: [
     "agents", "appHome", "checking", "closeOverlay", "exec", "focused", "hc",
-    "home", "layout", "layoutOptions", "nextCommand", "notify", "openOverlay",
-    "panes", "pickFolder", "props", "readTextFile", "run", "setBadge",
-    "setShared", "settings", "shared", "spaces", "terminalRows", "terminals",
-    "theme", "window",
+    "home", "keys", "layout", "layoutOptions", "machines", "nextCommand",
+    "notify", "openOverlay", "panes", "pickFolder", "props", "readTextFile",
+    "run", "setAgentOrder", "setBadge", "setShared", "settings", "shared",
+    "spaces", "terminalRows", "terminals", "theme", "updates", "watchFolder",
+    "window",
   ],
   gpuiBase: ["Button", "Toggle", "Input", "InputState", "ScrollHandle", "h_flex", "v_flex"],
   gpuiKit: ["Background", "PathBuilder", "View", "div", "image", "svg"],

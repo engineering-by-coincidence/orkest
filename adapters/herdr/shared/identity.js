@@ -196,6 +196,11 @@ export function formatFolderPath(cwd, homeDir = "") {
   return cwd;
 }
 
+export function isRemoteTerminal(target) {
+  if (!target || typeof target !== "object") return false;
+  return Boolean(target.machine || String(target.terminal ?? target.address ?? "").includes("/"));
+}
+
 export function shortMartianName(fullName, fallback = "agent", modelFallback = "") {
   const clean = cleanText(fullName, 120);
   if (!clean) return fallback;

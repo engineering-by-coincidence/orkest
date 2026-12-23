@@ -1,4 +1,4 @@
-// Derived from Herdr's sheet-tabs mod (Apache-2.0).
+// Derived from Herdr's sheet-tabs mod (Apache-2.0); changed.
 // Element-tree helpers for `ork-tabs`: overflow menu, tab slot, fade, and dock panel controls.
 /* eslint-disable unicorn/max-nested-calls -- GPUI fluent element trees compose nested .child(...) calls. */
 

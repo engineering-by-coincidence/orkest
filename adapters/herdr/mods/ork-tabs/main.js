@@ -1,4 +1,4 @@
-// Derived from Herdr's sheet-tabs mod (Apache-2.0).
+// Derived from Herdr's sheet-tabs mod (Apache-2.0); changed.
 // Workspace tab bar (`ork-tabs`) for Herdr Desktop (`layouts/ork.json`).
 /* eslint-disable unicorn/max-nested-calls -- GPUI fluent element trees compose nested .child(...) calls. */
 

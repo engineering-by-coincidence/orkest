@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "title": "Herdr Amp sheet tabs",
+  "palette": [
+    {
+      "title": "Amp: Toggle Orkest Dock",
+      "command": "ork-amp-tabs.toggle",
+      "words": "amp winamp orkest dock panel"
+    }
+  ]
+}

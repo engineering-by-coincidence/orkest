@@ -1,0 +1,52 @@
+{
+  "name": "Herdr Amp Orkest",
+  "about": "Winamp-styled agent attention, mailbox and usage",
+  "place": "none",
+  "focusable": true,
+  "overlay": {
+    "width": 480,
+    "height": 640
+  },
+  "palette": [
+    {
+      "title": "Orkest Amp: Open Agents Panel",
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "ork-amp",
+        "props": {
+          "mode": "agents"
+        }
+      },
+      "words": "amp winamp orkest agents sessions workers"
+    },
+    {
+      "title": "Orkest Amp: Floating Desk",
+      "command": "mod.open",
+      "args": {
+        "name": "ork-amp"
+      },
+      "words": "amp winamp orkest peers mailbox overlay desk window"
+    },
+    {
+      "title": "Orkest Amp: Usage",
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "ork-amp",
+        "props": {
+          "mode": "usage"
+        }
+      },
+      "words": "amp winamp orkest quota monitor usage limits balances"
+    },
+    {
+      "title": "Orkest Amp: Switch to Orkest Amp Layout",
+      "command": "layout.switch",
+      "args": {
+        "name": "ork-amp"
+      },
+      "words": "amp winamp orkest layout workspace dock sidebar"
+    }
+  ]
+}
