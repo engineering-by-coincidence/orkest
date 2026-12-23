@@ -2,56 +2,79 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Read, Write};
-use std::process::{Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Sender};
-use std::thread;
+use std::io::{self, PipeWriter, Read, Write};
+use std::process::{Command, ExitStatus};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::Turn;
 use crate::logs::Log;
 
 /// How much a heavy command yields to everything else on the machine.
 const NICENESS: &str = "10";
 
-/// How long to wait for the rest of the output once the command has exited. A process it left in
-/// the background can keep the output open for ever, and must not keep the gate shut.
-const LAST_OUTPUT: Duration = Duration::from_secs(1);
+/// How long to wait for more output, all in all, once the command has ended. A process it left in
+/// the background can keep the output open for ever.
+const LAST_WAIT: Duration = Duration::from_secs(1);
+
+/// How much to pass on then at most, because such a process can also write all the time. The command
+/// itself has left less: a pipe holds 64 KB, and on Linux up to 1 MB if a program asks for it.
+const LAST_BYTES: usize = 2 * 1024 * 1024;
 
 /// Where the command's output is shown.
 pub struct Streams {
     pub stdout: Box<dyn Write + Send>,
-    pub stderr: Box<dyn Write + Send>,
+    /// None if it is the same place. Then one pipe takes both, which keeps their lines in order.
+    pub stderr: Option<Box<dyn Write + Send>>,
 }
 
-/// Runs a command and waits for it. A command that does not exist ends with status 127.
+/// What a pump hears.
+enum News {
+    Output(Vec<u8>),
+    /// The command has ended.
+    End,
+}
+
+/// What tells a pump the news, and the thread to wait for.
+type Pump = (SyncSender<News>, JoinHandle<()>);
+
+/// Runs a command and waits for it. A command that does not exist ends with status 127. The turn
+/// ends with the command, because whoever reads its output can take any time.
 pub fn run(
     command: &[OsString],
     variable: (&str, &str),
+    mut turn: Option<Turn>,
     log: Option<&Log>,
     streams: Streams,
 ) -> io::Result<ExitStatus> {
-    let copy = || log.map(|log| log.file.try_clone()).transpose();
-    let (stdout_log, stderr_log) = (copy()?, copy()?);
+    let (stdout, first) = pump(streams.stdout, log)?;
+    let mut pumps = vec![first];
+    let stderr = if let Some(terminal) = streams.stderr {
+        let (stderr, second) = pump(terminal, log)?;
+        pumps.push(second);
+        stderr
+    } else {
+        stdout.try_clone()?
+    };
+    // This takes both pipes with it. The output does not end while one is open for writing here.
     let mut child = at_low_priority(command)
         .env(variable.0, variable.1)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(stdout)
+        .stderr(stderr)
         .spawn()?;
-    let (done, finished) = mpsc::channel();
-    let pumps = [
-        child
-            .stdout
-            .take()
-            .map(|source| pump(source, streams.stdout, stdout_log, done.clone())),
-        child
-            .stderr
-            .take()
-            .map(|source| pump(source, streams.stderr, stderr_log, done)),
-    ];
+    if let Some(turn) = &mut turn {
+        turn.watch(&child);
+    }
     let status = child.wait()?;
-    let deadline = Instant::now() + LAST_OUTPUT;
-    for _ in pumps.iter().flatten() {
-        let _ = finished.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    drop(turn);
+    let (senders, threads): (Vec<_>, Vec<_>) = pumps.into_iter().unzip();
+    for sender in senders {
+        // One pump can be busy with a slow reader for long. The other one has to hear this at once.
+        thread::spawn(move || sender.send(News::End));
+    }
+    for thread in threads {
+        let _ = thread.join();
     }
     Ok(status)
 }
@@ -80,23 +103,47 @@ fn at_low_priority(command: &[OsString]) -> Command {
     runner
 }
 
-/// Copies output as it comes. It keeps reading after the terminal has gone away, so that the
-/// command can finish and the log is complete.
-fn pump(
-    mut source: impl Read + Send + 'static,
-    mut terminal: Box<dyn Write + Send>,
-    mut log: Option<File>,
-    done: Sender<()>,
-) -> thread::JoinHandle<()> {
+/// Passes on what is written to a pipe, until it hears that the command has ended and nothing is left.
+/// Reading has a thread of its own, because it can wait for ever.
+fn pump(terminal: Box<dyn Write + Send>, log: Option<&Log>) -> io::Result<(PipeWriter, Pump)> {
+    let log = log.map(|log| log.file.try_clone()).transpose()?;
+    let (mut source, sink) = io::pipe()?;
+    // This holds nothing, so that a slow reader slows the command down as it would without ork.
+    let (sender, news) = mpsc::sync_channel(0);
+    let output = sender.clone();
     thread::spawn(move || {
         let mut buffer = vec![0; 64 * 1024];
         while let Ok(count @ 1..) = source.read(&mut buffer) {
             let chunk = buffer.get(..count).unwrap_or_default();
-            let _ = terminal.write_all(chunk).and_then(|()| terminal.flush());
-            if let Some(log) = &mut log {
-                let _ = log.write_all(chunk);
+            if output.send(News::Output(chunk.to_vec())).is_err() {
+                break;
             }
         }
-        let _ = done.send(());
-    })
+    });
+    let thread = thread::spawn(move || pass_on(&news, terminal, log));
+    Ok((sink, (sender, thread)))
+}
+
+/// Writes output to the log and then to the terminal, which can take any time. It goes on after the
+/// terminal has gone away, so that the command can finish and the log is complete.
+fn pass_on(news: &Receiver<News>, mut terminal: Box<dyn Write + Send>, mut log: Option<File>) {
+    let mut write = |chunk: &[u8]| {
+        if let Some(log) = &mut log {
+            let _ = log.write_all(chunk);
+        }
+        let _ = terminal.write_all(chunk).and_then(|()| terminal.flush());
+    };
+    while let Ok(News::Output(chunk)) = news.recv() {
+        write(&chunk);
+    }
+    let (mut wait, mut bytes) = (LAST_WAIT, LAST_BYTES);
+    while bytes > 0 {
+        let start = Instant::now();
+        let Ok(News::Output(chunk)) = news.recv_timeout(wait) else {
+            break;
+        };
+        wait = wait.saturating_sub(start.elapsed());
+        bytes = bytes.saturating_sub(chunk.len());
+        write(&chunk);
+    }
 }

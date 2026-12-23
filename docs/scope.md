@@ -30,7 +30,7 @@ adding a command, a store or a harness.
 | `ork setup`        | Install, check or remove the hooks and the MCP server in each harness.           |
 | `ork hook`         | The one entry point harness hooks call. Not for people.                          |
 | `ork mcp`          | Serve presence and mail to a harness as MCP tools. Not for people.               |
-| `ork status`       | Sessions, the gate queue and running delegations, as text or JSON.               |
+| `ork status`       | Sessions, who is inside the gate, and running delegations, as text or JSON.      |
 | `ork focus`        | Set this session's one-line caption.                                             |
 | `ork mail`         | Send, read, wait for and acknowledge mail.                                       |
 | `ork gate`         | Run a heavy command when the gate is free.                                       |

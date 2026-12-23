@@ -3,14 +3,19 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use crate::support::{Invocation, Running, Sandbox, wait_until};
 
 const SHELL: &str = "/bin/sh";
 
-/// Says that it started, then stays until a file named release appears. It gives up on its own.
-const HOLD: &str = "echo > started; n=0; \
-    until [ -e release ] || [ $n -gt 500 ]; do /bin/sleep 0.01; n=$((n + 1)); done";
+/// Says that it started, then stays until a file named release appears or the sandbox is gone.
+const HOLD: &str = "echo > started; \
+    until [ -e release ] || [ ! -e check.sh ]; do /bin/sleep 0.01; done";
+
+/// Stays without a word for as long as the sandbox is there.
+const STAY: &str = "while [ -e check.sh ]; do /bin/sleep 0.1; done";
 
 /// Puts a script in the gate, which takes it for a check because of its name.
 fn gated(sandbox: &Sandbox, script: &str) -> Invocation {
@@ -18,13 +23,17 @@ fn gated(sandbox: &Sandbox, script: &str) -> Invocation {
     sandbox.prepare(&["gate", "--", SHELL, "check.sh"])
 }
 
-/// Starts a second command and waits until it is in the queue. Its notes go to a file, so that
-/// they can be read while it waits.
-fn queue_second(sandbox: &Sandbox) -> Running {
-    fs::write(sandbox.path("check-2.sh"), "echo > second").expect("the script can be written");
-    let script = "exec \"$0\" gate -- /bin/sh check-2.sh 2> notes";
+/// Starts a line for a shell that calls ork "$0".
+fn in_shell(sandbox: &Sandbox, line: &str) -> Running {
     let ork = env!("CARGO_BIN_EXE_ork");
-    let second = sandbox.program(SHELL, &["-c", script, ork]).start();
+    sandbox.program(SHELL, &["-c", line, ork]).start()
+}
+
+/// Starts a second command, which lists the files it finds, and waits until it is in the queue. Its
+/// notes go to a file, so that they can be read while it waits.
+fn queue_second(sandbox: &Sandbox) -> Running {
+    fs::write(sandbox.path("check-2.sh"), "/bin/ls > second").expect("the script can be written");
+    let second = in_shell(sandbox, "exec \"$0\" gate -- /bin/sh check-2.sh 2> notes");
     wait_until("the second command to queue", || {
         notes(sandbox).ends_with('\n')
     });
@@ -33,6 +42,10 @@ fn queue_second(sandbox: &Sandbox) -> Running {
 
 fn notes(sandbox: &Sandbox) -> String {
     fs::read_to_string(sandbox.path("notes")).unwrap_or_default()
+}
+
+fn is_free(sandbox: &Sandbox) -> bool {
+    sandbox.ork(&["status"]).stdout.ends_with("gate: free\n")
 }
 
 fn logs(sandbox: &Sandbox) -> Vec<PathBuf> {
@@ -129,26 +142,167 @@ fn a_second_command_waits_for_the_first() {
     assert_eq!(first.finish().code, Some(0));
     assert_eq!(second.finish().code, Some(0));
     assert!(sandbox.path("second").exists());
+    assert!(is_free(&sandbox));
 }
 
 #[test]
-fn a_killed_holder_does_not_keep_the_gate_shut() {
+fn the_gate_stays_shut_until_the_command_of_a_killed_holder_has_ended() {
+    let kill = |signal| {
+        let sandbox = Sandbox::new();
+        let script = format!("trap 'echo > told' HUP INT TERM; {HOLD}; echo > ended");
+        let first = gated(&sandbox, &script).start();
+        wait_until("the first command", || sandbox.path("started").exists());
+        let id = first.id().to_string();
+        let kill = sandbox.program("/bin/kill", &[signal, &id]).run();
+        assert_eq!((kill.code, first.finish().code), (Some(0), None));
+        let second = queue_second(&sandbox);
+        // The first command may need a moment to end by itself, and nobody tells it to in that time.
+        thread::sleep(Duration::from_millis(500));
+        assert!(!sandbox.path("second").exists(), "{signal}");
+        fs::write(sandbox.path("release"), "").unwrap();
+        assert_eq!(second.finish().code, Some(0));
+        let found = fs::read_to_string(sandbox.path("second")).unwrap();
+        let is_right = found.contains("ended") && !found.contains("told");
+        assert!(is_right, "{signal}: {found}");
+    };
+    thread::scope(|scope| {
+        for signal in ["-HUP", "-INT", "-TERM", "-KILL"] {
+            scope.spawn(move || kill(signal));
+        }
+    });
+}
+
+#[test]
+fn a_signal_to_the_whole_group_does_not_open_the_gate() {
     let sandbox = Sandbox::new();
-    let first = gated(&sandbox, HOLD).start();
+    // Like Ctrl-C. Here the command sends the signals, once ork has had a moment to get ready.
+    let signals = "/bin/sleep 0.5; for signal in HUP INT QUIT TERM; do kill -$signal 0; done";
+    let script = format!("trap '' HUP INT QUIT TERM; {signals}; {HOLD}; echo > ended");
+    let first = gated(&sandbox, &script).in_own_group().start();
+    assert_eq!(first.finish().code, None);
+    let second = queue_second(&sandbox);
+    fs::write(sandbox.path("release"), "").unwrap();
+    assert_eq!(second.finish().code, Some(0));
+    let found = fs::read_to_string(sandbox.path("second")).unwrap();
+    assert!(found.contains("ended"), "{found}");
+}
+
+#[test]
+fn a_command_that_goes_on_without_its_holder_is_ended() {
+    let sandbox = Sandbox::new();
+    // What it leaves in the background does not count.
+    let script = format!("{STAY} & trap 'echo told > told; exit' TERM; echo $$ > started; {STAY}");
+    let first = gated(&sandbox, &script).start();
     wait_until("the first command", || sandbox.path("started").exists());
     drop(first);
-    let run = gated(&sandbox, "echo in").run();
-    fs::write(sandbox.path("release"), "").unwrap();
-    assert_eq!(run.stdout, "in\n", "{}", run.stderr);
+    let script = "read -r first < started; kill -0 $first || /bin/cat told";
+    let run = gated(&sandbox, script).run();
+    assert_eq!(run.stdout, "told\n", "{}", run.stderr);
 }
 
 #[test]
 fn a_background_process_does_not_keep_the_gate_shut() {
+    // None of them ends by itself, so waiting for it would fail.
+    let runs = [
+        STAY,
+        "while :; do echo more; /bin/sleep 0.1; done",
+        "/usr/bin/yes",
+    ]
+    .map(|left| {
+        let sandbox = Sandbox::new();
+        let run = gated(&sandbox, &format!("{left} & echo done")).start();
+        (sandbox, run)
+    });
+    for (sandbox, run) in runs {
+        let run = run.finish();
+        assert_eq!(run.code, Some(0));
+        assert!(run.stdout.contains("done\n"));
+        assert!(is_free(&sandbox));
+    }
+}
+
+#[test]
+fn a_slow_reader_gets_everything_and_does_not_keep_the_gate_shut() {
     let sandbox = Sandbox::new();
-    // It outlives the time limit of a test, so waiting for it would fail.
-    let run = gated(&sandbox, "/bin/sleep 12 & echo done").run();
-    assert_eq!(run.code, Some(0));
-    assert_eq!(run.stdout, "done\n");
+    let read = |path: &Path| fs::read_to_string(path).unwrap();
+    // More than a pipe holds, and in pieces that do not fit into it evenly.
+    let text: Vec<_> = (1..=1200).map(|n| format!("{n:084}\n")).collect();
+    let text = text.concat();
+    fs::write(sandbox.path("text"), &text).unwrap();
+    let script = "echo tests; /bin/cat text; echo > ended; exit 3";
+    fs::write(sandbox.path("check.sh"), script).unwrap();
+    let ork = "\"$0\" gate -- /bin/sh check.sh; echo $? > code";
+    // What is in the pipe when it begins to read goes to a file as well.
+    let reader = format!("{HOLD}; /bin/dd bs=65536 count=1 > begin 2> /dev/null; /bin/cat begin -");
+    let run = in_shell(&sandbox, &format!("{{ {ork}; }} | {{ {reader}; }}"));
+    wait_until("the command to end", || sandbox.path("ended").exists());
+    // Longer than ork waits for more output.
+    thread::sleep(Duration::from_millis(1200));
+    assert!(is_free(&sandbox));
+    assert!(!sandbox.path("code").exists());
+    let log = &logs(&sandbox)[0];
+    let kept = read(log);
+
+    fs::write(sandbox.path("release"), "").unwrap();
+    for output in [run.finish().stdout, read(log)] {
+        let is_whole = output == format!("tests\n{text}");
+        assert!(is_whole, "only {} bytes", output.len());
+    }
+    assert_eq!(read(&sandbox.path("code")), "3\n");
+    // The log does not wait for the reader.
+    assert!(kept.starts_with(&read(&sandbox.path("begin"))));
+}
+
+#[test]
+fn late_output_still_comes_when_the_reader_was_slow() {
+    let sandbox = Sandbox::new();
+    fs::write(
+        sandbox.path("text"),
+        "more than a pipe holds\n".repeat(4000),
+    )
+    .unwrap();
+    // What stays in the background says one more thing after the reader has gone on.
+    let late = format!("{{ /bin/cat text; {HOLD}; /bin/sleep 0.2; echo late; }} &");
+    fs::write(sandbox.path("check.sh"), late).unwrap();
+    let line = format!("\"$0\" gate -- /bin/sh check.sh | {{ {HOLD}; /bin/cat; }}");
+    let run = in_shell(&sandbox, &line);
+    wait_until("the reader", || sandbox.path("started").exists());
+    // Longer than ork waits for more output.
+    thread::sleep(Duration::from_millis(1200));
+    fs::write(sandbox.path("release"), "").unwrap();
+    assert!(run.finish().stdout.ends_with("late\n"));
+}
+
+#[test]
+fn a_slow_reader_of_one_stream_does_not_keep_the_other_one_open() {
+    let sandbox = Sandbox::new();
+    let text = "more than a pipe holds\n".repeat(4000);
+    fs::write(sandbox.path("text"), &text).unwrap();
+    // What stays in the background has 200 MB for the other stream, and notes that it was cut off.
+    let flood = "/bin/dd if=/dev/zero bs=4096 count=50000 >&2 2> /dev/null || echo > cut";
+    let left = format!("until [ -e ended ]; do /bin/sleep 0.01; done; {flood}");
+    let script = format!("{{ {left}; }} & /bin/cat text; echo > ended");
+    fs::write(sandbox.path("check.sh"), script).unwrap();
+    let ork = "\"$0\" gate -- /bin/sh check.sh 2> /dev/null";
+    let run = in_shell(&sandbox, &format!("{ork} | {{ {HOLD}; /bin/cat; }}"));
+    wait_until("the other stream to end", || sandbox.path("cut").exists());
+    fs::write(sandbox.path("release"), "").unwrap();
+    assert_eq!(run.finish().stdout.len(), text.len());
+}
+
+#[test]
+fn lines_keep_their_order_when_both_streams_lead_to_one_place() {
+    let sandbox = Sandbox::new();
+    let script =
+        "n=0; while [ $n -lt 50 ]; do n=$((n + 1)); echo \"test $n\" >&2; echo \"ok $n\"; done";
+    fs::write(sandbox.path("check.sh"), script).unwrap();
+    let run = in_shell(&sandbox, "exec \"$0\" gate -- /bin/sh check.sh 2>&1").finish();
+    let expected: Vec<_> = (1..=50).map(|n| format!("test {n}\nok {n}\n")).collect();
+    let expected = expected.concat();
+    let log = &logs(&sandbox)[0];
+    let note = format!("gate: the full output is in {}\n", log.display());
+    assert_eq!(run.stdout, expected.clone() + &note);
+    assert_eq!(fs::read_to_string(log).unwrap(), expected);
 }
 
 #[test]

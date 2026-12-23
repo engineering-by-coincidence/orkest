@@ -1,7 +1,10 @@
 //! The only module that writes to the terminal.
 
 use std::fmt::Display;
+use std::fs::File;
 use std::io::{self, Write};
+use std::os::fd::AsFd;
+use std::os::unix::fs::MetadataExt;
 
 use ork_gate::Streams;
 use serde::Serialize;
@@ -65,10 +68,19 @@ pub(crate) fn line(value: &impl Serialize) -> Result<(), Error> {
     reason = "this module is where a command's output reaches the terminal"
 )]
 pub(crate) fn streams() -> Streams {
+    let (stdout, stderr) = (io::stdout(), io::stderr());
+    let is_one = place(&stdout).is_some_and(|it| place(&stderr) == Some(it));
     Streams {
-        stdout: Box::new(io::stdout()),
-        stderr: Box::new(io::stderr()),
+        stdout: Box::new(stdout),
+        stderr: if is_one { None } else { Some(Box::new(stderr)) },
     }
+}
+
+/// The device and the number of the file, pipe or terminal that a stream leads to.
+fn place(stream: &impl AsFd) -> Option<(u64, u64)> {
+    let file = File::from(stream.as_fd().try_clone_to_owned().ok()?);
+    let file = file.metadata().ok()?;
+    Some((file.dev(), file.ino()))
 }
 
 /// Passes on a part of a text to standard output, for someone who follows it.

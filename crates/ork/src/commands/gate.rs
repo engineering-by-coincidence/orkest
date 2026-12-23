@@ -5,7 +5,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitCode, ExitStatus};
 use std::time::{Duration, Instant};
 
-use ork_gate::{Gate, Holder, Kind, Turn};
+use ork_gate::{Gate, Holder, Kind, Log, Turn};
 
 use crate::commands::home;
 use crate::environment::{Environment, GATE_HELD};
@@ -26,12 +26,12 @@ pub(crate) fn run(command: &[OsString], environment: &Environment) -> Result<Exi
     }
     if environment.gate_held {
         // Part of a command that is already inside. Waiting for itself would never end.
-        return execute(command, None);
+        return execute(command, None, None);
     }
     let gate = Gate::new(home(environment)?.root());
     let turn = enter(&gate, command, environment);
     let log = turn.as_ref().and_then(|_| gate.log().ok());
-    let code = execute(command, log.as_ref())?;
+    let code = execute(command, turn, log.as_ref())?;
     if let Some(log) = log {
         output::note(&format!(
             "gate: the full output is in {}",
@@ -67,8 +67,8 @@ fn waiting(inside: Option<Holder>) -> String {
     )
 }
 
-fn execute(command: &[OsString], log: Option<&ork_gate::Log>) -> Result<ExitCode, Error> {
-    let status = ork_gate::run(command, (GATE_HELD, "1"), log, output::streams())
+fn execute(command: &[OsString], turn: Option<Turn>, log: Option<&Log>) -> Result<ExitCode, Error> {
+    let status = ork_gate::run(command, (GATE_HELD, "1"), turn, log, output::streams())
         .map_err(|error| Error::Run(line(command), error))?;
     Ok(exit_code(status))
 }
