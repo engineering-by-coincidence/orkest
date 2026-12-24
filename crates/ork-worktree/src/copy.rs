@@ -147,6 +147,9 @@ pub(crate) fn ensure_parent(
     relative: &str,
     stage_dev: u64,
 ) -> io::Result<Option<File>> {
+    if fs::metadata(worktree)?.dev() != stage_dev {
+        return Err(other_filesystem());
+    }
     let mut current = worktree.to_path_buf();
     let parent = Path::new(relative).parent();
     for part in parent.into_iter().flat_map(Path::components) {
