@@ -350,7 +350,13 @@ fi
 STAGED_LIST="$WORK_DIR/staged-list"
 (
   cd -- "$STAGE"
-  find . -type f | LC_ALL=C sort | sed 's/^\.\///'
+  # A running Herdr loads a mod as soon as its main.js is there, and docks it unless its mod.json
+  # says otherwise. So mod.json goes first and main.js last.
+  {
+    find . -type f -name mod.json | LC_ALL=C sort
+    find . -type f ! -name mod.json ! -name main.js | LC_ALL=C sort
+    find . -type f -name main.js | LC_ALL=C sort
+  } | sed 's/^\.\///'
 ) > "$STAGED_LIST"
 
 # Handle previously written files that are no longer part of the staged plugin.

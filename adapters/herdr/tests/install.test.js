@@ -80,6 +80,16 @@ describe("adapters/herdr/install.sh", () => {
       assert.equal(existsSync(path.join(sb.herdrHome, "layouts/ork.svg")), true);
       assert.equal(existsSync(path.join(sb.herdrHome, ".ork-manifest")), true);
 
+      // A running Herdr docks a mod whose main.js it sees before its mod.json.
+      const placed = [...first.stdout.matchAll(/^install: mods\/([^/]+)\/(.+)$/gmu)];
+      const mods = new Set(placed.map(([, mod]) => mod));
+      assert.ok(mods.size > 5);
+      for (const mod of mods) {
+        const files = placed.filter((entry) => entry[1] === mod).map((entry) => entry[2]);
+        assert.equal(files[0], "mod.json", mod);
+        assert.equal(files.at(-1), "main.js", mod);
+      }
+
       // settings.json is untouched and layout is never selected.
       assert.equal(readFileSync(settingsPath, "utf8"), '{"layout":"main"}\n');
 
