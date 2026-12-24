@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::shell;
-use crate::tools::{self, has, judge, package_options};
+use crate::tools::{self, has, is_endless, is_name, judge, package_options};
 
 /// `sh -c "sh -c ..."` is followed this far.
 const MAX_SCRIPTS: usize = 3;
@@ -144,12 +144,12 @@ fn is_split(option: &str) -> bool {
 }
 
 fn is_assignment(word: &str) -> bool {
-    let is_name = |name: &str| {
+    let is_variable = |name: &str| {
         name.chars()
             .all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
     };
     word.split_once('=')
-        .is_some_and(|(name, _)| !name.is_empty() && is_name(name))
+        .is_some_and(|(name, _)| !name.is_empty() && is_variable(name))
 }
 
 /// The script in `sh -c script`.
@@ -165,8 +165,12 @@ fn script(words: &[String]) -> Option<&str> {
     SHELLS.contains(&program(shell)).then_some(script)
 }
 
-/// The name of a program without its directory, and without the extension of a JavaScript file.
+/// The name of a program without its directory, and without the extension of a JavaScript file. Empty
+/// for a word that can be code.
 fn program(word: &str) -> &str {
+    if !is_name(word) {
+        return "";
+    }
     let name = Path::new(word)
         .file_name()
         .and_then(|name| name.to_str())
@@ -241,13 +245,14 @@ fn resolve(words: &[String]) -> Target<'_> {
     };
     let first = without_version(first);
     match program(first) {
+        "" => Target::None,
         by @ ("bunx" | "npx" | "pnpx") => resolve(after_options(arguments, package_options(by))),
         "bun" | "npm" | "pnpm" | "yarn" => package_target(program(first), arguments),
         name if RUNNERS.contains(&name) => runner_target(name, arguments),
         name if name == "node" || name.starts_with("python") || SHELLS.contains(&name) => {
             let rest = after_options(arguments, INTERPRETER_VALUES);
             let options = in_front(arguments, rest);
-            if script(words).is_some() || holds_code(options, name) {
+            if script(words).is_some() || holds_code(options, name) || is_endless(options) {
                 Target::None
             } else if has(options, &["--test"]) {
                 Target::InterpreterTest(name, arguments)
@@ -265,19 +270,23 @@ fn runner_target<'words>(runner: &'words str, arguments: &'words [String]) -> Ta
         [word, rest @ ..] if word == "run" || word == "exec" => after_options(rest, RUNNER_VALUES),
         _ => return Target::None,
     };
-    let inner = resolve(unwrapped(command));
-    if target_kind(&inner) != Kind::Other || target_rejected(&inner).is_some() {
-        return inner;
+    match resolve(unwrapped(command)) {
+        Target::Tool(raw, name, args)
+            if tools::tool(name, args).is_none()
+                && tools::own_script(raw, args) == Kind::Other
+                && !raw.contains('/') =>
+        {
+            Target::RunnerTask(runner, raw, args)
+        }
+        inner => inner,
     }
-    command.first().map_or(Target::None, |task| {
-        Target::RunnerTask(runner, task, command)
-    })
 }
 
 /// True when one of the options holds code, or makes the interpreter read it from its input.
 fn holds_code(options: &[String], interpreter: &str) -> bool {
     // The letters that do so, and those that take the rest of the word, as in `-Werror`.
     let (code, with_value) = match interpreter {
+        "bun" => ("ep", ""),
         "node" => ("ceip", ""),
         name if name.starts_with("python") => ("ci", "WXm"),
         _ => ("cs", ""),
@@ -297,7 +306,11 @@ fn holds_code(options: &[String], interpreter: &str) -> bool {
 
 fn package_target<'words>(manager: &'words str, arguments: &'words [String]) -> Target<'words> {
     let options = package_options(manager);
-    let Some((first, rest)) = after_options(arguments, options).split_first() else {
+    let command = after_options(arguments, options);
+    let front = in_front(arguments, command);
+    // Bun is an interpreter too.
+    let bad = manager == "bun" && (holds_code(front, manager) || is_endless(front));
+    let Some((first, rest)) = command.split_first().filter(|_| !bad) else {
         return Target::None;
     };
     match first.as_str() {
@@ -310,10 +323,11 @@ fn package_target<'words>(manager: &'words str, arguments: &'words [String]) -> 
             {
                 Target::Playwright(options)
             }
-            script => package_target(manager, script),
+            _ => package_target(manager, rest),
         },
         "dlx" | "exec" | "x" => resolve(after_options(rest, options)),
         "t" | "tst" => Target::PackageScript(manager, "test", rest),
+        name if !is_name(name) => Target::None,
         name if tools::tool(name, rest).is_some() => Target::Tool(name, name, rest),
         name => Target::PackageScript(manager, name, rest),
     }

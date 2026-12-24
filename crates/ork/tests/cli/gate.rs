@@ -88,6 +88,12 @@ fn only_a_check_that_ends_is_let_in() {
         &["/bin/echo", "ran"],
         &["vitest", "--watch"],
         &["env", "CI=1", "git", "push"],
+        &["npm", "run", "deploy:test"],
+        &["npm", "install-test"],
+        &["uv", "run", "playwright", "install"],
+        &["gradle", "-t", "test"],
+        &["tox"],
+        &["cargo", "nextest", "self", "update"],
     ] {
         let arguments = [&["gate", "--"], command].concat();
         let outside = sandbox.ork(&arguments);
@@ -128,13 +134,11 @@ fn mixed_goals_are_refused_and_name_the_offending_goal() {
     let sandbox = Sandbox::new();
     for (command, bad) in [
         (&["make", "-s", "deploy", "test"][..], "`deploy`"),
-        (&["just", "--list-heading", "Tasks", "test"], "`Tasks`"),
         (&["make", "test", "install"], "`install`"),
-        (&["just", "check", "deploy"], "`deploy`"),
-        (&["task", "build", "release"], "`release`"),
         (&["mvn", "clean", "test", "install"], "`install`"),
         (&["gradle", "test", "publish"], "`publish`"),
         (&["npx", "turbo", "run", "test", "deploy"], "`deploy`"),
+        (&["nx", "run-many", "-t", "test", "deploy"], "`deploy`"),
     ] {
         let arguments = [&["gate", "--"], command].concat();
         let run = sandbox.ork(&arguments);

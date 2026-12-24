@@ -1,4 +1,4 @@
-use ork_gate::{Kind, kind, summary, unexpected_task};
+use ork_gate::{Kind, heavy as first_heavy, kind, summary, unexpected_task};
 
 fn words(line: &str) -> Vec<String> {
     let (mut out, mut current, mut quoted) = (Vec::new(), String::new(), false);
@@ -61,6 +61,9 @@ fn programs_that_only_run_another_one_are_looked_through() {
     ]);
     other(&[
         "uv add pytest", "uv run serve.py", "hatch run docs:serve", "coverage report", "uv run",
+        "uv run playwright install", "uv run vitest watch", "poetry run vitest --watch",
+        "hatch run gradle -t test", "uv run cargo nextest self", "pipenv run ruff server",
+        "uv run env A=1 vitest watch", "uv run tox", "poetry run nox",
     ]);
 }
 
@@ -81,6 +84,8 @@ fn a_package_is_known_by_its_name_whatever_its_version() {
 fn a_package_script_is_found_however_it_is_run() {
     heavy(&[
         "npm t",
+        "bun test",
+        "bun --cwd web run -b test",
         "npm tst",
         "yarn workspaces run test",
         "yarn run jest",
@@ -89,29 +94,35 @@ fn a_package_script_is_found_however_it_is_run() {
         "yarn workspaces foreach -A run test",
         "yarn workspaces foreach -Ap --include 'web-*' run build",
     ]);
-    light(&["npm t -- src/a.test.ts", "yarn workspaces run docs:build"]);
+    light(&[
+        "npm t -- src/a.test.ts",
+        "yarn workspaces run docs:build",
+        "npm run verify",
+    ]);
     other(&[
         "yarn workspaces focus", "yarn workspaces list", "npm run webpack -- serve",
+        "npm run deploy:test", "npm install-test", "npm clean-install-test", "yarn test:publish",
+        "pnpm migrate:check", "npm run update:test", "yarn delete:test",
     ]);
 }
 
 #[test]
 fn a_build_tool_is_judged_by_its_task() {
     light(&[
-        "make test", "make -j 4 build", "make -j build", "gmake check", "just check", "task test",
-        "./gradlew test", "gradle :app:test", "gradle :deploy-svc:test", "gradle clean assemble",
-        "mvn clean package", "./mvnw verify", "go test ./...", "go build ./...", "go vet ./...",
-        "swift test", "dotnet test", "deno task lint", "deno test", "bazel test //...",
-        "npx turbo run build", "yarn turbo test:unit", "npx nx run-many -t test", "nx test ui",
-        "nx run tools:test", "npx lerna run build", "xcodebuild test", "tox", "nox",
-        "npx vue-tsc --noEmit", "npx cypress run", "turbo run build --ui stream",
-        "make build run-tests", "gradle build -x test", "mvn compile",
+        "make test", "make -j 4 build", "make -j build", "gmake check", "./gradlew test",
+        "gradle :app:test", "gradle :deploy-svc:test", "gradle clean assemble",
+        "mvn clean package", "./mvnw verify", "npx turbo run build", "yarn turbo test:unit",
+        "npx nx run-many -t test", "nx run-many -t test lint", "nx test ui", "nx run tools:test",
+        "npx lerna run build", "npx vue-tsc --noEmit", "npx cypress run",
+        "turbo run build --ui stream", "make build run-tests", "gradle build -x test",
+        "mvn compile", "prettier --write .", "prettier -w .", "ruff check --fix",
+        "ruff check server", "ruff format .", "oxlint --fix .", "eslint --fix src/a.ts",
     ]);
     other(&[
         "make", "make clean", "make deploy", "nx run test-app:deploy", "nx run test-app:migrate",
-        "mvn deploy", "gradle --build-cache run", "go run .", "go run ./cmd/test",
-        "bazel run //app:test", "go get x", "nx serve test-app", "turbo run dev",
+        "mvn deploy", "gradle --build-cache run", "nx serve test-app", "turbo run dev",
         "turbo run build:watch", "gradle test --continuous", "npx cypress open", "docker build .",
+        "tox", "nox", "tox exec -- rm -rf build",
     ]);
 }
 
@@ -121,27 +132,24 @@ fn multi_goal_runners_accept_only_when_every_goal_is_a_check() {
         "make -s test",
         "make -f Makefile test",
         "make -C pkg clean test",
-        "just -f Justfile build lint",
-        "task -t Taskfile.yml check lint",
         "mvn -P ci -pl core -s settings.xml clean verify",
         "./gradlew --no-daemon -p app test",
         "npx turbo run --filter web build test",
         "npx nx run-many -t test,lint",
+        "nx affected --targets test, lint --projects web api",
+        "nx run-many -t=test,lint",
         "npx lerna --scope web run build,test",
-        "xcodebuild -scheme App clean build",
     ]);
     other(&[
         "make -s deploy test",
         "make --unknown-opt val test",
         "gradle -s deploy test",
-        "just -s deploy test",
+        "nx run-many -t test deploy",
+        "nx affected --target build ship",
+        "nx run-many --targets test,lint publish --parallel",
         "make test install",
         "make install test",
         "make SHELL=/bin/sh test",
-        "just deploy test",
-        "just check install",
-        "just -c 'echo hi' test",
-        "task test install",
         "mvn clean install",
         "mvn test site-deploy",
         "gradle test installDist",
@@ -149,7 +157,6 @@ fn multi_goal_runners_accept_only_when_every_goal_is_a_check() {
         "npx turbo run test deploy",
         "npx nx run-many -t test,deploy",
         "npx lerna run build,publish",
-        "xcodebuild test install",
         "make build serve",
         "make build run",
         "make test deploy-site",
@@ -166,13 +173,30 @@ fn multi_goal_runners_accept_only_when_every_goal_is_a_check() {
         "turbo run --env-mode deploy test",
         "nx --parallel deploy test",
         "mvn --color deploy test",
-        "deno --lock evil.ts test",
-        "deno task --lock deploy",
         "caffeinate -s rm pytest",
         "pnpm -w deploy test",
         "bun -p deploy test",
+        "bun -p 'require(\"./test/deploy.js\")'",
+        "bun -e 'test()'",
+        "npx -c 'deploy; ./bin/vitest'",
+        "npm exec -c 'deploy; ./bin/vitest'",
+        "pnpm -c exec 'deploy; ./bin/vitest'",
+        "yarn exec 'deploy; ./bin/vitest'",
+        "bun x -p a 'deploy; ./bin/vitest'",
+        "yarn 'deploy;x-test'",
+        "hatch run 'deploy;x-test'",
+        "make 'deploy;x-test'",
+        "npx -c 'deploy ./bin/vitest'",
+        "bun run --print 'test()'",
         "npm -p deploy test",
         "uv -w evil run pytest",
+    ]);
+}
+
+#[test]
+fn runner_options_that_evaluate_edit_or_upload_are_refused() {
+    other(&[
+        "make --eval='all:' test", "make -E 'all:' test", "gradle test --scan",
     ]);
 }
 
@@ -182,18 +206,19 @@ fn rejected_goals_are_named_for_error_reporting() {
         ("make -s deploy test", "deploy"),
         ("make --unknown-opt val test", "val"),
         ("make test install", "install"),
-        ("just check deploy", "deploy"),
-        ("task build release", "release"),
         ("mvn clean test install", "install"),
         ("./gradlew check publish", "publish"),
         ("gradle :test-app:bootRun", ":test-app:bootRun"),
         ("npx turbo run build deploy", "deploy"),
         ("npx nx run-many -t test,ship", "ship"),
+        ("nx run-many -t test deploy", "deploy"),
+        (
+            "nx affected --targets test,lint publish --parallel",
+            "publish",
+        ),
         ("nx run test-app:migrate", "test-app:migrate"),
         ("npx lerna run test,publish", "publish"),
-        ("xcodebuild build archive", "archive"),
         ("uv run make test install", "install"),
-        ("deno task deploy", "deploy"),
         ("turbo run --color deploy test", "deploy"),
     ] {
         assert_eq!(
@@ -233,7 +258,6 @@ fn summaries_keep_only_the_tool_and_its_action() {
         ("mvn -s /secret/settings.xml clean package", "mvn package"),
         ("mvn -s /secret/settings.xml package", "mvn package"),
         ("make -C /secret/dir -j 4 test check", "make test"),
-        ("just test secret-check-token", "just test"),
         ("turbo run --token my-test-value build", "turbo test"),
         ("turbo run web#build:secret-prod", "turbo build"),
         (
@@ -241,9 +265,6 @@ fn summaries_keep_only_the_tool_and_its_action() {
             "cargo xtask test",
         ),
         ("cargo --unknown secret-cmd test", "cargo"),
-        ("deno task --token my-test-value lint", "deno task test"),
-        ("deno task lint:secret", "deno task lint"),
-        ("go build -ldflags='-X main.key=secret' ./...", "go build"),
         ("/bin/sh scripts/check.sh --token secret", "check.sh"),
         (
             "node scripts/site.mjs typecheck --token secret",
@@ -257,16 +278,22 @@ fn summaries_keep_only_the_tool_and_its_action() {
 #[test]
 fn cargo_is_judged_by_its_subcommand() {
     heavy(&[
-        "cargo nextest run", "cargo nextest run -P ci", "cargo -q test", "cargo --locked test",
+        "cargo nextest run", "cargo nextest run -P ci", "cargo nextest r",
+        "cargo nextest --color auto r", "cargo -q test", "cargo --locked test",
         "cargo --color never test", "cargo -q build --release", "cargo test --exclude a",
         "cargo test --color always", "cargo t -- --test-threads 1", "cargo test -- --skip a",
         "cargo xtask test", "cargo xtask test --verbose",
     ]);
     light(&[
         "cargo nextest run -p a",
+        "cargo nextest r -p a",
         "cargo nextest run -E a",
         "cargo nextest run a",
+        "cargo nextest r a",
         "cargo nextest list",
+        "cargo nextest archive",
+        "cargo doc",
+        "cargo fmt",
         "cargo test tests",
         "cargo test -- --exact a",
         "cargo xtask check --full",
@@ -279,6 +306,8 @@ fn cargo_is_judged_by_its_subcommand() {
     ]);
     other(&[
         "cargo xtask", "cargo xtask deploy", "cargo xtask release test", "cargo -q run",
+        "cargo nextest", "cargo nextest self update", "cargo nextest self setup",
+        "cargo nextest show-config", "cargo doc --open",
     ]);
 }
 
@@ -349,13 +378,34 @@ fn a_narrowed_run_is_light() {
 #[test]
 fn what_keeps_running_is_something_else() {
     other(&[
-        "webpack watch", "webpack w", "webpack s", "rollup -cw", "tsc -bw", "mocha -w",
-        "vitest --watch=true", "jest --watchAll=true", "playwright test --debug",
-        "playwright test --ui", "npm run test:ui", "npm run test:debug", "yarn e2e:open",
-        "yarn web:test:ui", "yarn build:serve", "yarn start:test",
+        "webpack watch", "webpack w", "webpack s", "webpack -c a.js serve",
+        "webpack -c a.js watch", "webpack init", "webpack -dw", "rollup -cw", "tsc -bw",
+        "tsc --init", "mocha -w", "mocha -bw test/a.js", "vitest --watch=true",
+        "vitest -w src/a.test.ts", "vitest -c a.ts watch", "vitest -c a.ts dev", "vitest --api",
+        "vitest --standalone", "vitest --inspect-brk", "vite build -w", "storybook build -w",
+        "tsup -w", "tsup --onSuccess 'node a.js'", "jest --watchAll=true", "jest --init",
+        "eslint --mcp", "eslint --init", "oxlint --lsp", "oxlint --init", "mypy --install-types",
+        "mypy --pdb", "ruff server", "ruff --config a.toml server", "ruff check -w src",
+        "pyright -w src", "vue-tsc -w src/a.vue", "vue-tsc -bw", "nx test -w ui", "gradle -t test",
+        "gradlew -qt check", "pytest -f", "pytest -f tests", "pytest --looponfail", "pytest --pdb",
+        "pytest --trace", "pytest --pastebin=all", "cypress run --no-exit",
+        "playwright test --debug", "playwright --debug test", "playwright test --ui",
+        "playwright test --ui-port 9", "bun --watch test", "bun --hot test", "node --watch --test",
+        "node --watch-path a --test", "node --watch a/check.mjs", "npm run test:ui",
+        "npm run test:debug", "yarn e2e:open", "yarn web:test:ui", "yarn build:serve",
+        "yarn start:test", "npm run build:preview",
     ]);
     heavy(&[
         "jest --watch=false", "npm run test:server", "npm run build:ui", "tsc -allowJs",
+        "pytest -rf", "pytest -r f",
     ]);
-    light(&["yarn ui:test"]);
+    light(&["yarn ui:test", "gradle -w test", "make -w test"]);
+    for refused in [
+        "npm run deploy:test", "npm install-test", "uv run playwright install",
+        "uv run vitest watch", "tox", "nox", "cargo nextest self update", "eslint --mcp",
+        "eslint --init", "tsc --init", "jest --init", "pytest -f", "pytest --pdb",
+        "webpack -c a.js serve", "bun --watch test",
+    ] {
+        assert_eq!(first_heavy(refused, "ork"), None, "{refused}");
+    }
 }

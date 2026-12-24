@@ -8,24 +8,19 @@ use std::path::Path;
 use crate::kind::{Kind, after_options};
 pub(crate) use options::package_options;
 use options::{
-    CARGO_PARTS, CARGO_TEST_VALUES, CARGO_VALUES, ESLINT_VALUES, INFORMATION, MOCHA_VALUES,
-    NARROWING, PYTEST_VALUES, TEST_VALUES, TSC_VALUES, runner_numeric_options, runner_options,
-    subcommand_options,
+    CARGO_PARTS, CARGO_TEST_VALUES, CARGO_VALUES, ENDLESS_FLAGS, ESLINT_VALUES, INFORMATION,
+    MOCHA_VALUES, NARROWING, PYTEST_VALUES, TEST_VALUES, TSC_VALUES, WATCH_W, WEBPACK_NON_BUILD,
+    WEBPACK_VALUES, runner_numeric_options, runner_options,
 };
 
 /// With more files than this, a run that names its files is as heavy as a whole one.
 const MANY_FILES: usize = 10;
 
-/// Programs that only ever check, whatever they are told.
-const CHECKERS: &[&str] = &[
-    "mypy", "nox", "oxlint", "prettier", "pyright", "rspec", "ruff", "tox", "vue-tsc",
-];
-/// Build tools whose first positional word is the subcommand, followed by package or file targets.
-const SUBCOMMAND_TOOLS: &[&str] = &["bazel", "bazelisk", "deno", "dotnet", "go", "swift"];
+/// Programs that check or format, unless an option tells them to watch or serve.
+const CHECKERS: &[&str] = &["oxlint", "prettier", "pyright", "rspec", "vue-tsc"];
 /// Build and task runners that can run several goals or tasks in one go.
 const TASK_RUNNERS: &[&str] = &[
-    "gmake", "gradle", "gradlew", "just", "lerna", "make", "mvn", "mvnw", "nx", "task", "turbo",
-    "xcodebuild",
+    "gmake", "gradle", "gradlew", "lerna", "make", "mvn", "mvnw", "nx", "turbo",
 ];
 
 /// Words that say, in the name of a script, that it is a test.
@@ -40,22 +35,21 @@ const CHECKS: &[&str] = &[
 const STEPS: &[&str] = &[
     "analyze", "assemble", "compile", "package", "validate", "verify", "vet",
 ];
-/// Words behind the name of a test that say what is done with it instead.
-const NO_TEST: &[&str] = &["codegen", "debug", "install", "open", "report", "ui"];
 /// Words that say a goal does something other than testing, building or checking.
 const NOT_A_CHECK: &[&str] = &[
-    "archive", "codegen", "debug", "deploy", "exec", "export", "install", "migrate", "open",
-    "publish", "push", "release", "report", "ship", "upload",
+    "archive", "codegen", "debug", "delete", "deploy", "destroy", "drop", "exec", "export",
+    "install", "migrate", "open", "publish", "push", "release", "remove", "report", "ship",
+    "uninstall", "update", "upgrade", "upload",
 ];
 /// Words that say that it keeps running.
-const ENDLESS: &[&str] = &["dev", "serve", "start", "watch"];
+const ENDLESS: &[&str] = &["dev", "preview", "repl", "serve", "start", "watch"];
 
 /// A project itself, and the directories in it that hold all tests, alone or beside the code.
 const SUITES: &[&str] = &["", ".", "__tests__", "e2e", "spec", "src", "test", "tests"];
 
 /// Heavy or light, for a check that runs to its end.
 pub(crate) fn judge(arguments: &[String], is_check: bool, is_whole: bool) -> Kind {
-    if !is_check || is_endless(arguments) {
+    if !is_check || is_endless(arguments) || has(arguments, &["--init"]) {
         Kind::Other
     } else if is_whole && !has(arguments, INFORMATION) {
         Kind::Heavy
@@ -66,111 +60,91 @@ pub(crate) fn judge(arguments: &[String], is_check: bool, is_whole: bool) -> Kin
 
 /// What a run of a known tool is, and nothing for any other program.
 pub(crate) fn tool(name: &str, arguments: &[String]) -> Option<Kind> {
-    let arguments = strip_separator(arguments);
+    let args = strip_separator(arguments);
+    if watches(name, args) {
+        return Some(Kind::Other);
+    }
     let kind = match name {
-        "cargo" => cargo(arguments),
-        "pytest" => judge(arguments, true, is_whole(arguments, PYTEST_VALUES)),
+        "cargo" => cargo(args),
+        "pytest" => {
+            let ok = !has(args, &["--pastebin", "--trace", "-f"]);
+            judge(args, ok, is_whole(args, PYTEST_VALUES))
+        }
         "unittest" => {
-            let discovers =
-                arguments.is_empty() || arguments.iter().any(|argument| argument == "discover");
-            let is_whole = discovers && !has(arguments, &["--pattern", "-k", "-p"]);
-            judge(arguments, true, is_whole)
+            let discovers = args.is_empty() || args.iter().any(|a| a == "discover");
+            let whole = discovers && !has(args, &["--pattern", "-k", "-p"]);
+            judge(args, true, whole)
         }
-        name if CHECKERS.contains(&name) => judge(arguments, true, false),
-        name if SUBCOMMAND_TOOLS.contains(&name) => {
-            judge(arguments, subcommand_tool(name, arguments).is_ok(), false)
+        "mypy" => judge(args, !has(args, &["--install-types"]), false),
+        "ruff" => {
+            let sub = after_options(args, &["--cache-dir", "--config"]).first();
+            judge(args, sub.map(String::as_str) != Some("server"), false)
         }
+        name if CHECKERS.contains(&name) => judge(args, true, false),
         name if TASK_RUNNERS.contains(&name) => {
-            judge(arguments, task_runner_goals(name, arguments).is_ok(), false)
+            judge(args, task_runner_goals(name, args).is_ok(), false)
         }
-        name => return javascript(name, arguments),
+        name => return javascript(name, args),
     };
     Some(kind)
 }
 
 /// The first goal or task of a multi-task tool that is not a test, a build or a check.
 pub(crate) fn rejected_task(name: &str, arguments: &[String]) -> Option<String> {
-    let arguments = strip_separator(arguments);
-    if TASK_RUNNERS.contains(&name) {
-        return task_runner_goals(name, arguments).err().flatten();
-    }
-    if name == "deno" {
-        return subcommand_tool(name, arguments).err().flatten();
-    }
-    None
+    let is_runner = TASK_RUNNERS.contains(&name);
+    is_runner.then(|| {
+        task_runner_goals(name, strip_separator(arguments))
+            .err()
+            .flatten()
+    })?
 }
 
 /// The tool and its recognised safe action, without assignments, options or target paths.
 pub(crate) fn describe_tool(name: &str, raw: &str, arguments: &[String]) -> String {
-    let arguments = strip_separator(arguments);
+    let args = strip_separator(arguments);
+    let v_sub = after_options(args, TEST_VALUES)
+        .first()
+        .map_or("", String::as_str);
     match name {
-        "cargo" => describe_cargo(arguments),
-        name if SUBCOMMAND_TOOLS.contains(&name) => subcommand_tool(name, arguments)
-            .map_or_else(|_| name.to_owned(), |action| format!("{name} {action}")),
-        name if TASK_RUNNERS.contains(&name) => task_runner_goals(name, arguments)
+        "cargo" => describe_cargo(args),
+        _ if TASK_RUNNERS.contains(&name) => task_runner_goals(name, args)
             .ok()
             .and_then(|goals| goals.iter().find_map(|goal| goal_word(goal)))
             .map_or_else(|| name.to_owned(), |word| format!("{name} {word}")),
         "playwright" => "playwright test".to_owned(),
         "cypress" => "cypress run".to_owned(),
         "next" | "storybook" | "vite" => format!("{name} build"),
-        "vitest" => match arguments.first().map_or("", String::as_str) {
-            sub @ ("bench" | "list" | "related" | "run") => format!("vitest {sub}"),
-            _ => "vitest".to_owned(),
-        },
-        _ if tool(name, arguments).is_some() => name.to_owned(),
-        _ => describe_own_script(raw, name, arguments),
+        "vitest" if matches!(v_sub, "bench" | "list" | "related" | "run" | "typecheck") => {
+            format!("vitest {v_sub}")
+        }
+        _ if tool(name, args).is_some() => name.to_owned(),
+        _ => describe_own_script(raw, name, args),
     }
 }
 
-fn strip_separator(arguments: &[String]) -> &[String] {
-    // A package manager keeps this one for itself, as in `npm run webpack -- serve`.
-    match arguments {
-        [separator, rest @ ..] if separator == "--" => rest,
-        all => all,
-    }
+// A package manager keeps this one for itself, as in `npm run webpack -- serve`.
+fn strip_separator(args: &[String]) -> &[String] {
+    let skip = args.first().is_some_and(|s| s == "--");
+    args.get(usize::from(skip)..).unwrap_or_default()
 }
 
-fn subcommand_tool(name: &str, arguments: &[String]) -> Result<String, Option<String>> {
-    let options = subcommand_options(name);
-    let [sub, rest @ ..] = after_options(arguments, options) else {
-        return Err(None);
+fn task_runner_goals(name: &str, args: &[String]) -> Result<Vec<String>, Option<String>> {
+    let bad = match name {
+        "gmake" | "make" => has(args, &["--eval"]) || args.iter().any(|a| a.starts_with("-E")),
+        "gradle" | "gradlew" => has(args, &["--scan"]),
+        _ => false,
     };
-    match (name, sub.as_str()) {
-        ("bazel" | "bazelisk", "build" | "check" | "test")
-        | ("go", "build" | "test" | "vet")
-        | ("dotnet" | "swift", "build" | "test")
-        | ("deno", "bench" | "check" | "lint" | "test") => Ok(sub.clone()),
-        ("deno", "fmt") if has(arguments, &["--check"]) => Ok("fmt".to_owned()),
-        ("deno", "task") => match after_options(rest, options).first() {
-            Some(task) if is_check_goal(task) => {
-                Ok(goal_word(task).map_or_else(|| "task".to_owned(), |w| format!("task {w}")))
-            }
-            Some(task) => Err(Some(task.clone())),
-            None => Err(None),
-        },
-        _ => Err(None),
-    }
-}
-
-fn task_runner_goals(name: &str, arguments: &[String]) -> Result<Vec<String>, Option<String>> {
-    if name == "just" && has(arguments, &["--command", "--shell", "-c"]) {
+    if bad {
         return Err(None);
     }
-    let scope = (name == "task")
-        .then(|| arguments.split(|a| a == "--").next())
-        .flatten()
-        .unwrap_or(arguments);
-    let words = task_words(name, scope);
+    let words = task_words(name, args);
     match name {
         "lerna" => match words.as_slice() {
             ["run", rest @ ..] => validate_goals(rest.iter().flat_map(|w| w.split(',')), |s| s),
             _ => Err(words.first().map(|w| (*w).to_owned())),
         },
         "nx" => match words.as_slice() {
-            ["affected" | "run-many", ..] => {
-                validate_goals(flag_targets(scope).iter().map(String::as_str), |s| s)
-            }
+            ["affected" | "run-many", ..] => validate_goals(flag_targets(args), |s| s),
             ["run", spec, ..] => {
                 validate_goals([*spec], |s| s.split_once(':').map_or("", |(_, t)| t))
             }
@@ -190,19 +164,17 @@ fn task_runner_goals(name: &str, arguments: &[String]) -> Result<Vec<String>, Op
     }
 }
 
-fn flag_targets(arguments: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut take_next = false;
-    for arg in arguments {
-        if std::mem::take(&mut take_next) {
-            found.extend(arg.split(',').map(str::to_owned));
-        } else if matches!(arg.as_str(), "-t" | "--target" | "--targets") {
-            take_next = true;
-        } else if let Some(v) = arg
-            .strip_prefix("--target=")
-            .or_else(|| arg.strip_prefix("--targets="))
-        {
-            found.extend(v.split(',').map(str::to_owned));
+fn flag_targets(args: &[String]) -> Vec<&str> {
+    let (mut found, mut taking) = (Vec::new(), false);
+    for arg in args.iter().map(String::as_str) {
+        if let Some(rest) = arg.strip_prefix('-') {
+            taking = matches!(rest, "t" | "-target" | "-targets");
+            let prefixes = ["t=", "-target=", "-targets="];
+            if let Some(v) = prefixes.iter().find_map(|p| rest.strip_prefix(p)) {
+                found.extend(v.split(',').filter(|s| !s.is_empty()));
+            }
+        } else if taking {
+            found.extend(arg.split(',').filter(|s| !s.is_empty()));
         }
     }
     found
@@ -228,21 +200,18 @@ fn validate_goals<'words>(
     goals: impl IntoIterator<Item = &'words str>,
     extract: impl Fn(&'words str) -> &'words str,
 ) -> Result<Vec<String>, Option<String>> {
-    let (mut actions, mut has_check) = (Vec::new(), false);
+    let mut actions = Vec::new();
     for raw in goals {
         match (!raw.is_empty() && !raw.contains('=')).then(|| extract(raw)) {
-            Some("clean") => actions.push("clean".to_owned()),
-            Some(goal) if is_check_goal(goal) => {
-                has_check = true;
-                actions.push(goal.to_owned());
-            }
+            Some(goal) if goal == "clean" || is_check_goal(goal) => actions.push(goal.to_owned()),
             _ => return Err(Some(raw.to_owned())),
         }
     }
-    if has_check {
-        return Ok(actions);
+    if actions.iter().any(|g| g != "clean") {
+        Ok(actions)
+    } else {
+        Err(actions.into_iter().next())
     }
-    Err(actions.into_iter().next())
 }
 
 fn cargo(arguments: &[String]) -> Kind {
@@ -252,15 +221,24 @@ fn cargo(arguments: &[String]) -> Kind {
     let (is_check, is_whole) = match command {
         "t" | "test" => (true, is_whole && names.next().is_none()),
         "b" | "build" => (true, is_whole && has(own, &["--release", "-r"])),
+        "doc" => (!has(own, &["--open"]), false),
+        "nextest" => match after_options(own, CARGO_VALUES) {
+            [s, r @ ..] if s == "r" || s == "run" => {
+                let mut f = targets(r, CARGO_VALUES).chain(targets(for_tests, CARGO_TEST_VALUES));
+                (true, is_whole && f.next().is_none())
+            }
+            [s, ..] if s == "archive" || s == "list" => (true, false),
+            _ => (false, false),
+        },
         "xtask" => {
             let task = names.next();
             let tests_all = task == Some("test") && is_whole && names.next().is_none();
             (task.is_some_and(is_check_goal), tests_all)
         }
-        "bench" | "c" | "check" | "clippy" | "doc" | "fmt" | "nextest" => (true, false),
+        "bench" | "c" | "check" | "clippy" | "fmt" => (true, false),
         _ => (false, false),
     };
-    judge(own, is_check, is_whole)
+    judge(own, is_check && !is_endless(for_tests), is_whole)
 }
 
 fn describe_cargo(arguments: &[String]) -> String {
@@ -279,135 +257,124 @@ fn describe_cargo(arguments: &[String]) -> String {
     }
 }
 
-fn split_cargo(arguments: &[String]) -> (&str, &[String], &[String]) {
-    let arguments = match arguments {
-        [toolchain, rest @ ..] if toolchain.starts_with('+') => rest,
-        all => all,
-    };
-    let (command, arguments) = match after_options(arguments, CARGO_VALUES) {
-        [nextest, run, rest @ ..] if nextest == "nextest" && run == "run" => ("test", rest),
-        [command, rest @ ..] => (command.as_str(), rest),
-        [] => return ("", &[], &[]),
+fn split_cargo(args: &[String]) -> (&str, &[String], &[String]) {
+    let skip = args.first().is_some_and(|a| a.starts_with('+'));
+    let rest = args.get(usize::from(skip)..).unwrap_or_default();
+    let [cmd, rest @ ..] = after_options(rest, CARGO_VALUES) else {
+        return ("", &[], &[]);
     };
     // Cargo's own arguments end at "--". Behind it, a name picks some of the tests as well.
-    let mut halves = arguments.splitn(2, |argument| argument == "--");
-    let own = halves.next().unwrap_or_default();
-    let for_tests = halves.next().unwrap_or_default();
-    (command, own, for_tests)
+    let (mut halves, empty) = (rest.splitn(2, |a| a == "--"), &[][..]);
+    (
+        cmd,
+        halves.next().unwrap_or(empty),
+        halves.next().unwrap_or(empty),
+    )
 }
 
-fn javascript(name: &str, arguments: &[String]) -> Option<Kind> {
-    let subcommand = arguments.first().map_or("", String::as_str);
-    let after = arguments.get(1..).unwrap_or_default();
-    let tests = |arguments: &[String]| is_whole(arguments, TEST_VALUES) && !has(arguments, &["-o"]);
+fn javascript(name: &str, args: &[String]) -> Option<Kind> {
+    let sub = args.first().map_or("", String::as_str);
+    let after = args.get(1..).unwrap_or_default();
+    let tests =
+        |s: &[String]| is_whole(s, TEST_VALUES) && !has(args, NARROWING) && !has(args, &["-o"]);
     let (is_check, is_whole) = match name {
         // Type checking a few named files is quick; a project is not.
         "tsc" => {
-            let is_code = |target: &str| {
-                is_file(target) && Path::new(target).extension() != Some("json".as_ref())
-            };
-            (true, !targets(arguments, TSC_VALUES).any(is_code))
+            let is_code = |t: &str| is_file(t) && Path::new(t).extension() != Some("json".as_ref());
+            (true, !targets(args, TSC_VALUES).any(is_code))
         }
         "eslint" => {
-            let broad = |target: &str| !is_file(target) && !target.contains('$');
-            let is_whole =
-                is_whole(arguments, ESLINT_VALUES) || targets(arguments, ESLINT_VALUES).any(broad);
-            (true, is_whole && !has(arguments, &["--stdin"]))
+            let broad = |t: &str| !is_file(t) && !t.contains('$');
+            let whole = is_whole(args, ESLINT_VALUES) || targets(args, ESLINT_VALUES).any(broad);
+            (true, whole && !has(args, &["--stdin"]))
         }
-        "jest" => (true, tests(arguments)),
-        "mocha" => (true, is_whole(arguments, MOCHA_VALUES)),
-        "vitest" => match subcommand {
-            "dev" | "init" | "watch" => (false, false),
-            "list" => (true, false),
-            "bench" | "related" | "run" => (true, tests(after)),
-            _ => (true, tests(arguments)),
+        "jest" => (true, tests(args)),
+        "mocha" => (true, is_whole(args, MOCHA_VALUES)),
+        "vitest" => match after_options(args, TEST_VALUES) {
+            [s, ..] if matches!(s.as_str(), "dev" | "init" | "watch") => (false, false),
+            [s, ..] if s == "list" => (true, false),
+            [s, rest @ ..] if matches!(s.as_str(), "bench" | "related" | "run" | "typecheck") => {
+                (true, tests(rest))
+            }
+            _ => (true, tests(args)),
         },
         // Somebody has to step through the test then.
-        "playwright" if has(after, &["--debug"]) => (false, false),
-        "playwright" => (subcommand == "test", tests(after)),
-        "cypress" => (subcommand == "run", false),
-        "next" | "storybook" | "vite" => (subcommand == "build", true),
+        "playwright" => (sub == "test" && !has(args, &["--debug"]), tests(after)),
+        "cypress" => (sub == "run", false),
+        "next" | "storybook" | "vite" => (sub == "build", true),
         // The bundlers build unless told otherwise.
-        "webpack" if ["s", "serve", "server", "w", "watch"].contains(&subcommand) => (false, false),
-        "rollup" | "tsup" | "webpack" => (true, true),
+        "tsup" => (!has(args, &["--onSuccess"]), true),
+        "webpack" => {
+            let sub = after_options(args, WEBPACK_VALUES).first();
+            (
+                !sub.is_some_and(|s| WEBPACK_NON_BUILD.contains(&s.as_str())),
+                true,
+            )
+        }
+        "rollup" => (true, true),
         _ => return None,
     };
-    let watches = |argument: &String| {
-        let letters = argument.strip_prefix('-').unwrap_or_default();
-        match name {
-            // Jest takes a number of workers there. The others watch, whatever comes after it.
-            "jest" => false,
-            // These take several options in one, as in `rollup -cw`.
-            "rollup" | "tsc" | "tsup" => {
-                letters.contains('w') && letters.chars().all(|letter| letter.is_ascii_lowercase())
-            }
-            _ => letters == "w",
-        }
-    };
-    let is_check = is_check && !arguments.iter().any(watches);
-    let is_whole = is_whole && !has(arguments, &["-v"]);
-    Some(judge(arguments, is_check, is_whole))
+    let whole = is_whole && !has(args, &["-v"]);
+    Some(judge(args, is_check, whole))
 }
 
 /// A package script says what it does in its name: `test`, `build:prod`, `lint`. One that is
 /// named after something else first, as in `docs:build`, may be small.
-pub(crate) fn package_script(manager: &str, name: &str, arguments: &[String]) -> Kind {
-    // A test with one of these behind it waits for somebody or does not test, while `build:ui` does
-    // build and ends.
-    let mut test = parts(name).skip_while(|part| !TESTS.contains(part));
-    let tests_nothing = test.any(|part| NO_TEST.contains(&part));
-    let is_check = parts(name).any(names_a_check) && !says(name, ENDLESS) && !tests_nothing;
+pub(crate) fn package_script(manager: &str, name: &str, args: &[String]) -> Kind {
     let is_named_after_it = name == "type-check" || parts(name).next().is_some_and(names_a_check);
     let is_narrow = says(name, &["affected", "changed", "file", "related", "staged"]);
     let values = [package_options(manager), TEST_VALUES].concat();
-    let is_whole = is_named_after_it && !is_narrow && is_whole(arguments, &values);
-    judge(arguments, is_check, is_whole && !has(arguments, &["-v"]))
+    let whole = is_named_after_it && !is_narrow && is_whole(args, &values) && !has(args, &["-v"]);
+    judge(args, is_check_goal(name), whole)
 }
 
 /// A script of the repository's own that says it checks something, as in `scripts/check.sh` or
 /// `scripts/site.mjs build`.
-pub(crate) fn own_script(path: &str, arguments: &[String]) -> Kind {
+pub(crate) fn own_script(path: &str, args: &[String]) -> Kind {
     let path = Path::new(path);
     let is_code = path.extension().is_some();
-    let name = path
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    let mut parts = name.split(['-', '.', '_']);
-    let is_named_so = parts.any(names_a_check);
-    let is_told_to = arguments.first().is_some_and(|word| names_a_check(word));
+    let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+    let ok = !says(stem, ENDLESS) && !says(stem, NOT_A_CHECK);
+    let is_named_so = stem.split(['-', '.', '_']).any(names_a_check);
+    let is_told_to = args.first().is_some_and(|w| is_check_goal(w));
     let is_file = is_code || path.components().count() > 1;
-    let is_check = is_file && is_named_so || is_code && is_told_to;
-    judge(arguments, is_check, false)
+    let is_check = ok && (is_file && is_named_so || is_code && is_told_to);
+    judge(args, is_check, false)
 }
 
-fn describe_own_script(raw: &str, fallback: &str, arguments: &[String]) -> String {
+fn describe_own_script(raw: &str, fallback: &str, args: &[String]) -> String {
     let file = Path::new(raw)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(fallback);
     let is_named_so = file.split(['-', '.', '_']).any(names_a_check);
-    let action = arguments
-        .first()
-        .filter(|a| !is_named_so && names_a_check(a))
-        .and_then(|a| goal_word(a));
-    action.map_or_else(|| file.to_owned(), |a| format!("{file} {a}"))
+    let first = args.first().filter(|a| !is_named_so && is_check_goal(a));
+    first
+        .and_then(|a| goal_word(a))
+        .map_or_else(|| file.to_owned(), |a| format!("{file} {a}"))
 }
 
 /// True when a single task or goal name says that it tests, builds or checks, and nothing else.
 pub(crate) fn is_check_goal(goal: &str) -> bool {
-    if goal.is_empty() || goal.contains('=') || goal.rsplit(':').next() == Some("run") {
+    if !is_name(goal) || goal.rsplit(':').next() == Some("run") {
         return false;
     }
-    let mut test = parts(goal).skip_while(|part| !TESTS.contains(part));
-    let tests_nothing = test.any(|part| NO_TEST.contains(&part));
+    // A test with `ui` behind it opens an interface, while `build:ui` and `ui:test` end.
+    let mut from_test = parts(goal).skip_while(|p| !TESTS.contains(p));
     let says_so = parts(goal).any(names_a_check) || says(goal, STEPS);
-    says_so && !tests_nothing && !says(goal, ENDLESS) && !says(goal, NOT_A_CHECK)
+    says_so && !from_test.any(|p| p == "ui") && !says(goal, ENDLESS) && !says(goal, NOT_A_CHECK)
 }
 
 /// True for a word that says that something is tested, built or checked.
 fn names_a_check(word: &str) -> bool {
     TESTS.contains(&word) || CHECKS.contains(&word)
+}
+
+/// True for a word that can only name something. One with other signs can be code: `npx -c`, for
+/// example, hands it to a shell.
+pub(crate) fn is_name(word: &str) -> bool {
+    let is_plain = |it: char| it.is_alphanumeric() || "%+-./:@_~".contains(it);
+    !word.is_empty() && word.chars().all(is_plain)
 }
 
 /// The first word of the tables that is a part of a name. It is shown to others in place of the name.
@@ -422,17 +389,30 @@ fn says(name: &str, words: &[&str]) -> bool {
 }
 
 fn parts(name: &str) -> impl Iterator<Item = &str> {
-    name.split([':', '-', '_', '/'])
+    name.split([':', '-', '_', '/', '.'])
 }
 
-/// True for a command that keeps running.
-fn is_endless(arguments: &[String]) -> bool {
-    arguments.iter().enumerate().any(|(position, argument)| {
-        let next = arguments.get(position + 1).map_or("", String::as_str);
-        match argument.split_once('=').unwrap_or((argument, next)) {
+/// True when a short flag tells `name` to wait for changes.
+fn watches(name: &str, args: &[String]) -> bool {
+    let short = |ok: fn(char) -> bool, f| {
+        args.iter().any(|a| {
+            a.strip_prefix('-')
+                .is_some_and(|s| s.contains(f) && s.chars().all(ok))
+        })
+    };
+    // Jest takes workers at `-w`, and Gradle takes properties at `-P`; combined flags stay lowercase.
+    WATCH_W.contains(&name) && short(|c| c.is_ascii_lowercase(), 'w')
+        || matches!(name, "gradle" | "gradlew") && short(|c| "adhimqstuvwS".contains(c), 't')
+}
+
+/// True for a command that keeps running or waits for somebody.
+pub(crate) fn is_endless(args: &[String]) -> bool {
+    args.iter().enumerate().any(|(i, arg)| {
+        let next = args.get(i + 1).map_or("", String::as_str);
+        match arg.split_once('=').unwrap_or((arg, next)) {
             // Mocha has styles of tests there, and Turborepo styles of output.
             ("--ui", "bdd" | "exports" | "qunit" | "stream" | "tdd" | "tui") => false,
-            ("--continuous" | "--ui" | "--watch" | "--watchAll", value) => value != "false",
+            (flag, value) if ENDLESS_FLAGS.contains(&flag) => value != "false",
             // With a value it is the number of workers, or a workspace.
             ("-w", value) => value.is_empty() || value.starts_with('-'),
             _ => false,
@@ -441,48 +421,36 @@ fn is_endless(arguments: &[String]) -> bool {
 }
 
 /// True when a run names no files, or so many that it hardly matters.
-fn is_whole(arguments: &[String], values: &[&str]) -> bool {
-    let is_part = |target: &&str| {
-        let path = target.trim_start_matches("./").trim_end_matches('/');
-        !SUITES.contains(&path)
-    };
-    match targets(arguments, values).filter(is_part).count() {
-        0 => !has(arguments, NARROWING),
+fn is_whole(args: &[String], values: &[&str]) -> bool {
+    let is_part = |t: &&str| !SUITES.contains(&t.trim_start_matches("./").trim_end_matches('/'));
+    match targets(args, values).filter(is_part).count() {
+        0 => !has(args, NARROWING),
         named => named > MANY_FILES,
     }
 }
 
 /// Files, directories and filters: every argument that is neither an option nor its value, nor a
 /// number.
-fn targets<'words>(
-    arguments: &'words [String],
-    values: &[&str],
-) -> impl Iterator<Item = &'words str> {
+fn targets<'a>(args: &'a [String], values: &[&str]) -> impl Iterator<Item = &'a str> {
     let mut is_value = false;
-    arguments
-        .iter()
-        .map(String::as_str)
-        .filter(move |argument| {
-            let skipped = is_value || argument.starts_with('-') || is_number(argument);
-            is_value = values.contains(argument);
-            !skipped
-        })
+    args.iter().map(String::as_str).filter(move |arg| {
+        let skipped = is_value || arg.starts_with('-') || is_number(arg);
+        is_value = values.contains(arg);
+        !skipped
+    })
 }
 
 /// A number or a percentage.
 fn is_number(word: &str) -> bool {
-    let mut parts = word.trim_end_matches('%').split('.');
-    parts.all(|digits| digits.parse::<u64>().is_ok())
+    word.trim_end_matches('%')
+        .split('.')
+        .all(|d| d.parse::<u64>().is_ok())
 }
 
 /// True when one of the options is present, alone or as `--option=value`.
-pub(crate) fn has(arguments: &[String], options: &[&str]) -> bool {
-    arguments.iter().any(|argument| {
-        let option = argument
-            .split_once('=')
-            .map_or(argument.as_str(), |(option, _)| option);
-        options.contains(&option)
-    })
+pub(crate) fn has(args: &[String], options: &[&str]) -> bool {
+    args.iter()
+        .any(|a| options.contains(&a.split_once('=').map_or(a.as_str(), |(k, _)| k)))
 }
 
 /// A single file, not a directory or a pattern.
