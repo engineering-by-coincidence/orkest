@@ -11,6 +11,8 @@ fn wake_antigravity(address: &str) -> Result<(), WakeError> {
             home: None,
             route: &route,
             program: None,
+            is_waiting: false,
+            ork: "ork",
             from: "peer",
             text: "hello",
         },

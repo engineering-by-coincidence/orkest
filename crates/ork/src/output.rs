@@ -7,6 +7,7 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 
 use ork_gate::Streams;
+use ork_harness::Answer;
 use serde::Serialize;
 
 use crate::error::Error;
@@ -41,6 +42,23 @@ pub(crate) fn emit<Report: Serialize + Display>(
         Format::Json => json(report)?,
     }
     Ok(())
+}
+
+/// Writes a hook's answer to standard output as plain text or JSON.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this module is where answers reach the harness"
+)]
+pub(crate) fn answer(answer: &Answer) -> Result<(), Error> {
+    match answer {
+        Answer::Text(text) => {
+            let mut out = io::stdout().lock();
+            writeln!(out, "{}", plain(text))?;
+            out.flush()?;
+            Ok(())
+        }
+        Answer::Json(value) => json(value),
+    }
 }
 
 /// Writes one value to standard output as JSON.

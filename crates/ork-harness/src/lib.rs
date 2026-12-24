@@ -10,6 +10,7 @@ mod file;
 mod hooks;
 mod installation;
 mod json;
+mod kiro;
 mod models;
 mod opencode;
 mod process;
@@ -26,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-pub use crate::event::{Command, Effort, Event, Moment, Phase, SessionEvent};
+pub use crate::event::{Answer, Command, Effort, Event, EventContext, Moment, Phase, SessionEvent};
 pub use crate::file::FileError;
 pub use crate::installation::{
     Installation, Obstacle, Outcome, Part, Places, Programs, SetupError, State, Task,
@@ -45,14 +46,16 @@ pub enum Harness {
     Codex,
     Antigravity,
     OpenCode,
+    Kiro,
 }
 
 impl Harness {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Antigravity,
         Self::OpenCode,
+        Self::Kiro,
     ];
 
     /// Its worker counterpart.
@@ -62,6 +65,7 @@ impl Harness {
             Self::Codex => Worker::Codex,
             Self::Antigravity => Worker::Antigravity,
             Self::OpenCode => Worker::OpenCode,
+            Self::Kiro => Worker::Kiro,
         }
     }
 
@@ -72,6 +76,7 @@ impl Harness {
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
             Self::OpenCode => "opencode",
+            Self::Kiro => "kiro",
         }
     }
 
@@ -82,7 +87,7 @@ impl Harness {
     /// What ork installs into a home of this harness.
     pub fn parts(self) -> &'static [Part] {
         match self {
-            Self::OpenCode => &[Part::Hooks],
+            Self::OpenCode | Self::Kiro => &[Part::Hooks],
             Self::ClaudeCode | Self::Codex | Self::Antigravity => &Part::ALL,
         }
     }
@@ -95,6 +100,7 @@ impl Harness {
             Self::Codex => "CODEX_SESSION_ID",
             Self::Antigravity => "ANTIGRAVITY_ROOT_CONVERSATION_ID",
             Self::OpenCode => "OPENCODE_SESSION_ID",
+            Self::Kiro => "KIRO_SESSION_ID",
         }
     }
 
@@ -103,7 +109,7 @@ impl Harness {
     /// each of its processes.
     pub fn caller(self, added: &Value) -> Option<&str> {
         let id = match self {
-            Self::ClaudeCode | Self::OpenCode => return None,
+            Self::ClaudeCode | Self::OpenCode | Self::Kiro => return None,
             Self::Codex => "sessionId",
             Self::Antigravity => "antigravity.google/root_conversation_id",
         };
@@ -114,5 +120,12 @@ impl Harness {
     pub fn lock(self, user_home: &Path, session: &str) -> Option<PathBuf> {
         let locks = user_home.join(".gemini/antigravity-cli/presence");
         (self == Self::Antigravity).then(|| locks.join(format!("{session}.lock")))
+    }
+
+    /// The process that a marker of a running turn is named after. Only Kiro has such markers.
+    pub fn turn_process(self, harness_home: &Path, session: &str) -> Option<u32> {
+        (self == Self::Kiro)
+            .then(|| kiro::window(harness_home, session))
+            .flatten()
     }
 }

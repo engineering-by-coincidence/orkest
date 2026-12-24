@@ -131,7 +131,9 @@ impl Postman<'_> {
     }
 
     fn notify(&self, session: &Session, mailbox: &str, message: &Message) -> Outcome {
-        let Err(error) = tell(session, message, self.sessions, None, self.environment) else {
+        let Err(error) = tell(
+            session, message, self.sessions, self.mail, None, self.environment,
+        ) else {
             return Outcome::Told;
         };
         let reason = error.to_string();
@@ -180,7 +182,8 @@ pub(crate) fn catch_up(
         let is_meant = |it: &&Session| it.key() == mailbox && it.key() != own;
         let is_free = |it: &&Session| it.state == State::Idle && !it.is_asking();
         let recipient = list.iter().find(|it| is_meant(it) && is_free(it));
-        let told = recipient.map(|it| tell(it, &message, &sessions, Some(deadline), environment));
+        let told =
+            recipient.map(|it| tell(it, &message, &sessions, &mail, Some(deadline), environment));
         // The next hook goes on with what is left, and with this one if it may work then.
         if let Some(Err(error)) = told {
             if !error.is_final() && now.saturating_sub(message.sent) < TRIED {
@@ -205,7 +208,9 @@ pub(crate) fn start_again(
         return Ok(());
     };
     let sessions = Sessions::new(home.root());
-    if tell(own, msg, &sessions, Some(deadline), environment).is_err() {
+    if let Err(error) = tell(own, msg, &sessions, &mail, Some(deadline), environment)
+        && !error.is_final()
+    {
         // The hook of another session tries again.
         mail.leave(&mailbox, &msg.id).map_err(Error::Mailbox)?;
     }
@@ -217,20 +222,24 @@ pub(super) fn tell(
     session: &Session,
     message: &Message,
     sessions: &Sessions,
+    mail: &Mail,
     deadline: Option<Instant>,
     environment: &Environment,
 ) -> Result<(), WakeError> {
     let harness = Harness::from_name(&session.harness).ok_or(WakeError::NoHarness)?;
     let program = match harness {
-        Harness::ClaudeCode | Harness::OpenCode => None,
+        Harness::ClaudeCode | Harness::OpenCode | Harness::Kiro => None,
         Harness::Codex | Harness::Antigravity => environment.find(harness.worker().program()),
     };
+    let is_waiting = harness == Harness::Kiro && mail.is_waiting(&session.key());
     harness.wake(
         &Notice {
             to: &session.id,
             home: session.home.as_deref(),
             route: &sessions.route(session).unwrap_or_default(),
             program: program.as_deref(),
+            is_waiting,
+            ork: &environment.program,
             from: &message.from,
             text: &texts::notice(message, Access::of(harness, &environment.program)),
         },

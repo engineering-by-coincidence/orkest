@@ -18,7 +18,8 @@ pub(crate) const CODEX_ENDED_KEPT: u64 = 24 * 60 * 60;
 const HANDOVER_STEPS: usize = 8;
 
 /// False once a session that has ended with /clear has waited too long for a new one.
-pub(crate) fn is_fresh(path: &Path, now: u64) -> bool {
+/// Kiro sends no `SessionStart` at `/clear`, so a cleared Kiro session waits while its engine lives.
+pub(crate) fn is_fresh(path: &Path, harness: &str, now: u64) -> bool {
     let text = match fs::read_to_string(path.with_extension(CLEAR)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
         Ok(text) => text,
@@ -27,7 +28,7 @@ pub(crate) fn is_fresh(path: &Path, now: u64) -> bool {
     let Ok(since) = text.trim().parse::<u64>() else {
         return false;
     };
-    now.saturating_sub(since) < CLEARED_KEPT
+    harness == "kiro" || now.saturating_sub(since) < CLEARED_KEPT
 }
 
 impl Sessions {
@@ -71,17 +72,17 @@ impl Sessions {
         let candidates = self.open(now)?.into_iter().filter(|it| {
             it.harness == seen.harness && it.process == seen.process && it.id != seen.id
         });
+        let is_cleared = |it: &Session| {
+            self.path(&it.harness, &it.id)
+                .with_extension(CLEAR)
+                .exists()
+        };
         match seen.harness {
             "claude-code" | "opencode" => {
                 let candidates: Vec<_> = candidates.collect();
-                let is_cleared = |it: &&Session| {
-                    self.path(&it.harness, &it.id)
-                        .with_extension(CLEAR)
-                        .exists()
-                };
                 let cleared = candidates
                     .iter()
-                    .filter(is_cleared)
+                    .filter(|it| is_cleared(it))
                     .max_by_key(|it| it.since)
                     .cloned();
                 if cleared.is_some() {
@@ -89,6 +90,7 @@ impl Sessions {
                 }
                 Ok(only_one(candidates))
             }
+            "kiro" => Ok(candidates.filter(is_cleared).max_by_key(|it| it.since)),
             "codex" => self.codex_predecessor(seen, candidates, now),
             _ => Ok(None),
         }
@@ -209,7 +211,7 @@ impl Sessions {
         process: u32,
         now: u64,
     ) -> bool {
-        if !matches!(harness, "claude-code" | "opencode") {
+        if !matches!(harness, "claude-code" | "opencode" | "kiro") {
             return false;
         }
         let mut marked = false;

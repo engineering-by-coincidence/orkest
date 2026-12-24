@@ -39,6 +39,10 @@ pub struct Notice<'a> {
     pub route: &'a Route,
     /// The CLI of its harness on the caller's `PATH`, when one takes texts for its sessions.
     pub program: Option<&'a Path>,
+    /// True when the recipient holds a running `ork mail wait` lock.
+    pub is_waiting: bool,
+    /// The name this binary runs under, for reasons shown to the sender.
+    pub ork: &'a str,
     /// The name of the sender.
     pub from: &'a str,
     pub text: &'a str,
@@ -51,6 +55,8 @@ pub enum WakeError {
     NoHarness,
     /// Nobody has said how to reach it.
     NoRoute(Harness),
+    /// It has no background `mail wait` job running to wake it.
+    NoWaiter(String),
     /// Its saved address does not point to this machine.
     NotLocal,
     /// Its CLI is not on the caller's `PATH`.
@@ -62,7 +68,10 @@ impl WakeError {
     /// True when another program could not wake the session either. A command of an agent can run in a
     /// sandbox, where it reaches nobody.
     pub fn is_final(&self) -> bool {
-        matches!(self, Self::NoHarness | Self::NoRoute(_) | Self::NotLocal)
+        matches!(
+            self,
+            Self::NoHarness | Self::NoRoute(_) | Self::NoWaiter(_) | Self::NotLocal
+        )
     }
 }
 
@@ -77,7 +86,7 @@ impl Harness {
     pub fn route_variables(self) -> &'static [&'static str] {
         match self {
             Self::ClaudeCode => &[SOCKET],
-            Self::Codex => &[],
+            Self::Codex | Self::Kiro => &[],
             Self::Antigravity => &[SERVER, TOKEN],
             Self::OpenCode => &[OPENCODE_SOCKET],
         }
@@ -129,6 +138,13 @@ impl Harness {
                     .env(TOKEN, token);
                 agy
             }
+            Self::Kiro => {
+                return if notice.is_waiting {
+                    Ok(())
+                } else {
+                    Err(WakeError::NoWaiter(notice.ork.to_owned()))
+                };
+            }
         };
         let patience = remaining(deadline).map_err(|_| CallError::Slow)?;
         run_with(&mut command, "", patience)
@@ -174,10 +190,15 @@ impl fmt::Display for WakeError {
             Self::NoRoute(Harness::ClaudeCode | Harness::OpenCode) => {
                 formatter.write_str("its hooks have not said where it takes messages")
             }
-            Self::NoRoute(Harness::Codex) => formatter.write_str("its harness needs no route"),
+            Self::NoRoute(Harness::Codex | Harness::Kiro) => {
+                formatter.write_str("its harness needs no route")
+            }
             Self::NoRoute(Harness::Antigravity) => formatter.write_str(
                 "only the commands of its agent know how to reach it, and none of them was ork",
             ),
+            Self::NoWaiter(ork) => {
+                write!(formatter, "it has no `{ork} mail wait` running")
+            }
             Self::NotLocal => formatter.write_str("its address is not on this machine"),
             Self::NoProgram(program) => {
                 write!(formatter, "there is no `{program}` on the PATH")

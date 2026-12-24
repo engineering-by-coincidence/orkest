@@ -102,6 +102,7 @@ fn explain(obstacle: Obstacle) -> &'static str {
         Obstacle::Unknown => "Codex could not be asked whether it runs them",
         Obstacle::ForeignServer => "another server uses the name `ork` and was left alone",
         Obstacle::ForeignPlugin => "another plugin uses the name `ork` and was left alone",
+        Obstacle::ForeignHooks => "another hook file uses the name `ork` and was left alone",
     }
 }
 

@@ -10,6 +10,7 @@ mod handover;
 mod report;
 #[cfg(test)]
 mod tests;
+mod wait;
 
 use std::fs::{self, File};
 use std::io;
@@ -20,6 +21,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 pub use crate::error::MailError;
+pub use crate::wait::WaitLock;
 
 /// The sender of a message from outside of any session. No session can have this name.
 pub const USER: &str = "user";
@@ -432,6 +434,9 @@ fn clear(directory: &Path, oldest: u64) {
     let files = files(directory).unwrap_or_default();
     for (_, path) in files.iter().filter(|(id, _)| *id < oldest) {
         let _ = fs::remove_file(path);
+    }
+    if files.iter().all(|(id, _)| *id < oldest) {
+        wait::clear_wait(directory);
     }
     let _ = fs::remove_dir(directory);
 }

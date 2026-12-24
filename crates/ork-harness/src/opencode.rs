@@ -1,4 +1,4 @@
-//! The plugin folder of ork in an `OpenCode` configuration directory.
+//! Owned files and plugin folders that ork manages as a whole inside a harness home.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -24,48 +24,51 @@ const FILES: [(&str, &str); 4] = [
 
 const CONFIG: &str = "ork.json";
 
-enum Folder {
+pub(crate) enum Owned {
     Missing,
     Current,
     Outdated,
     Foreign,
 }
 
-pub(crate) fn handle(home: &Path, task: Task, ork: &Path) -> Result<Outcome, SetupError> {
-    let dir = home.join("plugins/ork");
-    let config = format!("{}\n", json!({ "ork": ork }));
-    let folder = inspect(&dir, &config)?;
-    let outcome = match (task, folder) {
-        (_, Folder::Foreign) => Outcome {
+pub(crate) fn apply(
+    task: Task,
+    state: Owned,
+    foreign: Obstacle,
+    install: impl FnOnce() -> Result<(), FileError>,
+    remove: impl FnOnce() -> Result<(), FileError>,
+) -> Result<Outcome, SetupError> {
+    let outcome = match (task, state) {
+        (_, Owned::Foreign) => Outcome {
             state: State::Missing,
             has_changed: false,
-            obstacle: (task != Task::Remove).then_some(Obstacle::ForeignPlugin),
+            obstacle: (task != Task::Remove).then_some(foreign),
         },
-        (Task::Install | Task::Check, Folder::Current) => Outcome {
+        (Task::Install | Task::Check, Owned::Current) => Outcome {
             state: State::Installed,
             has_changed: false,
             obstacle: None,
         },
-        (Task::Install, Folder::Missing | Folder::Outdated) => {
-            write_plugin(&dir, &config)?;
+        (Task::Install, Owned::Missing | Owned::Outdated) => {
+            install()?;
             Outcome {
                 state: State::Installed,
                 has_changed: true,
                 obstacle: None,
             }
         }
-        (Task::Check, Folder::Outdated) => Outcome {
+        (Task::Check, Owned::Outdated) => Outcome {
             state: State::Outdated,
             has_changed: false,
             obstacle: None,
         },
-        (Task::Check | Task::Remove, Folder::Missing) => Outcome {
+        (Task::Check | Task::Remove, Owned::Missing) => Outcome {
             state: State::Missing,
             has_changed: false,
             obstacle: None,
         },
-        (Task::Remove, Folder::Current | Folder::Outdated) => {
-            remove_plugin(&dir)?;
+        (Task::Remove, Owned::Current | Owned::Outdated) => {
+            remove()?;
             Outcome {
                 state: State::Missing,
                 has_changed: true,
@@ -76,15 +79,28 @@ pub(crate) fn handle(home: &Path, task: Task, ork: &Path) -> Result<Outcome, Set
     Ok(outcome)
 }
 
-fn inspect(dir: &Path, config: &str) -> Result<Folder, FileError> {
+pub(crate) fn handle(home: &Path, task: Task, ork: &Path) -> Result<Outcome, SetupError> {
+    let dir = home.join("plugins/ork");
+    let config = format!("{}\n", json!({ "ork": ork }));
+    let folder = inspect(&dir, &config)?;
+    apply(
+        task,
+        folder,
+        Obstacle::ForeignPlugin,
+        || write_plugin(&dir, &config),
+        || remove_plugin(&dir),
+    )
+}
+
+fn inspect(dir: &Path, config: &str) -> Result<Owned, FileError> {
     match fs::symlink_metadata(dir) {
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Folder::Missing),
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Owned::Missing),
         Err(err) => return Err(file::access_error(dir, err)),
-        Ok(meta) if !meta.file_type().is_dir() => return Ok(Folder::Foreign),
+        Ok(meta) if !meta.file_type().is_dir() => return Ok(Owned::Foreign),
         Ok(_) => {}
     }
     if !has_own_config(&dir.join(CONFIG)) {
-        return Ok(Folder::Foreign);
+        return Ok(Owned::Foreign);
     }
     let entries = fs::read_dir(dir).map_err(|err| file::access_error(dir, err))?;
     for entry in entries {
@@ -97,7 +113,7 @@ fn inspect(dir: &Path, config: &str) -> Result<Folder, FileError> {
             .to_str()
             .is_some_and(|n| n == CONFIG || FILES.iter().any(|(expected, _)| *expected == n));
         if !kind.is_file() || !known {
-            return Ok(Folder::Foreign);
+            return Ok(Owned::Foreign);
         }
     }
     let matches = |name: &str, expected: &str| {
@@ -105,9 +121,9 @@ fn inspect(dir: &Path, config: &str) -> Result<Folder, FileError> {
     };
     let current = matches(CONFIG, config) && FILES.iter().all(|(name, text)| matches(name, text));
     Ok(if current {
-        Folder::Current
+        Owned::Current
     } else {
-        Folder::Outdated
+        Owned::Outdated
     })
 }
 
@@ -137,7 +153,7 @@ fn write_plugin(dir: &Path, config: &str) -> Result<(), FileError> {
     Ok(())
 }
 
-fn write_one(dir: &Path, name: &str, content: &str) -> Result<(), FileError> {
+pub(crate) fn write_one(dir: &Path, name: &str, content: &str) -> Result<(), FileError> {
     let target = dir.join(name);
     if file::read(&target).ok().as_deref() == Some(content) {
         return Ok(());
@@ -163,7 +179,7 @@ fn remove_plugin(dir: &Path) -> Result<(), FileError> {
     }
 }
 
-fn remove_if_present(path: &Path) -> Result<(), FileError> {
+pub(crate) fn remove_if_present(path: &Path) -> Result<(), FileError> {
     match fs::remove_file(path) {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
         Err(err) => Err(file::access_error(path, err)),

@@ -21,10 +21,13 @@ pub struct Places<'a> {
     pub xdg_config: Option<&'a Path>,
     /// The directory that `OPENCODE_CONFIG_DIR` names.
     pub opencode_config: Option<&'a Path>,
+    /// The home that `KIRO_HOME` names.
+    pub kiro_home: Option<&'a Path>,
 }
 
 impl<'a> Places<'a> {
-    fn usual(&self, harness: Harness) -> Option<PathBuf> {
+    /// The primary home directory for `harness`.
+    pub fn home(&self, harness: Harness) -> Option<PathBuf> {
         if harness == Harness::OpenCode {
             return self
                 .opencode_config
@@ -32,11 +35,17 @@ impl<'a> Places<'a> {
                 .or_else(|| self.xdg_config.map(|dir| dir.join("opencode")))
                 .or_else(|| self.user_home.map(|home| home.join(".config/opencode")));
         }
+        if harness == Harness::Kiro {
+            return self
+                .kiro_home
+                .map(Path::to_path_buf)
+                .or_else(|| self.user_home.map(|home| home.join(".kiro")));
+        }
         let name = match harness {
             Harness::ClaudeCode => ".claude",
             Harness::Codex => ".codex",
             Harness::Antigravity => ".gemini/config",
-            Harness::OpenCode => return None,
+            Harness::OpenCode | Harness::Kiro => return None,
         };
         self.user_home.map(|home| home.join(name))
     }
@@ -46,21 +55,23 @@ impl<'a> Places<'a> {
         let named = match harness {
             Harness::ClaudeCode => self.claude_home,
             Harness::Codex => self.codex_home,
-            Harness::Antigravity | Harness::OpenCode => None,
+            Harness::Antigravity | Harness::OpenCode | Harness::Kiro => None,
         };
-        named.filter(|home| self.usual(harness).as_deref() != Some(home))
+        named.filter(|home| self.home(harness).as_deref() != Some(home))
     }
 
     fn servers(&self, harness: Harness, home: &Path) -> PathBuf {
         // Claude Code has the file beside its usual home, but inside any other. It is inside that one too
         // when the variable names it.
         let is_beside =
-            self.usual(harness).as_deref() == Some(home) && self.claude_home != Some(home);
+            self.home(harness).as_deref() == Some(home) && self.claude_home != Some(home);
         match (harness, self.user_home) {
             (Harness::ClaudeCode, Some(user_home)) if is_beside => user_home.join(".claude.json"),
             (Harness::ClaudeCode, _) => home.join(".claude.json"),
             (Harness::Codex, _) => home.join("config.toml"),
-            (Harness::Antigravity | Harness::OpenCode, _) => home.join("mcp_config.json"),
+            (Harness::Antigravity | Harness::OpenCode | Harness::Kiro, _) => {
+                home.join("mcp_config.json")
+            }
         }
     }
 }
@@ -132,6 +143,8 @@ pub enum Obstacle {
     ForeignServer,
     /// Another plugin already uses the folder `ork`.
     ForeignPlugin,
+    /// Another hook file already uses `hooks/ork.json`.
+    ForeignHooks,
 }
 
 /// Why a part could not be handled. It is as it was.
@@ -145,7 +158,7 @@ pub enum SetupError {
 impl Installation {
     /// Every home on the machine.
     pub fn all(places: &Places<'_>) -> Vec<Self> {
-        let usual = Harness::ALL.map(|harness| (harness, places.usual(harness)));
+        let usual = Harness::ALL.map(|harness| (harness, places.home(harness)));
         let other =
             Harness::ALL.map(|harness| (harness, places.other(harness).map(Path::to_path_buf)));
         let accounts = places.user_home.into_iter().flat_map(more_accounts);
@@ -174,6 +187,9 @@ impl Installation {
     ) -> Result<Outcome, SetupError> {
         if self.harness == Harness::OpenCode {
             return crate::opencode::handle(&self.home, task, programs.ork);
+        }
+        if self.harness == Harness::Kiro {
+            return crate::kiro::handle(&self.home, task, programs.ork);
         }
         if (self.harness, part) == (Harness::Codex, Part::Server) {
             let codex = programs.codex.ok_or(SetupError::NoCodex)?;

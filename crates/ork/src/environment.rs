@@ -25,6 +25,9 @@ pub(crate) struct Environment {
     xdg_config_home: Option<PathBuf>,
     opencode_config_dir: Option<PathBuf>,
     opencode_home: Option<PathBuf>,
+    kiro_home: Option<PathBuf>,
+    /// Where Kiro has a marker for each running turn. Its hooks are told.
+    pub(crate) kiro_turns: Option<PathBuf>,
     openrouter_key: Option<String>,
     path: OsString,
     pub(crate) temporary: PathBuf,
@@ -39,6 +42,8 @@ pub(crate) struct Environment {
     pub(crate) program: String,
     /// True when the arguments ask for the hook, even if the rest of them make no sense.
     pub(crate) is_hook: bool,
+    /// True when `ork hook kiro` was invoked, which must always exit 0.
+    pub(crate) is_kiro_hook: bool,
     /// The sessions whose agents or hooks may have started this. A harness that was started from
     /// another one passes on what that one had set.
     pub(crate) callers: Vec<Caller>,
@@ -87,6 +92,9 @@ impl Environment {
         };
         let mut arguments = std::env::args_os();
         let program = arguments.next().unwrap_or_default();
+        let args: Vec<_> = arguments.collect();
+        let is_hook = args.iter().any(|argument| argument == "hook");
+        let is_kiro_hook = is_hook && args.iter().any(|argument| argument == "kiro");
         let parent = parent_id();
         let herdr = match (
             text(ork_herdr::TERMINAL_VARIABLE),
@@ -103,7 +111,8 @@ impl Environment {
             program: Path::new(&program)
                 .file_name()
                 .map_or_else(|| "ork".into(), |name| name.to_string_lossy().into_owned()),
-            is_hook: arguments.any(|argument| argument == "hook"),
+            is_hook,
+            is_kiro_hook,
             callers: Harness::ALL.into_iter().filter_map(caller).collect(),
             session_variables: std::env::vars_os()
                 .map(|(name, _)| name)
@@ -124,6 +133,8 @@ impl Environment {
             opencode_home: directory("XDG_DATA_HOME")
                 .filter(|path| path.is_absolute())
                 .map(|base| base.join("opencode")),
+            kiro_home: directory("KIRO_HOME"),
+            kiro_turns: directory("KIRO_TURN_MARKER_DIR"),
             openrouter_key: text("OPENROUTER_API_KEY"),
             path: std::env::var_os("PATH").unwrap_or_default(),
             temporary: std::env::temp_dir(),
@@ -144,7 +155,16 @@ impl Environment {
             codex_home: self.codex_home.as_deref(),
             xdg_config: self.xdg_config_home.as_deref(),
             opencode_config: self.opencode_config_dir.as_deref(),
+            kiro_home: self.kiro_home.as_deref(),
         }
+    }
+
+    /// The session id set in the environment for `harness`, when present.
+    pub(crate) fn caller_id(&self, harness: Harness) -> Option<&str> {
+        self.callers
+            .iter()
+            .find(|caller| caller.harness == harness)
+            .map(|caller| caller.id.as_str())
     }
 
     /// The program that a shell would start for a name.

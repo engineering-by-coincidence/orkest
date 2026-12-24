@@ -12,10 +12,10 @@ use crate::json::{self, Layout, Members};
 /// Seconds after which a harness no longer waits for the answer before a command. That takes a few
 /// milliseconds, but macOS can hold up any program while it checks others that are new, and Claude Code
 /// has refused a command when this ran out.
-const TIMEOUT_BEFORE_TOOL: u32 = 60;
+pub(crate) const TIMEOUT_BEFORE_TOOL: u32 = 60;
 
 /// Seconds after which it carries on without an answer to anything else.
-const TIMEOUT: u32 = 10;
+pub(crate) const TIMEOUT: u32 = 10;
 
 /// The most that Codex allows when a turn is interrupted or a session ends.
 const SHORT_TIMEOUT: u32 = 3;
@@ -78,7 +78,7 @@ pub(crate) fn is_off(harness: Harness, text: &str) -> bool {
     let root: Value = serde_json::from_str(text).unwrap_or_default();
     match harness {
         Harness::ClaudeCode => root.get("disableAllHooks") == Some(&json!(true)),
-        Harness::Codex | Harness::OpenCode => false,
+        Harness::Codex | Harness::OpenCode | Harness::Kiro => false,
         Harness::Antigravity => root.pointer("/ork/enabled") == Some(&json!(false)),
     }
 }
@@ -93,7 +93,7 @@ fn edit(
 ) -> Result<String> {
     // Antigravity has named groups of hooks, one level above the events. One of them is ours.
     let holder = match harness {
-        Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => HOOKS,
+        Harness::ClaudeCode | Harness::Codex | Harness::OpenCode | Harness::Kiro => HOOKS,
         Harness::Antigravity => "ork",
     };
     let layout = Layout::of(text);
@@ -176,7 +176,7 @@ fn one_word(path: &str) -> String {
 
 /// True for the hook of an ork, wherever that was and under either name. The command of another program
 /// can have such a hook at its end.
-fn is_ours(harness: Harness, command: &str, own: &str) -> bool {
+pub(crate) fn is_ours(harness: Harness, command: &str, own: &str) -> bool {
     let is_ork = |program: &str| {
         let path = program.trim_matches('\'').replace(r"'\''", "'");
         let name = path.rsplit('/').next();

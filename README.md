@@ -1,8 +1,8 @@
 # orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
-ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, Codex, Antigravity
-and OpenCode:
+ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, Codex, Antigravity,
+OpenCode and Kiro:
 
 - **The gate.** `ork gate -- <command>` runs heavy commands such as full test suites and builds one at
   a time across the machine. A hook refuses one that an agent starts outside the gate: a whole run of
@@ -13,8 +13,8 @@ and OpenCode:
   worktree, whether they work, wait or ask their user something, how many sub-agents work for them, and
   what they are doing. Hooks report all but the last, which an agent sets with `ork focus '...'`. A
   session that starts in a worktree where others are open is told so. It keeps its name after `/clear`
-  in Claude Code, Codex and OpenCode (there after `/new` too), while Antigravity opens a new session;
-  in Claude Code the name is also the title of the session.
+  in Claude Code, Codex, OpenCode (there after `/new` too) and Kiro, while Antigravity opens a new
+  session; in Claude Code the name is also the title of the session.
 - **Mail.** `ork mail send <name> '...'` (or `--to <id>`) sends a message to another session, whatever
   its harness, and `ork mail send project '...'` to every other one in the project. A host application
   outside of any session can send one to a session too, on behalf of the user. Hooks hand it over while
@@ -40,10 +40,10 @@ and OpenCode:
 text reads the rest from standard input.
 
 Agents in Claude Code, Codex and Antigravity also get presence and mail as tools of an MCP server,
-`ork`. These work where a sandbox stops the commands; OpenCode has no sandbox and uses the commands.
+`ork`. These work where a sandbox stops the commands; OpenCode and Kiro use the commands.
 Hooks and the server tell each session what `ork` is for at its first prompt — and after compaction in
-Claude Code, Codex and OpenCode, while Antigravity has no such event — so nothing has to be added to
-project instruction files.
+Claude Code, Codex and OpenCode, while Antigravity and Kiro have no hook that reaches the agent then —
+so nothing has to be added to project instruction files.
 
 - **Herdr plugin.** [adapters/herdr](adapters/herdr/README.md) installs the `ork` panel, pane header,
   tab bar and layout into Herdr Desktop without touching your settings or modified files.
@@ -66,11 +66,11 @@ Herdr Desktop plugin when `~/.config/herdr-app` is present, and installs the des
 `--remove` to any installed adapter's `install.sh`, and delete `~/.local/bin/ork`.
 
 `ork setup` covers `~/.claude` and every `~/.claude-*` that Claude Code has used, `~/.codex`,
-`~/.gemini/config` and `~/.config/opencode` (`$XDG_CONFIG_HOME/opencode` or `$OPENCODE_CONFIG_DIR`).
-When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a home elsewhere, each of them covers that one as
-well.
+`~/.gemini/config`, `~/.config/opencode` (`$XDG_CONFIG_HOME/opencode` or `$OPENCODE_CONFIG_DIR`) and
+`~/.kiro` (`$KIRO_HOME`). When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a home elsewhere, each of
+them covers that one as well.
 
-Four things are yours to do, because they are decisions about trust:
+Five things are yours to do, because they are decisions about trust:
 
 - In Codex, trust the hooks under `/hooks`. Codex ignores them until then.
 - Let agents use the gate without asking you. In Claude Code, allow `Bash(ork gate:*)` under
@@ -79,6 +79,8 @@ Four things are yours to do, because they are decisions about trust:
 - Let them use the tools as well, with `mcp__ork` under `/permissions` in Claude Code. In Antigravity,
   allow `mcp(ork/*)`. Codex does not ask. The tools list the open sessions, set a caption and pass on
   mail, nothing else.
+- In Kiro, let the agent keep `ork mail wait` in the background, with an allow rule when it first asks.
+  Without that job no message can wake the session.
 - Let them hand work to other models. What such a model reads goes to its vendor, and counts on the
   account that `ork` names. It asks nobody: its CLI refuses what looks harmful, but OpenCode has no
   sandbox to stop the rest, and that of Kiro covers only its commands. The commands of `ork` have to run
@@ -102,7 +104,7 @@ name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWri
 ## Files for a worktree
 
 A registered linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart`
-in Claude Code and OpenCode, or at the first prompt in Codex and Antigravity — and before `ork run`
+in Claude Code and OpenCode, or at the first prompt in Codex, Antigravity and Kiro — and before `ork run`
 starts a worker there, `ork` copies from the main worktree every regular file that Git leaves untracked
 and ignores in both worktrees and that is either:
 

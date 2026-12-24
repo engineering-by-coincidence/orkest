@@ -85,8 +85,8 @@ mirror `status`, `focus` and `mail`; they offer nothing a command lacks.
   its own.
 - **Quota is a reading.** `ork` picks no model, account or harness by it.
 - **Agents learn from `ork` what it is for.** Its hooks and tools tell them at the first prompt —
-  and after compaction, except in Antigravity, which has no such event — delegation and quota
-  included, so nobody has to describe its commands in an instruction file.
+  and after compaction, except in Antigravity and Kiro, where no hook reaches the agent then —
+  delegation and quota included, so nobody has to describe its commands in an instruction file.
 
 ## Host applications
 
@@ -116,19 +116,19 @@ has changed.
 
 `ork` supports Claude Code, Codex, Antigravity, OpenCode and Kiro, and gives each of them
 everything: presence, mail that wakes an idle session, the gate, `ork run` and `ork consult` —
-OpenCode without an MCP server, since its commands have no sandbox. Kiro has only the last two so
-far; the rest comes next. What a CLI cannot do, its page under `docs/` says. OpenCode runs only
-models with open weights, because Claude, GPT and Gemini have a CLI of their own. A further harness
-is added when someone uses it.
+OpenCode and Kiro without an MCP server, because OpenCode has no sandbox that stops the commands, and
+in Kiro a call of a tool names no session. What a CLI cannot do, its page under `docs/` says.
+OpenCode runs only models with open weights, because Claude, GPT and Gemini have a CLI of their own.
+A further harness is added when someone uses it.
 
 A harness's contract is a page under `docs/`, written before its code. It states, from a test
 against the real CLI:
 
 - which hook events it sends, and which it skips when a session is interrupted or killed;
 - how an idle session is woken. The first four each take a message from another process into the
-  session's own queue: Claude Code and OpenCode through a local socket, Codex through its app
-  server, Antigravity through a local server that it runs. None of them needs a terminal
-  multiplexer;
+  session's own queue — Claude Code and OpenCode through a local socket, Codex through its app
+  server, Antigravity through a local server that it runs — while Kiro wakes when a background
+  `ork mail wait` job of its agent ends. None of them needs a terminal multiplexer;
 - what a command in its sandbox can read, write and lock, because agents call `ork` from there;
 - how its no-write mode is switched on, with an attempted write that was refused. `ork consult`
   does not offer a CLI until this is shown;
