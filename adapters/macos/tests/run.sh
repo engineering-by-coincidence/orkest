@@ -273,7 +273,7 @@ mkdir -p "$app_dir/Contents"
 cat > "$app_dir/Contents/Info.plist" <<'EOF'
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key>
-  <string>com.other.app</string>
+  <string>orkXquota-bar</string>
 </dict></plist>
 EOF
 for flag in "" "--check" "--remove"; do
@@ -298,7 +298,7 @@ rm "$plist"
 sh "$here/install.sh" --no-login >/dev/null
 cat > "$plist" <<'EOF'
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.other.agent</string>
+  <key>Label</key><string>orkXquota-bar</string>
 </dict></plist>
 EOF
 for flag in "" "--check" "--remove"; do

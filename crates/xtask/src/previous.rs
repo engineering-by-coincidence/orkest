@@ -12,6 +12,7 @@ mod json;
 mod json_edit;
 mod leftovers;
 mod move_away;
+mod services;
 mod shell;
 mod toml;
 mod toml_scan;
@@ -30,6 +31,8 @@ mod tests_homes;
 mod tests_lookalikes;
 #[cfg(test)]
 mod tests_mock_host;
+#[cfg(test)]
+mod tests_round2;
 #[cfg(test)]
 mod tests_safety;
 #[cfg(test)]
@@ -102,7 +105,7 @@ impl Migration<'_> {
     /// `~/.zshrc` before moving the generated shell wrappers.
     pub(crate) fn take_out_before_setup(&mut self, log: &mut Log) {
         let alias_lines = move_away::capture_shell_aliases(&self.tracker.machine.home);
-        move_away::stop_and_move_login_items(&mut self.tracker, log);
+        services::stop_and_move_login_items(&mut self.tracker, log);
         move_away::move_non_shell_files(&mut self.tracker, log);
         configs::edit_all_configs(&mut self.tracker, log);
         if configs::edit_zshrc(&mut self.tracker, log, &alias_lines) {
@@ -113,7 +116,11 @@ impl Migration<'_> {
     /// Unloads and moves `dev.loftshed.agent-mailbox` and stops its daemon once `ork setup` has
     /// succeeded.
     pub(crate) fn stop_mail_service(&mut self, log: &mut Log) {
-        move_away::stop_mail_service(&mut self.tracker, log);
+        services::stop_mail_service(&mut self.tracker, log);
+    }
+
+    pub(crate) fn has_pending_mail_service(&self) -> bool {
+        services::has_pending_mail_service(&self.tracker)
     }
 
     /// Updates Herdr Desktop layouts, keys and programs and moves the old mods away.

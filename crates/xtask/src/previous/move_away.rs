@@ -1,13 +1,11 @@
-//! Discovering and moving away files, links, directories and services of the previous tool.
+//! Discovering and moving away files, links and directories of the previous tool.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::Instant;
 
 use super::copies::{MovedOrk, Tracker, normalize_lexical};
-use super::{json, shell};
+use super::shell;
 use crate::install::Log;
 
 const LINK_SKILLS: [&str; 4] = ["orchestrate", "agent-executor", "monitor", "ai-usage"];
@@ -22,11 +20,6 @@ const SKILL_LINK_PATTERNS: [&str; 5] = [
 const SLASH_COMMANDS: [&str; 7] = [
     "account", "chief", "cleanup", "horde", "side", "swarm", "update",
 ];
-const MAIL_LAUNCH_AGENT: &str = "dev.loftshed.agent-mailbox";
-const EARLY_LAUNCH_AGENTS: [&str; 3] = [
-    "local.monitor.observer", "local.monitor.bar", "local.ai-usage.bar",
-];
-const BAR_AGENTS: [&str; 2] = ["local.monitor.bar", "local.ai-usage.bar"];
 const MACOS_APPS: [&str; 2] = ["Applications/Monitor.app", "Applications/AI Usage.app"];
 const PLASMA_WIDGETS: [&str; 2] = [
     ".local/share/plasma/plasmoids/com.loftshed.monitor",
@@ -150,63 +143,6 @@ pub(super) fn capture_shell_aliases(home: &Path) -> Vec<String> {
         .collect();
     let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     shell::aliases_from_generated(&refs)
-}
-
-pub(super) fn stop_and_move_login_items(tracker: &mut Tracker<'_>, log: &mut Log) {
-    stop_and_move_launch_agents(tracker, log, &EARLY_LAUNCH_AGENTS);
-}
-
-fn stop_and_move_launch_agents(tracker: &mut Tracker<'_>, log: &mut Log, labels: &[&str]) {
-    if !tracker.machine.is_mac {
-        return;
-    }
-    let present: Vec<&str> = labels
-        .iter()
-        .copied()
-        .filter(|label| {
-            let rel = format!("Library/LaunchAgents/{label}.plist");
-            fs::symlink_metadata(tracker.machine.home.join(rel)).is_ok()
-        })
-        .collect();
-    if present.is_empty() {
-        return;
-    }
-    if !tracker.machine.is_check && resolve_uid(tracker).is_none() {
-        log.problem("id -u failed; could not unload launch agents");
-        return;
-    }
-    for label in present {
-        if let Some(uid) = tracker.uid.as_deref() {
-            let target = format!("gui/{uid}/{label}");
-            let _ = tracker.machine.call("launchctl", &["bootout", &target]);
-            if tracker
-                .machine
-                .call("launchctl", &["print", &target])
-                .is_some()
-            {
-                log.problem(&format!(
-                    "{label} is still running; left ~/Library/LaunchAgents/{label}.plist where it is"
-                ));
-                continue;
-            }
-        }
-        tracker.record(log, "stop", label);
-        let rel = PathBuf::from(format!("Library/LaunchAgents/{label}.plist"));
-        if tracker.move_away(log, &rel) && BAR_AGENTS.contains(&label) {
-            tracker.flags.had_quota_display = true;
-        }
-    }
-}
-
-fn resolve_uid<'a>(tracker: &'a mut Tracker<'_>) -> Option<&'a str> {
-    if tracker.uid.is_none() {
-        tracker.uid = tracker
-            .machine
-            .call("id", &["-u"])
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-    }
-    tracker.uid.as_deref()
 }
 
 pub(super) fn move_non_shell_files(tracker: &mut Tracker<'_>, log: &mut Log) {
@@ -426,66 +362,5 @@ fn move_desktop_displays(tracker: &mut Tracker<'_>, log: &mut Log) {
                 tracker.flags.had_quota_display = true;
             }
         }
-    }
-}
-
-pub(super) fn stop_mail_service(tracker: &mut Tracker<'_>, log: &mut Log) {
-    stop_and_move_launch_agents(tracker, log, &[MAIL_LAUNCH_AGENT]);
-
-    let state_path = tracker
-        .machine
-        .home
-        .join(".cache/orchestrate/mailbox-daemon-v1/state.json");
-    let Ok(text) = fs::read_to_string(state_path) else {
-        return;
-    };
-    let Some(pid) = json::u32_at(&text, &["pid"]).filter(|&p| p > 0) else {
-        return;
-    };
-    let pid_str = pid.to_string();
-    if !is_mail_daemon_alive(tracker, &pid_str) {
-        return;
-    }
-    if tracker.machine.is_check {
-        tracker.record(log, "stop", "mailbox_daemon.py");
-        return;
-    }
-    let killed = tracker.machine.call("kill", &[&pid_str]).is_some();
-    if !killed && is_mail_daemon_alive(tracker, &pid_str) {
-        log.problem(&format!("kill {pid_str} failed for mailbox_daemon.py"));
-        return;
-    }
-    if !wait_for_daemon_exit(tracker, &pid_str) {
-        log.problem(&format!(
-            "mailbox_daemon.py (pid {pid_str}) is still running after kill"
-        ));
-        return;
-    }
-    tracker.record(log, "stop", "mailbox_daemon.py");
-}
-
-fn is_mail_daemon_alive(tracker: &Tracker<'_>, pid_str: &str) -> bool {
-    tracker
-        .machine
-        .call("ps", &["-o", "command=", "-p", pid_str])
-        .is_some_and(|cmd| cmd.contains("mailbox_daemon.py"))
-}
-
-fn wait_for_daemon_exit(tracker: &Tracker<'_>, pid_str: &str) -> bool {
-    let deadline = Instant::now() + tracker.machine.stop_timeout;
-    loop {
-        if !is_mail_daemon_alive(tracker, pid_str) {
-            return true;
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            return false;
-        }
-        thread::sleep(
-            tracker
-                .machine
-                .stop_poll
-                .min(deadline.saturating_duration_since(now)),
-        );
     }
 }

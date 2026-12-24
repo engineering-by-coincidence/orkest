@@ -6,6 +6,48 @@ use std::process::{Command, Stdio};
 
 use crate::context::Context;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CmdError {
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+impl CmdError {
+    pub(crate) fn failed(message: impl Into<String>) -> Self {
+        Self {
+            code: None,
+            stdout: String::new(),
+            stderr: message.into(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn exited(code: i32, stdout: impl Into<String>, stderr: impl Into<String>) -> Self {
+        Self {
+            code: Some(code),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+
+    pub(crate) fn detail(&self) -> String {
+        format!("{}{}", self.stderr.trim(), self.stdout.trim())
+    }
+}
+
+impl From<&str> for CmdError {
+    fn from(message: &str) -> Self {
+        Self::failed(message)
+    }
+}
+
+impl From<String> for CmdError {
+    fn from(message: String) -> Self {
+        Self::failed(message)
+    }
+}
+
 /// Runs a program with the terminal attached. True when it exits successfully.
 pub(crate) fn run(
     context: &Context,
@@ -54,6 +96,30 @@ pub(crate) fn capture(
     }
 }
 
+/// Runs a program with standard input closed, preserving exit code, stdout and stderr on failure.
+pub(crate) fn run_checked(
+    context: &Context,
+    program: &str,
+    arguments: &[&str],
+) -> Result<String, CmdError> {
+    let out = Command::new(program)
+        .args(arguments)
+        .current_dir(&context.root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| CmdError::failed(err.to_string()))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    if out.status.success() {
+        return Ok(stdout);
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    Err(CmdError {
+        code: out.status.code(),
+        stdout,
+        stderr,
+    })
+}
+
 /// Runs a program with the given bytes on its standard input. Nothing when it cannot be started.
 pub(crate) fn feed(
     context: &Context,
@@ -72,24 +138,4 @@ pub(crate) fn feed(
         let _ = stdin.write_all(input);
     }
     Some(child.wait().is_ok_and(|status| status.success()))
-}
-
-/// Runs a program quietly from the repository root, returning its output only when it fails.
-pub(crate) fn run_quiet(
-    context: &Context,
-    program: &str,
-    arguments: &[&str],
-) -> Result<String, String> {
-    let out = Command::new(program)
-        .args(arguments)
-        .current_dir(&context.root)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|err| err.to_string())?;
-    if out.status.success() {
-        return Ok(String::new());
-    }
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    Err(format!("{}{}", stderr.trim(), stdout.trim()))
 }

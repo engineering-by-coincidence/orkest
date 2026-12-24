@@ -1,15 +1,19 @@
-//! Moving files away and saving rollback copies before changes.
+//! Moving files away and saving atomic rollback copies before changes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) use super::copies_edit::normalize_lexical;
 use super::copies_edit::resolve_target_under;
 use crate::install::{Log, Machine};
 use crate::install_report::shell_word;
+
+static TEMP_SEQ: AtomicUsize = AtomicUsize::new(1);
 
 #[derive(Default)]
 pub(super) struct Flags {
@@ -203,10 +207,7 @@ impl<'a> Tracker<'a> {
         for item in staged {
             let write_res = self
                 .ensure_slot_parent(item.slot, &item.root, &item.rel)
-                .and_then(|dst| {
-                    fs::write(&dst, &item.bytes)?;
-                    fs::set_permissions(&dst, item.perms)
-                });
+                .and_then(|dst| self.write_copy_to(&dst, &item.bytes, &item.perms));
             if let Err(err) = write_res {
                 self.discard_all_copies();
                 return Err(format!("{}: {err}", item.display));
@@ -293,14 +294,7 @@ impl<'a> Tracker<'a> {
         }
         let meta = fs::metadata(&actual_path).map_err(|e| format!("{display}: {e}"))?;
         let bytes = fs::read(&actual_path).map_err(|e| format!("{display}: {e}"))?;
-        let dst = self.ensure_copy_parent(&actual_rel).map_err(|e| {
-            self.cleanup_unused_copies();
-            format!("{display}: {e}")
-        })?;
-        if let Err(err) =
-            fs::write(&dst, &bytes).and_then(|()| fs::set_permissions(&dst, meta.permissions()))
-        {
-            let _ = fs::remove_file(&dst);
+        if let Err(err) = self.write_backup(&actual_rel, &bytes, &meta.permissions()) {
             self.cleanup_unused_copies();
             return Err(format!("{display}: {err}"));
         }
@@ -316,8 +310,43 @@ impl<'a> Tracker<'a> {
         perms: &fs::Permissions,
     ) -> io::Result<()> {
         let dst = self.ensure_copy_parent(rel)?;
-        fs::write(&dst, bytes)?;
-        fs::set_permissions(&dst, perms.clone())
+        self.write_copy_to(&dst, bytes, perms)
+    }
+
+    fn write_copy_to(&self, dst: &Path, bytes: &[u8], perms: &fs::Permissions) -> io::Result<()> {
+        self.write_copy_to_hooked(dst, bytes, perms, |from, to| fs::rename(from, to))
+    }
+
+    /// Writes `bytes` to a temporary file directly inside `machine.copies` (outside `home/` and any
+    /// other restorable subtree), syncs it, and renames it into `dst`.
+    pub(super) fn write_copy_to_hooked(
+        &self,
+        dst: &Path,
+        bytes: &[u8],
+        perms: &fs::Permissions,
+        rename_fn: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp = self
+            .machine
+            .copies
+            .join(format!(".tmp-{}-{seq}", process::id()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        let outcome = (|| -> io::Result<()> {
+            file.write_all(bytes)?;
+            file.set_permissions(perms.clone())?;
+            file.sync_all()?;
+            drop(file);
+            rename_fn(&temp, dst)
+        })();
+        if outcome.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        outcome
     }
 
     pub(super) fn ensure_copy_parent(&self, rel: &Path) -> io::Result<PathBuf> {

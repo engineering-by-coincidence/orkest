@@ -2,17 +2,20 @@
 //! scripts for end-to-end made-up home tests.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use super::tests_fixture::write_mode;
 use crate::install::RunMode;
+use crate::process::CmdError;
 
 pub(super) struct MockHost {
     daemon_alive: Cell<bool>,
     setup_installed: Cell<bool>,
     loaded_agents: RefCell<BTreeSet<String>>,
+    /// Unloaded services that launchd still lists, and for how many questions.
+    ending_agents: RefCell<BTreeMap<String, u32>>,
     pub(super) calls: RefCell<Vec<String>>,
 }
 
@@ -30,7 +33,29 @@ impl MockHost {
             daemon_alive: Cell::new(true),
             setup_installed: Cell::new(false),
             loaded_agents: RefCell::new(loaded),
+            ending_agents: RefCell::new(BTreeMap::new()),
             calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn launchctl(&self, args: &[&str]) -> Result<String, CmdError> {
+        let mut ending = self.ending_agents.borrow_mut();
+        match args {
+            ["bootout", target] if self.loaded_agents.borrow_mut().remove(*target) => {
+                ending.insert((*target).to_owned(), 2);
+                Ok(String::new())
+            }
+            ["bootout", _] => Err(CmdError::exited(3, "", "No such process")),
+            ["print", target] => {
+                let is_ending = ending.get_mut(*target).is_some_and(|left| {
+                    *left = left.saturating_sub(1);
+                    *left > 0
+                });
+                (is_ending || self.loaded_agents.borrow().contains(*target))
+                    .then(|| "loaded\n".to_owned())
+                    .ok_or_else(|| CmdError::exited(113, "", "Could not find service"))
+            }
+            _ => Ok(String::new()),
         }
     }
 
@@ -41,7 +66,7 @@ impl MockHost {
         mode: RunMode,
         prog: &str,
         args: &[&str],
-    ) -> Result<String, String> {
+    ) -> Result<String, CmdError> {
         self.calls
             .borrow_mut()
             .push(format!("{prog} {}", args.join(" ")));
@@ -52,21 +77,7 @@ impl MockHost {
             return Ok("501\n".to_owned());
         }
         if prog == "launchctl" {
-            return match args {
-                ["bootout", target] => self
-                    .loaded_agents
-                    .borrow_mut()
-                    .remove(*target)
-                    .then(String::new)
-                    .ok_or_else(|| "not loaded".to_owned()),
-                ["print", target] => self
-                    .loaded_agents
-                    .borrow()
-                    .contains(*target)
-                    .then(|| "loaded\n".to_owned())
-                    .ok_or_else(|| "not found".to_owned()),
-                _ => Ok(String::new()),
-            };
+            return self.launchctl(args);
         }
         if args == ["update", "disable", "--quiet"] {
             write_mode(
@@ -91,7 +102,7 @@ impl MockHost {
                 .setup_installed
                 .get()
                 .then(String::new)
-                .ok_or_else(|| "not installed".to_owned());
+                .ok_or_else(|| CmdError::exited(1, "not installed\n", ""));
         }
         if args == ["setup"] {
             simulate_ork_setup(home, true);
@@ -111,7 +122,7 @@ impl MockHost {
             return if self.daemon_alive.get() {
                 Ok("python3 /opt/orkest/mailbox_daemon.py\n".to_owned())
             } else {
-                Err(String::new())
+                Err(CmdError::exited(1, "", ""))
             };
         }
         if prog == "kill" {

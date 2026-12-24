@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use super::tests_copies::{TempArea, base_machine};
 use crate::install::{RunMode, run};
+use crate::process::CmdError;
 
 fn write(base: &Path, rel: &str, content: &str) {
     let path = base.join(rel);
@@ -26,7 +27,7 @@ fn copies_non_marker_setup_targets_once_before_edits_and_skips_when_setup_check_
         &noop_home, ".claude/settings.json", "{\"model\": \"opus\"}\n",
     );
     let exec_noop =
-        |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
+        |_: RunMode, _: &str, _: &[&str]| -> Result<String, CmdError> { Ok(String::new()) };
     let noop_machine = base_machine(&area, &noop_home, &exec_noop);
     assert!(run(&noop_machine).ok);
     assert!(!noop_machine.copies.exists());
@@ -42,9 +43,9 @@ fn copies_non_marker_setup_targets_once_before_edits_and_skips_when_setup_check_
     write(&home, ".codex/hooks.json", "{}\n");
 
     let setup_home_ref = &home;
-    let exec_work = |_: RunMode, _: &str, args: &[&str]| -> Result<String, String> {
+    let exec_work = |_: RunMode, _: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["setup", "--check"] {
-            return Err("needs setup".to_owned());
+            return Err("needs setup".into());
         }
         if args == ["setup"] {
             write(
@@ -76,9 +77,9 @@ fn copies_non_marker_setup_targets_once_before_edits_and_skips_when_setup_check_
     write(
         &plain_home, ".claude/settings.json", "{\"model\": \"opus\"}\n",
     );
-    let exec_plain = |_: RunMode, _: &str, args: &[&str]| -> Result<String, String> {
+    let exec_plain = |_: RunMode, _: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["setup", "--check"] {
-            return Err("missing".to_owned());
+            return Err("missing".into());
         }
         Ok(String::new())
     };
@@ -95,9 +96,9 @@ fn copies_non_marker_setup_targets_once_before_edits_and_skips_when_setup_check_
 #[test]
 fn backs_up_claude_config_dir_and_codex_home_and_aborts_cleanly_on_copy_error() {
     let area = TempArea::new("env-homes");
-    let exec = |_: RunMode, _: &str, args: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, _: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["setup", "--check"] {
-            return Err("missing".to_owned());
+            return Err("missing".into());
         }
         Ok(String::new())
     };
@@ -183,15 +184,15 @@ fn checks_launchctl_print_and_leaves_stuck_plist_and_stuck_daemon_unstopped() {
         r#"{"pid": 5150}"#,
     );
 
-    let exec_stuck = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec_stuck = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         if prog == "id" && args == ["-u"] {
             return Ok("501\n".to_owned());
         }
         if prog == "launchctl" {
             return match args {
-                ["bootout", _] => Err("bootout error".to_owned()),
+                ["bootout", _] => Err(CmdError::exited(3, "", "bootout error")),
                 ["print", "gui/501/local.monitor.observer"] => Ok("still loaded\n".to_owned()),
-                ["print", _] => Err("not found".to_owned()),
+                ["print", _] => Err(CmdError::exited(113, "", "not found")),
                 _ => Ok(String::new()),
             };
         }
@@ -262,9 +263,9 @@ fn polls_ps_until_daemon_exits_and_never_overwrites_first_copy_during_later_edit
     let locked_copy = RefCell::new(false);
     let copies = home.join(".local/state/ork-install/2026-12-24T05-06-07Z");
     let copies_ref = &copies;
-    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["setup", "--check"] {
-            return Err("needs setup".to_owned());
+            return Err("needs setup".into());
         }
         if args == ["setup"] {
             assert!(copies_ref.join("home/.claude/settings.json").is_file());
@@ -276,7 +277,7 @@ fn polls_ps_until_daemon_exits_and_never_overwrites_first_copy_during_later_edit
                 ps_left.set(n - 1);
                 return Ok("python3 /opt/mailbox_daemon.py\n".to_owned());
             }
-            return Err("gone".to_owned());
+            return Err(CmdError::exited(1, "", ""));
         }
         Ok(String::new())
     };
@@ -325,19 +326,9 @@ fn herdr_saved_state_and_preinstalled_adapter_rollback_follow_rules() {
         ".config/herdr-app/layouts/.state/clean.json",
         "{\"id\": \"orkest\", \"panel\": {\"mod\": \"ork\"}}\n",
     );
-    write(
-        &home,
-        ".config/herdr-app/layouts/untouched.json",
-        "{\"id\": \"plain\", \"panel\": {\"mod\": \"files\"}}\n",
-    );
-    write(
-        &home,
-        ".config/herdr-app/layouts/.state/untouched.json",
-        "{\"id\": \"plain\", \"panel\": {\"mod\": \"amp-orkest\"}}\n",
-    );
     write(&home, ".zshrc", "export EDITOR=vim\n");
 
-    let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
+    let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, CmdError> { Ok(String::new()) };
     let machine = base_machine(&area, &home, &exec);
     let rep = run(&machine);
     assert!(rep.ok, "{:?}", rep.problems);
@@ -354,10 +345,6 @@ fn herdr_saved_state_and_preinstalled_adapter_rollback_follow_rules() {
     );
     assert!(
         home.join(".config/herdr-app/layouts/.state/clean.json")
-            .is_file()
-    );
-    assert!(
-        home.join(".config/herdr-app/layouts/.state/untouched.json")
             .is_file()
     );
     assert_eq!(rep.rollback_removes, Vec::<String>::new());

@@ -1,5 +1,6 @@
 //! Migrating layouts, keybindings, programs and mods inside `~/.config/herdr-app`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -47,7 +48,37 @@ pub(super) fn migrate(tracker: &mut Tracker<'_>, log: &mut Log) {
 }
 
 fn migrate_layouts(tracker: &mut Tracker<'_>, log: &mut Log, herdr_app: &Path) -> bool {
-    let mut files: Vec<PathBuf> = fs::read_dir(herdr_app.join("layouts"))
+    let layouts_dir = herdr_app.join("layouts");
+    let state_dir = layouts_dir.join(".state");
+    let files = sorted_json_files(&layouts_dir);
+    let mut seen_states = BTreeSet::new();
+    let mut all_ok = true;
+    for path in files {
+        let Some(rel) = tracker.rel_of(&path) else {
+            continue;
+        };
+        if !tracker.edit_file(log, &rel, edit_layout_json) {
+            all_ok = false;
+        }
+        if let Some(fname) = path.file_name() {
+            let state_path = state_dir.join(fname);
+            seen_states.insert(state_path.clone());
+            if !move_saved_layout_state(tracker, log, &state_path) {
+                all_ok = false;
+            }
+        }
+    }
+    for state_path in sorted_json_files(&state_dir) {
+        if !seen_states.contains(&state_path) && !move_saved_layout_state(tracker, log, &state_path)
+        {
+            all_ok = false;
+        }
+    }
+    all_ok
+}
+
+fn sorted_json_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -56,47 +87,24 @@ fn migrate_layouts(tracker: &mut Tracker<'_>, log: &mut Log, herdr_app: &Path) -
         .filter(|p| p.file_name().and_then(|n| n.to_str()) != Some(".orkest-managed.json"))
         .collect();
     files.sort();
-    let mut all_ok = true;
-    for path in files {
-        let Some(rel) = tracker.rel_of(&path) else {
-            continue;
-        };
-        let before = log.lines.len();
-        if !tracker.edit_file(log, &rel, edit_layout_json) {
-            all_ok = false;
-            continue;
-        }
-        if log.lines.len() > before && !move_saved_layout_state(tracker, log, herdr_app, &path) {
-            all_ok = false;
-        }
-    }
-    all_ok
+    files
 }
 
-fn move_saved_layout_state(
-    tracker: &mut Tracker<'_>,
-    log: &mut Log,
-    herdr_app: &Path,
-    layout_path: &Path,
-) -> bool {
-    let Some(fname) = layout_path.file_name() else {
-        return true;
-    };
-    let state_path = herdr_app.join("layouts/.state").join(fname);
-    if fs::symlink_metadata(&state_path).is_err() {
+fn move_saved_layout_state(tracker: &mut Tracker<'_>, log: &mut Log, state_path: &Path) -> bool {
+    if fs::symlink_metadata(state_path).is_err() {
         return true;
     }
-    let Ok(text) = fs::read_to_string(&state_path) else {
+    let Ok(text) = fs::read_to_string(state_path) else {
         log.problem(&format!(
             "{}: could not read file",
-            tracker.tilde_of(&state_path)
+            tracker.tilde_of(state_path)
         ));
         return false;
     };
     if !saved_state_names_old_mod(&text) {
         return true;
     }
-    let Some(rel) = tracker.rel_of(&state_path) else {
+    let Some(rel) = tracker.rel_of(state_path) else {
         return true;
     };
     tracker.move_away(log, &rel)

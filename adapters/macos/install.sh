@@ -55,16 +55,16 @@ info_plist="$app/Contents/Info.plist"
 domain="gui/$(id -u)"
 service="$domain/$label"
 
-plist_has() {
+plist_has_label() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 1
-    tr '\n\r\t' '   ' < "$1" | grep -q "<key>$2</key> *<string>$3</string>"
+    tr '\n\r\t' '   ' < "$1" | grep -q '<key>'"$2"'</key> *<string>ork\.quota-bar</string>'
 }
 
 check_app() {
     [ ! -L "$app" ] || die "$app is a symbolic link; leaving it alone"
     if [ -e "$app" ]; then
         if [ ! -d "$app" ] || [ -L "$app/Contents" ] || [ -L "$app/Contents/MacOS" ] \
-            || [ -L "$binary" ] || ! plist_has "$info_plist" CFBundleIdentifier "$label"; then
+            || [ -L "$binary" ] || ! plist_has_label "$info_plist" CFBundleIdentifier; then
             die "$app does not have bundle identifier $label; leaving it alone"
         fi
     fi
@@ -72,7 +72,7 @@ check_app() {
 
 check_plist() {
     [ ! -L "$plist" ] || die "$plist is a symbolic link; leaving it alone"
-    if [ -e "$plist" ] && ! plist_has "$plist" Label "$label"; then
+    if [ -e "$plist" ] && ! plist_has_label "$plist" Label; then
         die "$plist does not have label $label; leaving it alone"
     fi
 }

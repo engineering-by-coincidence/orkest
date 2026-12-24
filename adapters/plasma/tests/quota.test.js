@@ -223,12 +223,12 @@ test("plasma install.sh handles --check, --ork, idempotent update and --remove",
         fs.unlinkSync(target);
 
         fs.mkdirSync(target, { recursive: true });
-        fs.writeFileSync(path.join(target, "metadata.json"), JSON.stringify({ KPlugin: { Id: "other.widget" } }));
+        fs.writeFileSync(path.join(target, "metadata.json"), JSON.stringify({ KPlugin: { Id: "orkXquota" } }));
         for (const args of [["--ork", fakeOrk], ["--check", "--ork", fakeOrk], ["--remove"]]) {
             const res = runRaw(args);
             assert.notEqual(res.status, 0);
             assert.match(res.stderr, /widget id/);
-            assert.equal(JSON.parse(fs.readFileSync(path.join(target, "metadata.json"), "utf8")).KPlugin.Id, "other.widget");
+            assert.equal(JSON.parse(fs.readFileSync(path.join(target, "metadata.json"), "utf8")).KPlugin.Id, "orkXquota");
         }
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });

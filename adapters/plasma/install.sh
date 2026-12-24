@@ -47,7 +47,7 @@ widget_id="ork.quota"
 
 has_widget_id() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 1
-    tr '\n\r\t' '   ' < "$1" | grep -q "\"Id\" *: *\"$widget_id\""
+    tr '\n\r\t' '   ' < "$1" | grep -q '"Id" *: *"ork\.quota"'
 }
 
 check_target() {

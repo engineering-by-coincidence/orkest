@@ -392,6 +392,9 @@ fn verify_call_order(
             format!("sh adapters/plasma/install.sh --ork {ork}")
         },
     ]);
+    // The question about a service is repeated until launchd has ended it.
+    let mut calls = calls.to_vec();
+    calls.dedup();
     assert_eq!(calls, expected);
 }
 

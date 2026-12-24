@@ -13,8 +13,11 @@ use crate::context::Context;
 #[cfg(test)]
 pub(crate) use crate::install_report::utc_timestamp;
 pub(crate) use crate::install_report::{Log, Report};
-use crate::install_report::{copies_tilde_path, copies_utc_time, unique_copies_dir};
-use crate::{previous, process};
+use crate::install_report::{
+    copies_tilde_path, copies_utc_time, format_incomplete_note, unique_copies_dir,
+};
+use crate::previous;
+use crate::process::{self, CmdError};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Options {
@@ -29,7 +32,7 @@ pub(crate) enum RunMode {
     Quiet,
 }
 
-pub(crate) type ExecFn<'a> = &'a dyn Fn(RunMode, &str, &[&str]) -> Result<String, String>;
+pub(crate) type ExecFn<'a> = &'a dyn Fn(RunMode, &str, &[&str]) -> Result<String, CmdError>;
 
 pub(crate) struct Machine<'a> {
     pub(crate) home: PathBuf,
@@ -53,12 +56,18 @@ impl Machine<'_> {
         (self.exec)(RunMode::Capture, program, arguments).ok()
     }
 
+    pub(crate) fn inspect(&self, program: &str, arguments: &[&str]) -> Result<String, CmdError> {
+        (self.exec)(RunMode::Capture, program, arguments)
+    }
+
     pub(crate) fn run_attached(&self, program: &str, arguments: &[&str]) -> bool {
         (self.exec)(RunMode::Attached, program, arguments).is_ok()
     }
 
     pub(crate) fn run_quiet(&self, program: &str, arguments: &[&str]) -> Result<(), String> {
-        (self.exec)(RunMode::Quiet, program, arguments).map(|_| ())
+        (self.exec)(RunMode::Quiet, program, arguments)
+            .map(|_| ())
+            .map_err(|err| err.detail())
     }
 }
 
@@ -96,7 +105,8 @@ pub(crate) fn command(context: &Context, options: Options) -> bool {
         copies,
         is_check: options.is_check,
         desktop: options.desktop,
-        stop_timeout: Duration::from_secs(5),
+        // launchd kills a service that does not end by itself after some seconds.
+        stop_timeout: Duration::from_secs(20),
         stop_poll: Duration::from_millis(100),
         home,
         exec: &exec,
@@ -114,9 +124,9 @@ fn exec_real(
     mode: RunMode,
     program: &str,
     arguments: &[&str],
-) -> Result<String, String> {
+) -> Result<String, CmdError> {
     match mode {
-        RunMode::Capture => process::capture(context, program, arguments).ok_or_else(String::new),
+        RunMode::Capture | RunMode::Quiet => process::run_checked(context, program, arguments),
         RunMode::Attached => {
             let without = if program == cargo {
                 context.cargo_without.as_slice()
@@ -125,9 +135,8 @@ fn exec_real(
             };
             process::run_without(context, program, arguments, &[], without)
                 .then(String::new)
-                .ok_or_else(String::new)
+                .ok_or_else(|| CmdError::failed(String::new()))
         }
-        RunMode::Quiet => process::run_quiet(context, program, arguments),
     }
 }
 
@@ -175,29 +184,53 @@ pub(crate) fn run(machine: &Machine<'_>) -> Report {
     }
 
     migration.take_out_before_setup(&mut log);
-    if run_setup_step(machine, &mut log, &ork_bin) {
+    let setup_ok = run_setup_step(machine, &mut log, &ork_bin);
+    if setup_ok {
         migration.stop_mail_service(&mut log);
     }
 
     let mut rollback_removes = Vec::new();
-    if install_herdr_step(machine, &mut log, &mut migration, &ork_bin) {
+    let (herdr_remove, herdr_failed) =
+        install_herdr_step(machine, &mut log, &mut migration, &ork_bin);
+    if herdr_remove {
         rollback_removes.push("adapters/herdr/install.sh".to_owned());
     }
-    if let Some(script) =
-        install_quota_step(machine, &mut log, migration.had_quota_display(), &ork_bin)
-    {
+    let (quota_remove, quota_failed) =
+        install_quota_step(machine, &mut log, migration.had_quota_display(), &ork_bin);
+    if let Some(script) = quota_remove {
         rollback_removes.push(script.to_owned());
     }
 
-    finish_report(machine, log, &migration, existing, rollback_removes)
+    let incomplete_note = (!setup_ok).then(|| {
+        let mut items = vec!["setting up the harnesses (ork setup)"];
+        if migration.has_pending_mail_service() {
+            items.push("stopping the previous mail service");
+        }
+        if herdr_failed {
+            items.push("installing the Herdr integration");
+        }
+        if quota_failed {
+            items.push("installing the quota display");
+        }
+        format_incomplete_note(&items, machine.desktop)
+    });
+    finish_report(
+        machine, log, &migration, existing, setup_has_work, rollback_removes, incomplete_note,
+    )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "collects the final report fields from the single install run"
+)]
 fn finish_report(
     machine: &Machine<'_>,
     log: Log,
     migration: &previous::Migration<'_>,
     existing: ExistingOrk,
+    setup_has_work: bool,
     rollback_removes: Vec<String>,
+    incomplete_note: Option<String>,
 ) -> Report {
     let copies_tilde = copies_tilde_path(
         &machine.home,
@@ -217,9 +250,11 @@ fn finish_report(
         problems: log.problems,
         copies_tilde,
         copies_utc,
+        rollback_setup: setup_has_work,
         extra_rollback_copies,
         rollback_removes,
         left_for_you: migration.left_for_you(existing == ExistingOrk::Ours),
+        incomplete_note,
         is_check: machine.is_check,
     }
 }
@@ -344,28 +379,30 @@ fn install_herdr_step(
     log: &mut Log,
     migration: &mut previous::Migration<'_>,
     ork_bin: &Path,
-) -> bool {
+) -> (bool, bool) {
     let herdr_app = machine.home.join(".config/herdr-app");
     if !herdr_app.is_dir() {
-        return false;
+        return (false, false);
     }
     let was_installed = fs::symlink_metadata(herdr_app.join(".ork-manifest")).is_ok();
     if machine.is_check {
         log.action("install", "~/.config/herdr-app");
         migration.migrate_herdr_desktop(log);
-        return false;
+        return (false, false);
     }
     let ork_str = ork_bin.to_string_lossy();
-    match machine.run_quiet("sh", &["adapters/herdr/install.sh", "--ork", &ork_str]) {
+    let failed = match machine.run_quiet("sh", &["adapters/herdr/install.sh", "--ork", &ork_str]) {
         Ok(()) => {
             log.action("install", "~/.config/herdr-app");
             migration.migrate_herdr_desktop(log);
+            false
         }
         Err(detail) => {
             log.problem(&format_script_failure("adapters/herdr/install.sh", &detail));
+            true
         }
-    }
-    !was_installed
+    };
+    (!was_installed, failed)
 }
 
 fn install_quota_step(
@@ -373,7 +410,7 @@ fn install_quota_step(
     log: &mut Log,
     had_previous_quota: bool,
     ork_bin: &Path,
-) -> Option<&'static str> {
+) -> (Option<&'static str>, bool) {
     let (rel, script) = if machine.is_mac {
         ("Applications/Ork Quota.app", "adapters/macos/install.sh")
     } else {
@@ -391,24 +428,28 @@ fn install_quota_step(
         )
         .is_ok();
     if !had_previous_quota && !target_exists && !machine.desktop {
-        return None;
+        return (None, false);
     }
     let was_installed = target_exists || plist_exists;
     let target = format!("~/{rel}");
     if machine.is_check {
         log.action("install", &target);
-        return None;
+        return (None, false);
     }
-    match machine.run_quiet("sh", &[script, "--ork", &ork_bin.to_string_lossy()]) {
-        Ok(()) => log.action("install", &target),
+    let failed = match machine.run_quiet("sh", &[script, "--ork", &ork_bin.to_string_lossy()]) {
+        Ok(()) => {
+            log.action("install", &target);
+            false
+        }
         Err(detail) => {
             let base = format_script_failure(script, &detail);
             log.problem(&format!(
                 "{base}; try again with: cargo xtask install --desktop"
             ));
+            true
         }
-    }
-    (!was_installed).then_some(script)
+    };
+    ((!was_installed).then_some(script), failed)
 }
 
 fn format_script_failure(script: &str, detail: &str) -> String {

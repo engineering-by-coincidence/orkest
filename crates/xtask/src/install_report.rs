@@ -28,9 +28,11 @@ pub(crate) struct Report {
     pub(crate) problems: Vec<String>,
     pub(crate) copies_tilde: Option<String>,
     pub(crate) copies_utc: Option<String>,
+    pub(crate) rollback_setup: bool,
     pub(crate) extra_rollback_copies: Vec<String>,
     pub(crate) rollback_removes: Vec<String>,
     pub(crate) left_for_you: Vec<String>,
+    pub(crate) incomplete_note: Option<String>,
     pub(crate) is_check: bool,
 }
 
@@ -42,9 +44,11 @@ impl Report {
             problems: vec![message.into()],
             copies_tilde: None,
             copies_utc: None,
+            rollback_setup: false,
             extra_rollback_copies: Vec::new(),
             rollback_removes: Vec::new(),
             left_for_you: Vec::new(),
+            incomplete_note: None,
             is_check,
         }
     }
@@ -62,7 +66,9 @@ impl Report {
             }
             out.push(format!("Copies of what was changed: {copies}"));
             out.push("To go back, run this here and then log in again:".to_owned());
-            out.push("  ork setup --remove".to_owned());
+            if self.rollback_setup {
+                out.push("  ork setup --remove".to_owned());
+            }
             out.push(format!("  cp -pPR {copies}/home/. ~/"));
             for extra in &self.extra_rollback_copies {
                 out.push(format!("  {extra}"));
@@ -82,6 +88,12 @@ impl Report {
             }
             out.push("Left for you:".to_owned());
             out.extend(self.left_for_you.iter().map(|item| format!("- {item}")));
+        }
+        if let Some(note) = &self.incomplete_note {
+            if !out.is_empty() {
+                out.push(String::new());
+            }
+            out.push(note.clone());
         }
         out
     }
@@ -130,6 +142,20 @@ pub(crate) fn copies_utc_time(copies: &Path) -> String {
 pub(crate) fn utc_timestamp(secs: u64) -> String {
     let (year, month, day, hour, min, sec) = civil_utc(secs);
     format!("{year:04}-{month:02}-{day:02}T{hour:02}-{min:02}-{sec:02}Z")
+}
+
+pub(crate) fn format_incomplete_note(items: &[&str], desktop: bool) -> String {
+    let pending = match items {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    };
+    let retry_cmd = if desktop {
+        "cargo xtask install --desktop"
+    } else {
+        "cargo xtask install"
+    };
+    format!("Not done yet: {pending}. Fix what failed above and run {retry_cmd} again.")
 }
 
 pub(crate) fn shell_word(text: &str) -> String {
