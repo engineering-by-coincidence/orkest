@@ -154,7 +154,9 @@ mod tests {
                 harness: "claude-code".into(),
                 account: "/u/.claude".into(),
                 name: "Claude Code".into(),
+                key_hash: None,
             },
+            key_hash: None,
             tried: Some(1000),
             read: Some(1000),
             problem: None,
@@ -182,11 +184,13 @@ mod tests {
             harness: "claude-code".into(),
             account: "/u/.claude".into(),
             name: "Claude Code".into(),
+            key_hash: None,
         };
         let second = Account {
             harness: "codex".into(),
             account: "/u/.codex".into(),
             name: "Codex".into(),
+            key_hash: None,
         };
         let usage = |left: f64| Usage {
             pools: vec![Pool {

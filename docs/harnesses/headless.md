@@ -139,8 +139,8 @@ asked: `--permission-mode auto --permission-prompts none` in Claude Code, `--app
 ## Whose account
 
 A CLI uses the login in its home: `CLAUDE_CONFIG_DIR` or `~/.claude`, `CODEX_HOME` or `~/.codex`,
-`~/.gemini`, and `~/.local/share/opencode`. A child inherits both variables from the session that starts
-it.
+`~/.gemini`, and `$XDG_DATA_HOME/opencode` or `~/.local/share/opencode`. A child inherits those
+variables from the session that starts it.
 
 A key in the environment wins over that login, as a run with a wrong one shows. In Claude Code these are,
 in this order, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`,
@@ -148,8 +148,8 @@ in this order, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE
 tried, the rest is from its documentation. In Codex it is `CODEX_API_KEY`.
 
 For OpenCode and Kiro `ork` always names the home of the login, also when a key in the environment pays.
-OpenCode keeps its data below `XDG_DATA_HOME` when that is set, according to its program. Kiro prefers its
-login to `KIRO_API_KEY`, according to its documentation.
+OpenCode's home (`$XDG_DATA_HOME/opencode` when `XDG_DATA_HOME` is absolute) is used for launch, policy
+and quota alike. Kiro prefers its login to `KIRO_API_KEY`, according to its documentation.
 
 ## Kiro
 
@@ -196,5 +196,5 @@ was the real one.
   most.
 - **It shows what Claude Code writes to its standard error,** such as the warning about an effort. That was
   empty in the runs without a mistake. Codex writes warnings there in most runs.
-- **A small process watches over `ork`,** and stops the CLI when `ork` is gone, with `SIGKILL` if nothing
-  else helps. Otherwise nobody would stop Claude Code when a harness ends the command that waits for it.
+- **A small process watches over `ork`,** inherits the run's lock, and stops the CLI when `ork` is gone,
+  with `SIGKILL` if nothing else helps, so Claude Code never outlives it.

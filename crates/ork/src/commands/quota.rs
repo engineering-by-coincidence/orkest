@@ -44,13 +44,15 @@ pub(crate) fn run(refresh: bool, cached: bool, environment: &Environment) -> Res
     } else {
         Mode::Due
     };
-    let ask = |account: &Account| {
-        let probe = installed
-            .iter()
-            .find(|(it, _)| it.harness == account.harness && it.account == account.account)
-            .map(|(_, probe)| probe)
-            .ok_or_else(|| "account disappeared".to_owned())?;
-        ask_probe(probe, environment)
+    let ask = |a: &Account| {
+        let same = |(it, _): &&(Account, Probe)| {
+            (&it.harness, &it.account, &it.key_hash) == (&a.harness, &a.account, &a.key_hash)
+        };
+        let probe = installed.iter().find(same).map(|(_, p)| p);
+        ask_probe(
+            probe.ok_or_else(|| "account disappeared".to_owned())?,
+            environment,
+        )
     };
     let readings = Quota::new(home(environment)?.root()).read(
         &listed,
@@ -140,6 +142,7 @@ fn single_account(
         harness: worker.name().to_owned(),
         account: account_id.to_owned(),
         name,
+        key_hash: None,
     };
     let probe = Launcher {
         worker,
@@ -197,14 +200,12 @@ fn accounts(environment: &Environment) -> Vec<(Account, Probe)> {
             if let Some(key) = environment.openrouter_key() {
                 let account = Account {
                     harness: worker.name().to_owned(),
-                    account: environment.usual_account(worker),
+                    account: environment.worker_account(worker),
                     name: "OpenRouter".to_owned(),
+                    key_hash: Some(ork_quota::key_hash(&key)),
                 };
-                let probe = Probe::OpenRouter {
-                    curl: environment.find("curl"),
-                    key,
-                };
-                installed.push((account, probe));
+                let curl = environment.find("curl");
+                installed.push((account, Probe::OpenRouter { curl, key }));
             }
             continue;
         }
@@ -218,6 +219,7 @@ fn accounts(environment: &Environment) -> Vec<(Account, Probe)> {
                 harness: worker.name().to_owned(),
                 account: environment.account(&launcher),
                 name: worker_label(worker).to_owned(),
+                key_hash: None,
             };
             installed.push((account, Probe::Cli(launcher)));
         }

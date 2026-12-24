@@ -315,6 +315,7 @@ export default class OrkMod extends View {
       if (text) drafts.set(this.inboxKey, { text, mailOnly: this.mailOnly });
       else drafts.delete(this.inboxKey);
     }
+    this.selectedRow = item || null;
     this.inspectorHeight = 0;
     this.inboxKey = item?.key || "";
     const draft = drafts.get(this.inboxKey);

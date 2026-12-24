@@ -251,11 +251,21 @@ fn a_process_that_is_left_behind_holds_nothing_up() {
 
 #[test]
 fn a_worker_hands_out_no_work() {
-    let sandbox = answering();
-    let run = sandbox.ork_with(&ASK, &[("ORK_RUN", OsStr::new("1"))]);
+    let sandbox = busy();
     let refusal =
         "error: you work for another agent already; tell it what you need from a third one\n";
+    let worker = [("ORK_RUN", OsStr::new("1"))];
+    let run = sandbox.ork_with(&ASK, &worker);
     assert_eq!((run.code, run.stderr.as_str()), (Some(1), refusal));
+
+    let active = sandbox
+        .prepare(&["run", "--harness", "codex", "--model", "m-1", "Work."])
+        .start();
+    wait_for_words(&sandbox);
+    let steer = sandbox.ork_with(&["run", "steer", "1", "Hijack."], &worker);
+    assert_eq!((steer.code, steer.stderr.as_str()), (Some(1), refusal));
+    assert!(!sandbox.ork_home().join("runs/1/addition.md").exists());
+    drop(active);
 }
 
 #[test]
@@ -373,13 +383,14 @@ fn web_lookup_is_switched_on_only_with_the_flag_and_antigravity_notes_its_search
             "consult", "--web", "--harness", harness, "--model", "m-1", "Look", "it", "up.",
         ];
         let again = ["consult", "--after", "1", "And", "now?"];
-        for arguments in [&first[..], &again] {
+        for (with_web, arguments) in [(true, &first[..]), (false, &again)] {
             let run = sandbox.ork(arguments);
             assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ANSWER\n"));
             if harness == "antigravity" {
-                assert!(
-                    !run.stderr.contains("may search"),
-                    "with --web antigravity needs no warning: {}",
+                assert_eq!(
+                    run.stderr.contains("this model may search"),
+                    !with_web,
+                    "{}",
                     run.stderr
                 );
             }
@@ -387,6 +398,17 @@ fn web_lookup_is_switched_on_only_with_the_flag_and_antigravity_notes_its_search
         }
     }
     assert_snapshot("consult_web.txt", &calls.join("\n"));
+
+    // Conversely, --web on a follow-up enables web lookup after a first question without it.
+    let sandbox = answering();
+    assert_eq!(sandbox.ork(&ASK).code, Some(0));
+    assert!(call(&sandbox).words.contains("web_search=\"disabled\""));
+    let follow_web = sandbox.ork(&["consult", "--web", "--after", "1", "Look", "it", "up."]);
+    assert_eq!(
+        (follow_web.code, follow_web.stdout.as_str()),
+        (Some(0), "ANSWER\n")
+    );
+    assert!(call(&sandbox).words.contains("web_search=\"live\""));
 
     // Without --web, Antigravity says in one line that its model may search.
     let sandbox = Sandbox::new();

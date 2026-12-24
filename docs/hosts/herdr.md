@@ -49,8 +49,9 @@ machines to the desktop application, so labels must stand on their own without l
 
 A value that is unknown is removed by sending `""`. `ork` compares the desired map against the
 labels the terminal already carries and sends only the keys that differ, omitting `terminal.label`
-altogether when nothing changed. Non-`ork` labels on the terminal are untouched. A file path, an
-account identifier or a credit balance never appears on a label.
+altogether when nothing changed. Non-`ork` labels on the terminal are untouched. `ork` puts no account,
+path or balance on a label itself; `ork.focus` is what an agent says with `ork focus` or the first
+line of a task.
 
 ### `ork.quota`
 

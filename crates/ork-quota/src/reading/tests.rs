@@ -118,6 +118,7 @@ fn used_up_checks_matching_pools_half_percent_threshold_and_resets() {
             harness: "codex".into(),
             account: "/u/.codex".into(),
             name: "Codex".into(),
+            key_hash: None,
         },
         plan: None,
         read: Some(100),
@@ -160,38 +161,57 @@ fn used_up_checks_matching_pools_half_percent_threshold_and_resets() {
         })
     );
     reading.problem = Some("offline".into());
-    assert_eq!(reading.used_up("gpt-6-sol", 200), None);
+    assert!(reading.used_up("gpt-6-sol", 200).is_some());
+    assert_eq!(reading.used_up("gpt-6-sol", 500), None);
+    assert_eq!(reading.allowance_left_for("gpt-6-sol", 500, 3600), None);
+    reading.pools[0].windows[0].allowance.left = 0.5;
+    assert_eq!(reading.allowance_left_for("gpt-6-sol", 3699, 3600), Some(1));
+    assert_eq!(reading.allowance_left_for("gpt-6-sol", 3700, 3600), None);
+    assert_eq!(reading.allowance_left_for("gpt-6-sol", 99, 3600), None);
 }
 
 #[test]
 fn kiro_is_used_up_only_when_bounded_credits_reach_zero() {
-    let make = |left: Option<f64>, unlimited: bool| Reading {
+    let make = |left: Option<f64>, unlimited: bool, read: u64, resets: u64| Reading {
         account: Account {
             harness: "kiro".into(),
             account: "/u/.kiro".into(),
             name: "Kiro".into(),
+            key_hash: None,
         },
         plan: None,
-        read: Some(100),
+        read: Some(read),
         problem: None,
         pools: Vec::new(),
         credits: Some(Credits {
             left,
             unlimited,
-            resets: Some(800),
+            resets: Some(resets),
             ..Credits::default()
         }),
         banked_resets: None,
     };
-    assert_eq!(make(Some(0.01), false).used_up("auto", 200), None);
-    assert_eq!(make(None, true).used_up("auto", 200), None);
+    assert_eq!(make(Some(0.01), false, 100, 800).used_up("auto", 200), None);
+    assert_eq!(make(None, true, 100, 800).used_up("auto", 200), None);
     assert_eq!(
-        make(Some(0.0), false).used_up("auto", 200),
+        make(Some(0.0), false, 100, 800).used_up("auto", 200),
         Some(Exhausted {
             window: "credits".into(),
             resets: Some(800),
             has_credits: false,
         })
+    );
+    assert_eq!(make(Some(0.0), false, 100, 800).used_up("auto", 800), None);
+    // Reset timestamp earlier today (at or before the reading) has not reset since the reading.
+    assert!(
+        make(Some(0.0), false, 900, 800)
+            .used_up("auto", 950)
+            .is_some()
+    );
+    assert!(
+        make(Some(0.0), false, 800, 800)
+            .used_up("auto", 850)
+            .is_some()
     );
 }
 
@@ -211,6 +231,7 @@ fn model_slice_filters_pools_sorts_windows_and_omits_account_fields() {
             harness: "claude-code".into(),
             account: "/secret/home/.claude".into(),
             name: "Claude Code".into(),
+            key_hash: None,
         },
         plan: Some("max".into()),
         read: Some(1_798_051_628),
@@ -274,6 +295,7 @@ fn model_slice_requires_matching_windows_and_never_carries_credits() {
             harness: "codex".into(),
             account: "/secret/home/.codex".into(),
             name: "Codex".into(),
+            key_hash: None,
         },
         plan: Some("pro".into()),
         read: Some(100),

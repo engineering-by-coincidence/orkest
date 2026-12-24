@@ -1,7 +1,7 @@
 //! The CLIs that work for ork without a person.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// What starts the variables that a harness sets for the processes of one session.
@@ -119,6 +119,11 @@ impl Launcher {
             match &self.home {
                 Some(home) => command.env(variable, home),
                 None => command.env_remove(variable),
+            };
+        } else if self.worker == Worker::OpenCode {
+            match self.home.as_deref().and_then(Path::parent) {
+                Some(data) => command.env("XDG_DATA_HOME", data),
+                None => command.env_remove("XDG_DATA_HOME"),
             };
         }
         command

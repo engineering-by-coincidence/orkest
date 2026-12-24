@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use ork_harness::{Launcher, News, Stream, Turn};
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::{ADDITION, ANSWER, COMPLAINTS, Kind, PAUSE, Run, RunError, VARIABLE};
+use crate::credits::CreditStop;
+use crate::{ADDITION, ANSWER, COMPLAINTS, Kind, PAUSE, Run, RunError, TAKEN, VARIABLE};
 
 /// How long a worker that has closed its output gets to end by itself.
 const LAST: Duration = Duration::from_secs(5);
@@ -33,13 +34,13 @@ const SIGNALS: [(Signal, Duration); 3] = [
 const WATCH: &str = r#"
 read -r _
 seconds=0
-while kill -0 "$0"; do
+while kill -0 "$0" && [ "$seconds" -lt 16 ]; do
     case $seconds in
         0) kill -INT "$0" ;;
         10) kill -TERM "$0" ;;
-        13) kill -KILL "$0"; exit ;;
+        13) kill -KILL "$0" ;;
     esac
-    /bin/sleep 1
+    /bin/sleep 1 >/dev/null
     seconds=$((seconds + 1))
 done"#;
 
@@ -54,6 +55,16 @@ const MOST_RETURNS: usize = 10;
 enum Stop {
     TimeUp,
     Credits,
+    UnwatchedCredits,
+    NoCreditLimits,
+}
+
+struct WatchGuard(Child);
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill().and_then(|()| self.0.wait());
+    }
 }
 
 /// How a turn of a worker ended.
@@ -79,17 +90,18 @@ impl Run {
     ) -> Result<Option<String>, RunError> {
         let mut text = text.to_owned();
         let mut returns = 0;
+        let mut from_addition = false;
         loop {
-            let turn = self.turn(launcher, &text, limit);
+            let turn = self.turn(launcher, &text, limit, from_addition);
             let turn = turn.map_err(RunError::Start).inspect_err(|error| {
                 self.end(Err(error.to_string()));
             });
             let end = turn?;
-            text = match end.addition {
-                Some(addition) => addition,
+            (text, from_addition) = match end.addition {
+                Some(addition) => (addition, true),
                 None if end.gave_up && returns < MOST_RETURNS => {
                     returns += 1;
-                    after_refusal.to_owned()
+                    (after_refusal.to_owned(), false)
                 }
                 None => return Ok(self.end(end.outcome)),
             };
@@ -98,7 +110,13 @@ impl Run {
     }
 
     /// Lets the worker do one turn.
-    fn turn(&mut self, launcher: &Launcher, text: &str, limit: Duration) -> io::Result<End> {
+    fn turn(
+        &mut self,
+        launcher: &Launcher,
+        text: &str,
+        limit: Duration,
+        from_addition: bool,
+    ) -> io::Result<End> {
         let order = &self.record.order;
         let turn = Turn {
             may_write: order.kind == Kind::Run,
@@ -117,14 +135,27 @@ impl Run {
             .stdout(Stdio::piped())
             .stderr(File::create(self.directory.join(COMPLAINTS))?)
             .spawn()?;
-        let mut watch = watch(&child)?;
+        let watch = WatchGuard(watch(&child, &self.lock)?);
         feed(child.stdin.take(), input);
         let lines = lines(child.stdout.take());
         let mut stream = Stream::new(launcher.worker);
-        let stopped = self.listen(&mut child, &lines, &mut stream, limit)?;
-        let _ = watch.kill().and_then(|()| watch.wait());
+        let (mut stopped, mut claimed) =
+            self.listen(&mut child, &lines, &mut stream, limit, from_addition)?;
+        drop(watch);
+        let session = stream.session_id().or(self.record.order.session.as_deref());
+        if stopped != Some(Stop::Credits)
+            && self
+                .credits_watch
+                .as_mut()
+                .is_some_and(|w| w.check_final(session))
+        {
+            stopped = Some(Stop::Credits);
+        }
         let can_go_on = stopped.is_none() && stream.session().is_some();
-        let addition = can_go_on.then(|| self.addition()).flatten();
+        if can_go_on && claimed.is_none() && !self.directory.join(TAKEN).exists() {
+            claimed = self.claim_addition();
+        }
+        let addition = can_go_on.then_some(claimed).flatten();
         let gave_up = can_go_on && stream.gave_up();
         let outcome = self.outcome(stream, stopped);
         Ok(End {
@@ -135,8 +166,18 @@ impl Run {
     }
 
     fn outcome(&self, stream: Stream, stopped: Option<Stop>) -> Result<String, String> {
-        if stopped == Some(Stop::Credits) {
-            return Err("it began to spend credits".to_owned());
+        match stopped {
+            Some(Stop::Credits) => return Err("it began to spend credits".to_owned()),
+            Some(Stop::UnwatchedCredits) => {
+                return Err("could not read its quota or find a readable session log".to_owned());
+            }
+            Some(Stop::NoCreditLimits) => {
+                return Err(
+                    "could not read its quota, and its session log reported no rate limits"
+                        .to_owned(),
+                );
+            }
+            _ => {}
         }
         stream.finish().map_err(|reason| {
             if stopped == Some(Stop::TimeUp) {
@@ -155,8 +196,10 @@ impl Run {
         lines: &Receiver<String>,
         stream: &mut Stream,
         limit: Duration,
-    ) -> io::Result<Option<Stop>> {
+        mut pending_taken: bool,
+    ) -> io::Result<(Option<Stop>, Option<String>)> {
         let mut stopped = None;
+        let mut claimed = None;
         let mut end: Option<Instant> = None;
         while end.is_none_or(|end| end.elapsed() < REST) {
             if stopped == Some(Stop::TimeUp) && stream.has_answer() {
@@ -164,7 +207,7 @@ impl Run {
                 break;
             }
             match lines.recv_timeout(PAUSE) {
-                Ok(line) => self.note(&line, stream),
+                Ok(line) => self.note(&line, stream, &mut pending_taken),
                 Err(RecvTimeoutError::Timeout) if end.is_none() => {}
                 Err(_) => break,
             }
@@ -173,8 +216,10 @@ impl Run {
                 continue;
             }
             stopped = self.stop_reason(stream, limit);
-            let is_wanted = || stream.session().is_some() && self.directory.join(ADDITION).exists();
-            if stopped.is_some() || is_wanted() {
+            if stopped.is_none() && !pending_taken && stream.session().is_some() {
+                claimed = self.claim_addition();
+            }
+            if stopped.is_some() || claimed.is_some() {
                 stop(child)?;
                 end = Some(Instant::now());
             }
@@ -182,23 +227,27 @@ impl Run {
         if !has_ended_within(child, LAST)? {
             stop(child)?;
         }
-        Ok(stopped)
+        Ok((stopped, claimed))
     }
 
     fn stop_reason(&mut self, stream: &Stream, limit: Duration) -> Option<Stop> {
         let session = stream.session_id().or(self.record.order.session.as_deref());
-        if self
-            .credits_watch
-            .as_mut()
-            .is_some_and(|watch| watch.poll(session))
-        {
-            return Some(Stop::Credits);
+        if let Some(stop) = self.credits_watch.as_mut().and_then(|it| it.poll(session)) {
+            return Some(match stop {
+                CreditStop::Spent => Stop::Credits,
+                CreditStop::NoLog => Stop::UnwatchedCredits,
+                CreditStop::NoLimits => Stop::NoCreditLimits,
+            });
         }
         (self.begun.elapsed() >= limit).then_some(Stop::TimeUp)
     }
 
-    fn note(&mut self, line: &str, stream: &mut Stream) {
+    fn note(&mut self, line: &str, stream: &mut Stream, pending_taken: &mut bool) {
         for it in stream.read(line) {
+            // A CLI can also say hello, fail and end. Then the text was not taken.
+            if !matches!(it, News::Failed(_)) && std::mem::take(pending_taken) {
+                let _ = fs::remove_file(self.directory.join(TAKEN));
+            }
             self.log(&match it {
                 News::Thought(text) => format!("thinking: {}", text.trim()),
                 News::Said(text) => text.trim().to_owned(),
@@ -214,12 +263,23 @@ impl Run {
         }
     }
 
-    /// Takes what someone wants to tell the worker. That one waits until it is gone.
-    fn addition(&self) -> Option<String> {
-        let path = self.directory.join(ADDITION);
-        let text = fs::read_to_string(&path).ok()?;
-        fs::remove_file(path).ok()?;
-        Some(text)
+    /// Atomically claims `addition.md` as `addition.taken` and reads its text into memory.
+    fn claim_addition(&mut self) -> Option<String> {
+        let (from, to) = (self.directory.join(ADDITION), self.directory.join(TAKEN));
+        match fs::rename(&from, &to) {
+            Ok(()) => {
+                self.rename_failed = false;
+                fs::read_to_string(&to).ok()
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                if !self.rename_failed {
+                    self.log(&format!("! could not claim {ADDITION}: {e}"));
+                    self.rename_failed = true;
+                }
+                None
+            }
+        }
     }
 
     /// This is for those who look on, so a failure is no reason to stop the work.
@@ -255,11 +315,11 @@ impl Run {
     }
 }
 
-fn watch(child: &Child) -> io::Result<Child> {
+fn watch(child: &Child, lock: &File) -> io::Result<Child> {
     Command::new("/bin/sh")
         .args(["-c", WATCH, &child.id().to_string()])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(lock.try_clone()?)
         .stderr(Stdio::null())
         .spawn()
 }
@@ -300,6 +360,9 @@ fn entry(seconds: u64, text: &str) -> String {
 /// Ends a worker that is still running.
 fn stop(child: &mut Child) -> io::Result<()> {
     for (signal, patience) in SIGNALS {
+        if child.try_wait()?.is_some() {
+            break;
+        }
         // It may be about to end anyway.
         let _ = kill_process(Pid::from_child(child), signal);
         if has_ended_within(child, patience)? {

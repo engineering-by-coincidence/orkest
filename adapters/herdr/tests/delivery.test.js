@@ -1,0 +1,287 @@
+// Tests for session-identity verification before typing, draft retention on mail failure,
+// and worker steering waiting vs failure messages in both Plain and Winamp Herdr mods.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { deliverAgentMessage, resolveSelectedRow, sameSessionRow } from "../shared/controller.js";
+import { createMockCx, getHerdrCalls, resetHerdrStubs, setChecking } from "./helpers/herdr-stubs.js";
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
+const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
+
+describe("Herdr session delivery and worker steering safety", () => {
+  let tempRoot;
+  let herdrHome;
+  let OrkMod;
+  let OrkAmpMod;
+
+  before(async () => {
+    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-delivery-"));
+    herdrHome = path.join(tempRoot, "herdr-home");
+    const fakeOrk = path.join(tempRoot, "bin", "ork");
+    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
+    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
+    chmodSync(fakeOrk, 0o755);
+    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
+      env: { ...process.env, HERDR_APP_HOME: herdrHome },
+    });
+    const loadMod = async (modName) =>
+      (await import(pathToFileURL(path.join(herdrHome, `mods/${modName}/main.js`)).href)).default;
+    OrkMod = await loadMod("ork");
+    OrkAmpMod = await loadMod("ork-amp");
+  });
+
+  after(() => {
+    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it("re-checks ork.session and idle state right before typing, mailing instead on mismatch", async () => {
+    const view = { orkBin: "/bin/ork" };
+    const callWith = async (terminalsList, mailCode = 0, rowOverrides = {}) => {
+      const hcCalls = [];
+      const orkCalls = [];
+      const res = await deliverAgentMessage(
+        view,
+        {
+          hcFn: async (args) => (hcCalls.push(args), { code: 0, stdout: "", stderr: "" }),
+          execFn: async (_bin, args) => (
+            orkCalls.push(args),
+            { code: mailCode, stdout: mailCode === 0 ? "mailed\n" : "", stderr: "" }
+          ),
+          homeDir: "/home/u",
+          terminalsFn: terminalsList ? () => terminalsList : undefined,
+        },
+        { shortName: "phobos", session: "sess-1", terminal: "t12", ...rowOverrides },
+        "Sensitive follow-up",
+      );
+      return { res, hcCalls, orkCalls };
+    };
+
+    // Matching done terminal types without --if; matching idle terminal types with --if idle.
+    const doneOk = await callWith([{ address: "t12", status: "done", labels: { "ork.session": "sess-1" } }]);
+    assert.equal(doneOk.res.ok, true);
+    assert.deepEqual(doneOk.hcCalls, [["send", "--json", "--", "t12", "Sensitive follow-up"]]);
+    assert.deepEqual(doneOk.orkCalls, []);
+
+    const idleOk = await callWith([{ address: "t12", status: "idle", labels: { "ork.session": "sess-1" } }]);
+    assert.equal(idleOk.res.ok, true);
+    assert.deepEqual(idleOk.hcCalls, [["send", "--if", "idle", "--json", "--", "t12", "Sensitive follow-up"]]);
+    assert.deepEqual(idleOk.orkCalls, []);
+
+    // Another session now occupies t12 -> never types into t12, sends mail to sess-1.
+    const swapped = await callWith([{ address: "t12", status: "idle", labels: { "ork.session": "sess-2" } }]);
+    assert.equal(swapped.res.ok, true);
+    assert.deepEqual(swapped.hcCalls, []);
+    assert.deepEqual(swapped.orkCalls, [["mail", "send", "--to", "sess-1", "Sensitive follow-up"]]);
+
+    // Session label cleared (shell prompt) and mail fails -> never types, fails and keeps draft.
+    const clearedFail = await callWith([{ address: "t12", status: "idle", labels: {} }], 1);
+    assert.equal(clearedFail.res.ok, false);
+    assert.deepEqual(clearedFail.hcCalls, []);
+    assert.deepEqual(clearedFail.orkCalls, [["mail", "send", "--to", "sess-1", "Sensitive follow-up"]]);
+
+    // Without a list of terminals -> nothing is sent and ok is false so the draft stays.
+    const unverified = await callWith(null, 0);
+    assert.equal(unverified.res.ok, false);
+    assert.deepEqual(unverified.hcCalls, []);
+    assert.deepEqual(unverified.orkCalls, []);
+
+    // Done terminal whose ork.state label says working -> not idle, sends mail instead.
+    const doneButWorking = await callWith([
+      { address: "t12", status: "done", labels: { "ork.session": "sess-1", "ork.state": "working" } },
+    ]);
+    assert.equal(doneButWorking.res.ok, true);
+    assert.deepEqual(doneButWorking.hcCalls, []);
+    assert.deepEqual(doneButWorking.orkCalls, [["mail", "send", "--to", "sess-1", "Sensitive follow-up"]]);
+
+    // Remote terminal whose session changed -> refuses to type into wrong session.
+    const remoteSwapped = await callWith(
+      [{ address: "devbox/t7", machine: "devbox", status: "idle", labels: { "ork.session": "sess-2" } }],
+      0,
+      { terminal: "devbox/t7", machine: "devbox", session: "sess-1" },
+    );
+    assert.equal(remoteSwapped.res.ok, false);
+    assert.match(remoteSwapped.res.message, /Session changed/u);
+    assert.deepEqual(remoteSwapped.hcCalls, []);
+  });
+
+  it("uses a saved selection only when both rows share a non-empty ork.session, and keeps draft on mail failure", async () => {
+    assert.equal(sameSessionRow({ session: "sess-1" }, { session: "sess-1" }), true);
+    assert.equal(sameSessionRow({ session: "sess-1" }, { session: "sess-2" }), false);
+    assert.equal(sameSessionRow({ session: "" }, { session: "" }), false);
+    assert.equal(sameSessionRow({}, {}), false);
+    assert.equal(
+      resolveSelectedRow(
+        { inboxSelection: () => undefined, selectedRow: { key: "k1", session: "" } },
+        { rows: [{ key: "k2", session: "" }] },
+      ),
+      null,
+    );
+
+    const program = { key: "claude", name: "Claude Code", agent: true };
+    const statusJson = {
+      sessions: [
+        {
+          id: "sess-1",
+          name: "phobos-a1",
+          harness: "claude-code",
+          directory: "/work/app",
+          state: "idle",
+          since: 1000,
+        },
+      ],
+      runs: [],
+    };
+    for (const ModClass of [OrkMod, OrkAmpMod]) {
+      const terminals = [
+        {
+          address: "t12",
+          state: "live",
+          cwd: "/work/app",
+          status: "idle",
+          program,
+          labels: { "ork.session": "sess-1", "ork.name": "phobos-a1", "ork.harness": "claude-code" },
+        },
+      ];
+      resetHerdrStubs({
+        isChecking: true,
+        spaces: [{ id: "sp-1", name: "app", folder: "/work/app", active: true, tabs: [] }],
+        terminals,
+        panes: [{ pane: "p1", tab: "tab-1", terminal: "t12", status: "idle", focused: true }],
+        agents: [{ address: "t12", pane: "p1", space: "sp-1", space_name: "app", status: "idle" }],
+        exec: async (_bin, args) => {
+          if (args[0] === "mail") return { code: 1, stdout: "", stderr: "no recipient sess-1" };
+          return { code: 0, stdout: JSON.stringify(statusJson), stderr: "" };
+        },
+      });
+      const cx = createMockCx();
+      const mod = new ModClass();
+      mod.init({ bare: true }, cx);
+      setChecking(false);
+      await mod.refreshAll(cx);
+      const row = mod.inbox().visible.find((r) => r.session === "sess-1");
+      mod.selectAgent(row);
+      mod.composing = true;
+      mod.inboxInput.set_value("Keep this draft");
+      mod.drafts?.set(row.key, { text: "Keep this draft" });
+
+      // Another conversation takes over t12 while sess-1 remains an open session in status.
+      terminals[0].labels = { "ork.session": "sess-other", "ork.name": "deimos-b2" };
+      mod.sendAgentMessage(cx);
+      await Promise.all(cx.spawned);
+
+      assert.deepEqual(getHerdrCalls().hc, []);
+      assert.equal(mod.composing, true);
+      assert.equal(mod.inboxInput.value(), "Keep this draft");
+      assert.equal(mod.bannerTone || mod.bannerKind || "blocked", "blocked");
+      assert.match(mod.bannerText, /no recipient sess-1/u);
+      mod.close();
+    }
+  });
+
+  it("shows still-waiting only when ork reports it, uses a 15s timeout, and keeps draft on exec exceptions", async () => {
+    const view = { orkBin: "/bin/ork" };
+    const runRow = { kind: "run", runId: 4, shortName: "run 4" };
+    const seenTimeouts = [];
+
+    const cliWaiting = await deliverAgentMessage(
+      view,
+      {
+        hcFn: async () => ({ code: 0 }),
+        execFn: async (_bin, _args, opts) => {
+          seenTimeouts.push(opts?.timeout);
+          return {
+            code: 0,
+            stdout: "",
+            stderr: "run 4: the agent is being interrupted, and gets this when it goes on\n",
+          };
+        },
+        homeDir: "/home/u",
+      },
+      runRow,
+      "Take care",
+    );
+    assert.equal(cliWaiting.ok, true);
+    assert.deepEqual(seenTimeouts, [15_000]);
+    assert.match(cliWaiting.message, /the agent is being interrupted, and gets this when it goes on/u);
+
+    const execThrew = await deliverAgentMessage(
+      view,
+      {
+        hcFn: async () => ({ code: 0 }),
+        execFn: async () => {
+          throw new Error("ENOENT");
+        },
+        homeDir: "/home/u",
+      },
+      runRow,
+      "Take care",
+    );
+    assert.equal(execThrew.ok, false);
+    assert.doesNotMatch(execThrew.message, /still waiting/iu);
+    assert.match(execThrew.message, /No answer from ork; it may or may not arrive/u);
+
+    const spawnFailed = await deliverAgentMessage(
+      view,
+      {
+        hcFn: async () => ({ code: 0 }),
+        execFn: async () => ({
+          code: 1,
+          stdout: "",
+          stderr: "error: run 4 failed: could not start it: No such file\n",
+        }),
+        homeDir: "/home/u",
+      },
+      runRow,
+      "Take care",
+    );
+    assert.equal(spawnFailed.ok, false);
+    assert.match(spawnFailed.message, /could not start it/u);
+
+    // End-to-end in both mods: an exec exception keeps the draft and shows no-answer banner.
+    const nowSec = Math.floor(Date.now() / 1000);
+    const statusJson = {
+      sessions: [],
+      runs: [{ id: 4, kind: "run", harness: "codex", model: "gpt-6-sol", directory: "/work/app", started: nowSec }],
+    };
+    for (const ModClass of [OrkMod, OrkAmpMod]) {
+      resetHerdrStubs({
+        isChecking: true,
+        spaces: [{ id: "sp-1", name: "app", folder: "/work/app", active: true, tabs: [] }],
+        terminals: [],
+        panes: [],
+        agents: [],
+        exec: async (_bin, args) => {
+          if (args[0] === "run" && args[1] === "steer") throw new Error("spawn ork ENOENT");
+          return { code: 0, stdout: JSON.stringify(statusJson), stderr: "" };
+        },
+      });
+      const cx = createMockCx();
+      const mod = new ModClass();
+      mod.init({ allSpaces: true }, cx);
+      setChecking(false);
+      await mod.refreshAll(cx);
+      const row = mod.inbox().visible.find((r) => r.runId === 4);
+      mod.selectAgent(row);
+      mod.composing = true;
+      mod.inboxInput.set_value("Keep steer draft");
+      mod.drafts?.set(row.key, { text: "Keep steer draft" });
+
+      mod.sendAgentMessage(cx);
+      await Promise.all(cx.spawned);
+
+      assert.equal(mod.composing, true);
+      assert.equal(mod.inboxInput.value(), "Keep steer draft");
+      assert.equal(mod.bannerTone || mod.bannerKind || "blocked", "blocked");
+      assert.match(mod.bannerText, /No answer from ork; it may or may not arrive/u);
+      mod.close();
+    }
+  });
+});

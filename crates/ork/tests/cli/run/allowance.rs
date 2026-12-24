@@ -38,7 +38,7 @@ fn quota_and_worker(sandbox: &Sandbox, program: &str, quota_script: &str, worker
 }
 
 #[test]
-fn only_the_used_account_is_refreshed_when_due_and_unknown_refuses_nothing() {
+fn only_the_used_account_is_refreshed_when_due_and_saved_exhaustion_still_counts() {
     let sandbox = Sandbox::new();
     claude(
         &sandbox,
@@ -50,71 +50,145 @@ fn only_the_used_account_is_refreshed_when_due_and_unknown_refuses_nothing() {
     );
     agy(&sandbox);
     kiro(&sandbox, false);
-
     assert_eq!(sandbox.ork(&["quota", "--json"]).code, Some(0));
     fs::rename(sandbox.path("bin/claude"), sandbox.path("claude-quota")).unwrap();
     quota_and_worker(&sandbox, "claude", "claude-quota", WORKERS[0].2);
     fs::rename(sandbox.path("bin/codex"), sandbox.path("codex-quota")).unwrap();
     quota_and_worker(&sandbox, "codex", "codex-quota", WORKERS[1].2);
 
-    let count = |file: &str| {
-        fs::read_to_string(sandbox.user_home().join(file))
-            .unwrap_or_default()
-            .lines()
-            .count()
+    let calls = |s: &Sandbox| {
+        ["claude-calls", "codex-calls", "agy-calls"].map(|f| {
+            fs::read_to_string(s.user_home().join(f))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        })
     };
-    assert_eq!(
-        (
-            count("claude-calls"),
-            count("codex-calls"),
-            count("agy-calls")
-        ),
-        (1, 1, 1)
-    );
-
-    // Fresh cache: running codex asks nobody.
+    assert_eq!(calls(&sandbox), [1, 1, 1]);
     let fresh = sandbox.ork(&["run", "--harness", "codex", "--model", "gpt-6-sol", "Go."]);
-    assert_eq!(fresh.code, Some(0), "{}", fresh.stderr);
-    assert_eq!(
-        (
-            count("claude-calls"),
-            count("codex-calls"),
-            count("agy-calls")
-        ),
-        (1, 1, 1)
-    );
+    assert_eq!((fresh.code, calls(&sandbox)), (Some(0), [1, 1, 1]));
 
-    // Mark every saved reading due; running codex refreshes only codex and keeps all four saved.
     change_saved(&sandbox, |saved| {
         for entry in saved.as_array_mut().unwrap() {
             entry["tried"] = json!(0);
         }
     });
     let refreshed = sandbox.ork(&["run", "--harness", "codex", "--model", "gpt-6-sol", "Go."]);
-    assert_eq!(refreshed.code, Some(0), "{}", refreshed.stderr);
-    assert_eq!(
-        (
-            count("claude-calls"),
-            count("codex-calls"),
-            count("agy-calls")
-        ),
-        (1, 2, 1)
-    );
-    let saved: Value =
-        serde_json::from_slice(&fs::read(sandbox.ork_home().join("quota/readings.json")).unwrap())
-            .unwrap();
+    assert_eq!((refreshed.code, calls(&sandbox)), (Some(0), [1, 2, 1]));
+    let raw = fs::read(sandbox.ork_home().join("quota/readings.json")).unwrap();
+    let saved: Value = serde_json::from_slice(&raw).unwrap();
     assert_eq!(saved.as_array().unwrap().len(), 4);
 
-    // When asking fails on a due account, what is not known refuses nothing.
+    // Failed refresh still refuses an un-reset limit on file, while other models and reset limits pass.
     change_saved(&sandbox, |saved| saved[0]["tried"] = json!(0));
     install(&sandbox, "claude", &print(WORKERS[0].2));
-    let unknown = sandbox.ork(&[
+    let fable = [
         "run", "--harness", "claude-code", "--model", "claude-fable-5", "Go.",
+    ];
+    let still_used_up = sandbox.ork(&fable);
+    assert_eq!(still_used_up.code, Some(1));
+    assert!(
+        still_used_up.stderr.contains("Fable weekly"),
+        "{}",
+        still_used_up.stderr
+    );
+
+    let opus = sandbox.ork(&[
+        "run", "--harness", "claude-code", "--model", "claude-opus-4-6", "Go.",
     ]);
+    assert_eq!((opus.code, opus.stdout.as_str()), (Some(0), "ANSWER\n"));
+    change_saved(&sandbox, |s| {
+        s[0]["read"] = json!(10);
+        s[0]["usage"]["pools"][1]["windows"][0]["resets"] = json!(20);
+    });
+    let after_reset = sandbox.ork(&fable);
     assert_eq!(
-        (unknown.code, unknown.stdout.as_str()),
+        (after_reset.code, after_reset.stdout.as_str()),
         (Some(0), "ANSWER\n")
     );
+}
+
+#[test]
+fn codex_requires_recent_allowance_or_readable_log_before_starting() {
+    let sandbox = Sandbox::new();
+    let now = now_secs();
+    install(&sandbox, "codex", &print(WORKERS[1].2));
+    let codex_dir = sandbox.user_home().join(".codex");
+    fs::create_dir_all(&codex_dir).unwrap();
+    fs::write(codex_dir.join("sessions"), "not a directory").unwrap();
+
+    let run_codex = ["run", "--harness", "codex", "--model", "gpt-6-sol", "Go."];
+    let no_reading = sandbox.ork(&run_codex);
+    assert_eq!(no_reading.code, Some(1));
+    assert!(no_reading.stderr.contains("cannot watch its session log"));
+    assert!(!sandbox.ork_home().join("runs").exists());
+
+    let quota_dir = sandbox.ork_home().join("quota");
+    fs::create_dir_all(&quota_dir).unwrap();
+    let write_codex_reading = |read: u64, left: f64, resets: u64| {
+        let payload = json!([{
+            "account": { "harness": "codex", "account": codex_dir.display().to_string(), "name": "Codex" },
+            "tried": 0, "read": read, "problem": null,
+            "usage": {
+                "plan": "pro",
+                "pools": [{ "name": null, "windows": [{ "name": "5h", "minutes": 300, "left": left, "resets": resets }] }],
+                "credits": { "left": 10.0, "unlimited": false },
+            }
+        }]);
+        fs::write(quota_dir.join("readings.json"), payload.to_string()).unwrap();
+    };
+
+    write_codex_reading(now - 60, 0.0, now + 3600);
+    let exhausted = sandbox.ork(&run_codex);
+    assert_eq!(exhausted.code, Some(1));
+    assert!(exhausted.stderr.contains("spend its bought credits"));
+
+    for (read, left, resets) in [
+        (now - 3605, 80.0, now + 3600),
+        (now + 300, 80.0, now + 3600),
+        (now - 60, 0.0, now - 10),
+    ] {
+        write_codex_reading(read, left, resets);
+        let refused = sandbox.ork(&run_codex);
+        assert_eq!(refused.code, Some(1));
+        assert!(refused.stderr.contains("cannot watch its session log"));
+    }
+
+    write_codex_reading(now - 1800, 50.0, now + 3600);
+    let recent_ok = sandbox.ork(&run_codex);
+    assert_eq!(
+        (recent_ok.code, recent_ok.stdout.as_str()),
+        (Some(0), "ANSWER\n")
+    );
+}
+
+#[test]
+fn codex_spending_credits_right_before_exit_is_reported_at_final_log_check() {
+    let sandbox = Sandbox::new();
+    let rollout = sandbox
+        .user_home()
+        .join(".codex/sessions/2026/12/23/rollout-150000-s-1.jsonl");
+    let rollout_dir = rollout.parent().unwrap();
+    let hundred = r#"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":100.0,"window_minutes":10080,"resets_at":1798322518},"secondary":null,"credits":{"has_credits":true,"unlimited":false,"balance":"12.50"}}}}"#;
+    let fast_script = format!(
+        "[ \"$ORK_RUN\" = quota ] && exit 1\n/bin/cat > /dev/null\n/bin/mkdir -p '{}'\n\
+         /bin/cat <<'ROLLOUT' > '{}'\n{hundred}\nROLLOUT\n{}",
+        rollout_dir.display(),
+        rollout.display(),
+        print(WORKERS[1].2),
+    );
+    sandbox.script("bin/codex", &fast_script);
+    let rapid = sandbox.ork(&[
+        "run", "--json", "--harness", "codex", "--model", "gpt-6-sol", "Fast.",
+    ]);
+    assert_eq!(rapid.code, Some(1), "{}", rapid.stderr);
+    assert!(
+        rapid.stderr.contains("began to spend credits"),
+        "{}",
+        rapid.stderr
+    );
+    let report: Value = serde_json::from_str(&rapid.stdout).unwrap();
+    assert_eq!(report["failure"], "it began to spend credits");
 }
 
 #[test]
@@ -157,8 +231,9 @@ fn exhausted_matching_pools_and_kiro_zero_credits_refuse_while_other_pools_and_p
         (Some(0), "ANSWER\n")
     );
 
-    // Reset in the past does not refuse.
+    // Reset between the reading and now does not refuse.
     change_saved(&sandbox, |saved| {
+        saved[0]["read"] = json!(now - 20);
         saved[0]["usage"]["pools"][0]["windows"][0]["resets"] = json!(now - 5);
     });
     let past_reset = sandbox.ork(&[
@@ -169,9 +244,9 @@ fn exhausted_matching_pools_and_kiro_zero_credits_refuse_while_other_pools_and_p
         (Some(0), "ANSWER\n")
     );
 
-    // Kiro with zero credits left is refused.
+    // Kiro with zero credits left is refused, even when billingCycleReset was earlier today.
     let zero_kiro = json!({"jsonrpc":"2.0","id":2,"result":{"success":true,"data":{
-        "planName":"Starter", "billingCycleReset":"2028-04-01",
+        "planName":"Starter", "billingCycleReset":"2026-12-24",
         "usageBreakdowns":[{"resourceType":"CREDIT","hasLimit":true,"limit":50,"used":50}]
     }}});
     sandbox.script(
@@ -193,11 +268,6 @@ fn exhausted_matching_pools_and_kiro_zero_credits_refuse_while_other_pools_and_p
     );
     assert!(
         kiro_refused.stderr.contains("credits"),
-        "{}",
-        kiro_refused.stderr
-    );
-    assert!(
-        kiro_refused.stderr.contains("resets in "),
         "{}",
         kiro_refused.stderr
     );
