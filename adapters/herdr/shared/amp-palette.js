@@ -10,7 +10,7 @@ export const AMP_EXPAND_AT_KEY = "ork-amp.expandAt";
 export const AMP_STREAMING_KEY = "ork-amp.streaming";
 export const AMP_USAGE_DOCK_KEY = "ork-amp.usageDock";
 export const AMP_USAGE_DOCK_OPEN_KEY = "ork-amp.usageDockOpen";
-export const AMP_AGENTS_SORT_KEY = "ork-amp.agents.sort";
+export const AMP_AGENTS_SORT_KEY = "agents.sort";
 
 export function rgbOf(hex) {
   const clean = typeof hex === "string" && /^#[0-9a-f]{6}/iu.test(hex) ? hex : "#1d222b";

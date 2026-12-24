@@ -31,8 +31,8 @@ import {
 
 export { coreMachines, DEFAULT_COLOR, markFill, PALETTE, place };
 
-const RECONNECTING_KEY = "ork-amp.machines.reconnecting";
-const FOLDED_MACHINES_KEY = "ork-amp.machines.folded";
+const RECONNECTING_KEY = "machines.reconnecting";
+const FOLDED_MACHINES_KEY = "machines.folded";
 const FALLBACK = 60_000;
 const AT_ONCE = 6;
 

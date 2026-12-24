@@ -412,7 +412,7 @@ export async function deliverAgentMessage(
   );
   const receipt = cleanText(res?.stdout || "", 240);
   if (res?.code !== 0) {
-    const fallback = "Mailbox delivery failed. Draft kept.";
+    const fallback = "Mail delivery failed. Draft kept.";
     const errText = cleanText(res?.stderr || receipt || fallback, 240);
     return { ok: false, message: errText };
   }

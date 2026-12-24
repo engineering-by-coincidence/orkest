@@ -58,7 +58,7 @@ import {
 
 export { tabLabelMaxWidth };
 
-const PANELS_STORAGE_KEY = "ork-amp.panels";
+const PANELS_STORAGE_KEY = "ork.panels";
 
 function savedPanels() {
   try {

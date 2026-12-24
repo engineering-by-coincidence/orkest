@@ -36,10 +36,10 @@ export function renderAgentInspector(view, t, row) {
     !isRemoteRun && (isWorkerRun ? row.runId != null : row.session || row.name || row.terminal),
   );
   const isPending = view.peekTerminal === row.terminal && Boolean(row.terminal);
-  const mailbox = !isWorkerRun && (view.mailOnly || !row.terminal);
+  const useMail = !isWorkerRun && (view.mailOnly || !row.terminal);
   let sendLabel = "Send";
   if (isWorkerRun) sendLabel = "Steer";
-  else if (mailbox) sendLabel = "Mail";
+  else if (useMail) sendLabel = "Mail";
 
   const delivery = isWorkerRun
     ? "Interrupts the worker run with new guidance and continues."
@@ -246,7 +246,7 @@ export function renderAgentInspector(view, t, row) {
                 view.mailOnly = next;
                 cx.notify();
               })
-              .accessibility_label("Mailbox only")
+              .accessibility_label("Mail only")
               .child(
                 div()
                   .size(15)
@@ -258,7 +258,7 @@ export function renderAgentInspector(view, t, row) {
                   .justify_center()
                   .child(view.mailOnly ? "✓" : ""),
               )
-              .child("Mailbox only"),
+              .child("Mail only"),
           ),
         )
         .child(
@@ -266,7 +266,7 @@ export function renderAgentInspector(view, t, row) {
             .whitespace_normal()
             .text_size(TYPE.meta)
             .text_color(t.muted)
-            .child(mailbox ? "Sends via mailbox only. May wake the agent." : delivery),
+            .child(useMail ? "Sends via mail only. May wake the agent." : delivery),
         ),
     );
 }

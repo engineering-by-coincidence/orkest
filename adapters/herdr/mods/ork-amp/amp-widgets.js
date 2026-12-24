@@ -18,9 +18,9 @@ export const CONTROL_HEIGHT = 28;
 export const BAR_HEIGHT = 35;
 export const DRAWER_MS = 145;
 
-export const GROUPS_STORAGE_KEY = "ork-amp.groups";
-export const FOLDED_HELPERS_KEY = "ork-amp.foldedHelpers";
-export const SNOOZES_STORAGE_KEY = "ork-amp.snoozes";
+export const GROUPS_STORAGE_KEY = "ork.groups";
+export const FOLDED_HELPERS_KEY = "ork.foldedHelpers";
+export const SNOOZES_STORAGE_KEY = "ork.snoozes";
 
 export function ampTokens() {
   return resolveAmpTokens(shared);

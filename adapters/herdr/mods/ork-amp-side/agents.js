@@ -43,10 +43,10 @@ import {
 
 export { groupedBySpace };
 
-const HELPERS_FOLDED_KEY = "ork-amp.helpers.folded";
-const IDLE_OPEN_KEY = "ork-amp.idle.open";
-const AGENTS_CHANGED_KEY = "ork-amp.agents.changed";
-const PENDING_PINS_KEY = "ork-amp.agents.pendingPins";
+const HELPERS_FOLDED_KEY = "helpers.folded";
+const IDLE_OPEN_KEY = "idle.open";
+const AGENTS_CHANGED_KEY = "agents.changed";
+const PENDING_PINS_KEY = "agents.pendingPins";
 
 // Agent address -> helpers folded (true) or shown (false), as the person last chose.
 function helperChoices() {

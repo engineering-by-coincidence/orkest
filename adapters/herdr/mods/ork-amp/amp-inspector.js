@@ -57,15 +57,15 @@ export function renderAgentInspector(view, t, row) {
         ? Boolean(row.terminal)
         : Boolean(row.session || row.name || row.terminal));
   const isPending = view.peekTerminal === row.terminal && Boolean(row.terminal);
-  const mailbox = !isRemote && !isLocalRun && (view.mailOnly || !row.terminal);
+  const useMail = !isRemote && !isLocalRun && (view.mailOnly || !row.terminal);
   let sendLabel = "SEND";
   if (isLocalRun) sendLabel = "STEER";
-  else if (mailbox) sendLabel = "MAIL";
+  else if (useMail) sendLabel = "MAIL";
 
   const delivery = isLocalRun
     ? "Interrupts the worker run with new guidance and continues."
     : !isRemote && (row.session || row.name)
-      ? "Submits to an idle terminal; otherwise delivers via mailbox (can wake the agent)."
+      ? "Submits to an idle terminal; otherwise delivers via mail (can wake the agent)."
       : "Only sends when the terminal is idle.";
 
   const action = (id, iconPath, label, tip, onClick, isDisabled = false) =>
@@ -223,19 +223,19 @@ export function renderAgentInspector(view, t, row) {
                 .flex().w_full().h(20).px(2).items_center().justify_start().gap(6)
                 .rounded(tk.radius.md).text_color(view.mailOnly ? t.accent : t.muted)
                 .text_size(ar.badgeSize)
-                .tooltip(mailbox ? "Sends via mailbox only (may wake the agent)." : delivery)
+                .tooltip(useMail ? "Sends via mail only (may wake the agent)." : delivery)
                 .focus((style) => style.border_1().border_color(t.accent))
                 .hover((style) => style.bg(t.hover).text_color(t.foreground))
                 .on_change((next, cx) => {
                   view.mailOnly = next;
                   cx.notify();
-                }).accessibility_label("Mailbox only").child(
+                }).accessibility_label("Mail only").child(
                   div().size(12).flex_none().rounded(tk.radius.md).border_1()
                     .border_color(view.mailOnly ? t.accent : p.switchBorder)
                     .bg(view.mailOnly ? `${t.accent}22` : p.lcdBg).flex().items_center()
                     .justify_center().text_size(8.5).font_bold().text_color(t.accent)
                     .child(view.mailOnly ? "✓" : ""),
-                ).child(etched(div().font_semibold().child("MAILBOX ONLY"))),
+                ).child(etched(div().font_semibold().child("MAIL ONLY"))),
             ),
           ),
       ),
