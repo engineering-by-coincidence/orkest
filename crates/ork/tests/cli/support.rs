@@ -68,6 +68,8 @@ impl Sandbox {
         let link = format!("gitdir: {}\n", own.display());
         fs::write(second.join(".git"), link).expect("the link can be written");
         fs::write(own.join("commondir"), "../..\n").expect("the file can be written");
+        let back = format!("{}\n", second.join(".git").display());
+        fs::write(own.join("gitdir"), back).expect("the backlink can be written");
         let real = |path: &Path| fs::canonicalize(path).expect("the directory exists");
         (real(&main), real(&second))
     }

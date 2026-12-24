@@ -100,18 +100,21 @@ name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWri
 
 ## Files for a worktree
 
-A linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart` in Claude
-Code, or at the first prompt in Codex and Antigravity — and before `ork run` starts a worker there,
-`ork` copies from the main worktree:
+A registered linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart`
+in Claude Code, or at the first prompt in Codex and Antigravity — and before `ork run` starts a worker
+there, `ork` copies from the main worktree every regular file that Git leaves untracked and ignores in
+both worktrees and that is either:
 
-- every regular file in the root of the main worktree whose name begins with `.env` and that Git ignores;
-- every other regular file that Git ignores and that `.worktreeinclude` in the root of the main worktree
-  matches. `.worktreeinclude` uses `.gitignore` syntax, with `!` for exceptions.
+- in the root of the main worktree with a name that begins with `.env`; or
+- matched by `.worktreeinclude` in the root of the main worktree (`.gitignore` syntax, with `!` for
+  exceptions).
 
-Existing files and links are never overwritten, copies get mode `0600` (new directories `0700`), and the
-agent's environment is untouched. At most 200 files and 50 MB are copied; if there is more or Git fails,
-the `.env` files are still copied and the agent is told why the rest was left out. When files are copied,
-the agent is told their names once. `ork consult` copies nothing.
+Existing files and links are never overwritten, copies are staged in the worktree's own Git directory
+with mode `0600` (new directories `0700`) and renamed into place — skipped if that is on another file
+system — and the agent's environment is untouched. At most 200 files and 50 MB are copied, with
+`.env` files first if there is more; without an answer from Git nothing is copied, and the agent is
+told why files were left out. When files are copied, the agent is told their names once.
+`ork consult` copies nothing.
 
 ## Limit what may be used where
 

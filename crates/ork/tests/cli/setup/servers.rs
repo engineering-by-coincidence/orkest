@@ -70,7 +70,7 @@ fn the_other_servers_stay_as_they_were() {
 #[test]
 fn a_server_that_starts_another_ork_is_out_of_date() {
     let machine = Machine::new();
-    let servers = json!({ "ork": { "command": "/old/ork", "timeout": 9 } });
+    let servers = json!({ "ork": { "command": "/old/ork", "args": ["mcp", "old"], "timeout": 9 } });
     let entry = json!({ "mcpServers": servers }).to_string();
     machine.write(".claude.json", &entry);
     machine.write(".gemini/config/mcp_config.json", &entry);
@@ -151,7 +151,7 @@ fn the_usual_home_has_its_servers_inside_when_the_variable_names_it() {
     let machine = Machine::new();
     assert_eq!(machine.setup(&[]).code, Some(0));
     let beside = machine.read(".claude.json");
-    let before = r#"{ "startups": 12, "mcpServers": { "peer-mailbox": {} } }"#;
+    let before = r#"{ "startups": 12, "mcpServers": { "peer-mailbox": { "url": "http://127.0.0.1:8765/mcp" } } }"#;
     let server = json!({ "command": machine.ork, "args": ["mcp", "claude-code"] });
     let after = json!({ "startups": 12, "mcpServers": { "ork": server } });
     for end in ["", "/"] {
@@ -243,10 +243,14 @@ fn what_the_previous_tool_did_for_the_same_jobs_goes() {
         "other": { "Stop": [other] },
     });
     machine.write(".gemini/config/hooks.json", &by_name.to_string());
-    let servers = json!({ "mcpServers": { "peer-mailbox": { "url": "http://localhost/" } } });
+    let servers =
+        json!({ "mcpServers": { "peer-mailbox": { "url": "http://127.0.0.1:8765/mcp" } } });
     machine.write(".claude.json", &servers.to_string());
     machine.write(".gemini/config/mcp_config.json", &servers.to_string());
-    machine.write(".codex/servers.json", r#"{ "peer-mailbox": {} }"#);
+    machine.write(
+        ".codex/servers.json",
+        r#"{ "peer-mailbox": { "command": "python3", "args": ["/opt/mailbox_mcp.py"] } }"#,
+    );
     let check = machine.setup(&["--check"]).stdout;
     assert_eq!(check.matches("not installed").count(), 6, "{check}");
     assert_eq!(machine.setup(&[]).code, Some(0));
@@ -322,4 +326,117 @@ fn a_freshly_built_binary_can_check_whether_an_installed_copy_has_setup_work() {
     let outdated = machine.read(".claude/settings.json").replace("10", "5");
     machine.write(".claude/settings.json", &outdated);
     assert_eq!(machine.sandbox.ork(&["setup", "--check"]).code, Some(1));
+}
+
+#[test]
+fn every_previous_peer_mailbox_form_is_replaced() {
+    let machine = Machine::new();
+    let auth = json!({ "Authorization": "Bearer token" });
+    let claude_http = json!({
+        "mcpServers": {
+            "peer-mailbox": { "type": "http", "url": "http://127.0.0.1:8765/mcp", "headers": auth }
+        }
+    });
+    let gemini_http = json!({
+        "mcpServers": {
+            "peer-mailbox": { "serverUrl": "http://127.0.0.1:8765/mcp", "headers": auth }
+        }
+    });
+    let codex_http = json!({
+        "peer-mailbox": { "url": "http://127.0.0.1:8765/mcp", "http_headers": auth }
+    });
+    machine.write(".claude.json", &claude_http.to_string());
+    machine.write(".gemini/config/mcp_config.json", &gemini_http.to_string());
+    machine.write(".codex/servers.json", &codex_http.to_string());
+    assert_eq!(machine.setup(&[]).code, Some(0));
+
+    let files = [
+        ".claude.json",
+        ".codex/servers.json",
+        ".gemini/config/mcp_config.json",
+    ];
+    for file in files {
+        let text = machine.read(file);
+        assert!(
+            !text.contains("peer-mailbox") && text.contains("ork2"),
+            "{file}: {text}"
+        );
+    }
+
+    let script = json!({ "command": "python3", "args": ["/opt/ork/mailbox_mcp.py"] });
+    let wrapped = json!({ "mcpServers": { "peer-mailbox": script } }).to_string();
+    machine.write(".claude.json", &wrapped);
+    machine.write(".gemini/config/mcp_config.json", &wrapped);
+    machine.write(
+        ".codex/servers.json",
+        &json!({ "peer-mailbox": script }).to_string(),
+    );
+    assert_eq!(machine.setup(&[]).code, Some(0));
+    for file in files {
+        let text = machine.read(file);
+        assert!(
+            !text.contains("peer-mailbox") && text.contains("ork2"),
+            "{file}: {text}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_ork_and_peer_mailbox_servers_stay_untouched_and_are_reported() {
+    let machine = Machine::new();
+    let foreign_ork = json!({ "command": "/opt/other/ork", "args": ["serve"] });
+    let no_mcp_arg = json!({ "command": "/old/ork", "timeout": 9 });
+    // Near-misses of the previous tool's forms still belong to others.
+    let foreign_mail = json!({ "url": "http://127.0.0.1:8765/other" });
+    let foreign_script = json!({ "command": "python3", "args": ["/opt/not_mailbox_mcp.py"] });
+
+    let claude_before = json!({ "mcpServers": { "ork": foreign_ork } }).to_string();
+    let gemini_before = json!({ "mcpServers": { "peer-mailbox": foreign_mail } }).to_string();
+    let codex_before = json!({ "ork": no_mcp_arg, "peer-mailbox": foreign_script }).to_string();
+    machine.write(".claude.json", &claude_before);
+    machine.write(".gemini/config/mcp_config.json", &gemini_before);
+    machine.write(".codex/servers.json", &codex_before);
+
+    let check = machine.setup(&["--check"]);
+    assert_eq!(check.code, Some(1), "{}", check.stdout);
+    let mentioned: Vec<_> = [
+        "name `ork`",
+        "name `peer-mailbox`",
+        "names `ork` and `peer-mailbox`",
+    ]
+    .into_iter()
+    .filter(|text| check.stdout.contains(text))
+    .collect();
+    assert_eq!(mentioned.len(), 3, "{}", check.stdout);
+
+    // Install fails to overwrite foreign `ork`, installs beside foreign `peer-mailbox`, and keeps all three.
+    let install = machine.setup(&[]);
+    assert_eq!(install.code, Some(1), "{}", install.stdout);
+    assert_eq!(machine.read(".claude.json"), claude_before);
+    assert_eq!(machine.json(".codex/servers.json")["ork"], no_mcp_arg);
+    assert_eq!(
+        machine.json(".codex/servers.json")["peer-mailbox"],
+        foreign_script
+    );
+    let gemini = machine.json(".gemini/config/mcp_config.json");
+    assert_eq!(gemini["mcpServers"]["peer-mailbox"], foreign_mail);
+    assert_eq!(
+        gemini["mcpServers"]["ork"]["args"],
+        json!(["mcp", "antigravity"])
+    );
+
+    // Remove takes out only ork's own server in Antigravity, leaves others' servers untouched,
+    // neither names them nor ends with an error.
+    let remove = machine.setup(&["--remove"]);
+    assert_eq!(remove.code, Some(0), "{}{}", remove.stdout, remove.stderr);
+    for words in ["left alone", "peer-mailbox", "name `ork`"] {
+        assert!(!remove.stdout.contains(words), "{}", remove.stdout);
+    }
+    assert_eq!(machine.read(".claude.json"), claude_before);
+    assert_eq!(machine.json(".codex/servers.json")["ork"], no_mcp_arg);
+    let gemini_after = machine.json(".gemini/config/mcp_config.json");
+    assert_eq!(
+        gemini_after["mcpServers"],
+        json!({ "peer-mailbox": foreign_mail })
+    );
 }

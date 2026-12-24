@@ -1,0 +1,334 @@
+use ork_gate::{Kind, kind, summary, unexpected_task};
+
+fn words(line: &str) -> Vec<String> {
+    let (mut out, mut current, mut quoted) = (Vec::new(), String::new(), false);
+    for ch in line.chars() {
+        match ch {
+            '\'' => quoted = !quoted,
+            ' ' if !quoted => {
+                if !current.is_empty() {
+                    out.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+fn assert_kind(expected: Kind, lines: &[&str]) {
+    for line in lines {
+        assert_eq!(kind(&words(line)), expected, "{line}");
+    }
+}
+
+fn heavy(lines: &[&str]) {
+    assert_kind(Kind::Heavy, lines);
+}
+
+fn light(lines: &[&str]) {
+    assert_kind(Kind::Light, lines);
+}
+
+fn other(lines: &[&str]) {
+    assert_kind(Kind::Other, lines);
+}
+
+#[test]
+fn programs_that_only_run_another_one_are_looked_through() {
+    heavy(&[
+        "uv run pytest",
+        "uv run python -m pytest",
+        "uv run -m pytest",
+        "uv run --with x pytest",
+        "uv run --python 3.12 pytest",
+        "uv run -p 3.12 pytest",
+        "uv --project a run pytest",
+        "poetry run pytest",
+        "pipenv run pytest",
+        "hatch -e a run pytest",
+        "coverage run -m pytest",
+        "coverage run -m unittest",
+        "coverage run -p --source app -m pytest",
+        "python3 -m coverage run -m pytest",
+    ]);
+    light(&[
+        "uv run pytest tests/a.py", "uv run make test", "bundle exec rspec", "hatch run test",
+        "pipenv run lint",
+    ]);
+    other(&[
+        "uv add pytest", "uv run serve.py", "hatch run docs:serve", "coverage report", "uv run",
+    ]);
+}
+
+#[test]
+fn a_package_is_known_by_its_name_whatever_its_version() {
+    heavy(&[
+        "npx vitest@latest run", "bunx vitest@4 run", "pnpm dlx vitest@4 run",
+        "yarn dlx vitest@4.1 run", "npm exec jest@30", "npx @scope/vitest@1 run",
+        "npx -p typescript tsc", "npx --package a@1 tsc -b", "npm exec vitest@4 -- run",
+    ]);
+    light(&[
+        "npx eslint@9 src/a.ts", "npx @scope/build-web@1.2", "npx lib/@a/b.js test",
+    ]);
+    other(&["npx vite@7", "npx tool@1.2 build"]);
+}
+
+#[test]
+fn a_package_script_is_found_however_it_is_run() {
+    heavy(&[
+        "npm t",
+        "npm tst",
+        "yarn workspaces run test",
+        "yarn run jest",
+        "npm run vitest -- run",
+        "npm --loglevel error test",
+        "yarn workspaces foreach -A run test",
+        "yarn workspaces foreach -Ap --include 'web-*' run build",
+    ]);
+    light(&["npm t -- src/a.test.ts", "yarn workspaces run docs:build"]);
+    other(&[
+        "yarn workspaces focus", "yarn workspaces list", "npm run webpack -- serve",
+    ]);
+}
+
+#[test]
+fn a_build_tool_is_judged_by_its_task() {
+    light(&[
+        "make test", "make -j 4 build", "make -j build", "gmake check", "just check", "task test",
+        "./gradlew test", "gradle :app:test", "gradle :deploy-svc:test", "gradle clean assemble",
+        "mvn clean package", "./mvnw verify", "go test ./...", "go build ./...", "go vet ./...",
+        "swift test", "dotnet test", "deno task lint", "deno test", "bazel test //...",
+        "npx turbo run build", "yarn turbo test:unit", "npx nx run-many -t test", "nx test ui",
+        "nx run tools:test", "npx lerna run build", "xcodebuild test", "tox", "nox",
+        "npx vue-tsc --noEmit", "npx cypress run", "turbo run build --ui stream",
+        "make build run-tests", "gradle build -x test", "mvn compile",
+    ]);
+    other(&[
+        "make", "make clean", "make deploy", "nx run test-app:deploy", "nx run test-app:migrate",
+        "mvn deploy", "gradle --build-cache run", "go run .", "go run ./cmd/test",
+        "bazel run //app:test", "go get x", "nx serve test-app", "turbo run dev",
+        "turbo run build:watch", "gradle test --continuous", "npx cypress open", "docker build .",
+    ]);
+}
+
+#[test]
+fn multi_goal_runners_accept_only_when_every_goal_is_a_check() {
+    light(&[
+        "make -s test",
+        "make -f Makefile test",
+        "make -C pkg clean test",
+        "just -f Justfile build lint",
+        "task -t Taskfile.yml check lint",
+        "mvn -P ci -pl core -s settings.xml clean verify",
+        "./gradlew --no-daemon -p app test",
+        "npx turbo run --filter web build test",
+        "npx nx run-many -t test,lint",
+        "npx lerna --scope web run build,test",
+        "xcodebuild -scheme App clean build",
+    ]);
+    other(&[
+        "make -s deploy test",
+        "make --unknown-opt val test",
+        "gradle -s deploy test",
+        "just -s deploy test",
+        "make test install",
+        "make install test",
+        "make SHELL=/bin/sh test",
+        "just deploy test",
+        "just check install",
+        "just -c 'echo hi' test",
+        "task test install",
+        "mvn clean install",
+        "mvn test site-deploy",
+        "gradle test installDist",
+        "gradle :test-svc:bootRun",
+        "npx turbo run test deploy",
+        "npx nx run-many -t test,deploy",
+        "npx lerna run build,publish",
+        "xcodebuild test install",
+        "make build serve",
+        "make build run",
+        "make test deploy-site",
+        "gradle build publish",
+        "mvn compile quarkus:dev",
+        "mvn package spring-boot:run",
+        "nx run web:serve:test",
+        "turbo run start:test",
+        "gradle bootRun -x test",
+        "make build docker-push",
+    ]);
+}
+
+#[test]
+fn rejected_goals_are_named_for_error_reporting() {
+    for (line, rejected) in [
+        ("make -s deploy test", "deploy"),
+        ("make --unknown-opt val test", "val"),
+        ("make test install", "install"),
+        ("just check deploy", "deploy"),
+        ("task build release", "release"),
+        ("mvn clean test install", "install"),
+        ("./gradlew check publish", "publish"),
+        ("gradle :test-app:bootRun", ":test-app:bootRun"),
+        ("npx turbo run build deploy", "deploy"),
+        ("npx nx run-many -t test,ship", "ship"),
+        ("nx run test-app:migrate", "test-app:migrate"),
+        ("npx lerna run test,publish", "publish"),
+        ("xcodebuild build archive", "archive"),
+        ("uv run make test install", "install"),
+        ("deno task deploy", "deploy"),
+    ] {
+        assert_eq!(
+            unexpected_task(&words(line)).as_deref(),
+            Some(rejected),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn summaries_keep_only_the_tool_and_its_action() {
+    for (line, expected) in [
+        (
+            "SECRET=xyz yarn --registry https://u:p@h/ test src/a.test.ts",
+            "yarn test",
+        ),
+        ("npm -w @secret/pkg run build -- --mode prod", "npm build"),
+        (
+            "RUSTFLAGS='-C opt=3' cargo +nightly build --release --features x",
+            "cargo build",
+        ),
+        ("cargo t -- --nocapture secret_name", "cargo test"),
+        ("cargo xtask check --full", "cargo xtask check"),
+        (
+            "API_KEY=1 npx vitest@4 run src/secret.test.ts -t token",
+            "vitest run",
+        ),
+        ("TOKEN=1 python3 -m pytest tests/secret.py -k key", "pytest"),
+        (
+            "uv --extra-index-url https://u:p@h run pytest -k key",
+            "pytest",
+        ),
+        ("./gradlew :secret-app:test -Ptoken=abc", "gradlew test"),
+        ("mvn -s /secret/settings.xml clean package", "mvn clean"),
+        ("mvn -s /secret/settings.xml package", "mvn package"),
+        ("make -C /secret/dir -j 4 test check", "make test"),
+        ("just test secret-check-token", "just test"),
+        ("go build -ldflags='-X main.key=secret' ./...", "go build"),
+        ("/bin/sh scripts/check.sh --token secret", "check.sh"),
+        (
+            "node scripts/site.mjs typecheck --token secret",
+            "site.mjs typecheck",
+        ),
+    ] {
+        assert_eq!(summary(&words(line)), expected, "{line}");
+    }
+}
+
+#[test]
+fn cargo_is_judged_by_its_subcommand() {
+    heavy(&[
+        "cargo nextest run", "cargo nextest run -P ci", "cargo -q test", "cargo --locked test",
+        "cargo --color never test", "cargo -q build --release", "cargo test --exclude a",
+        "cargo test --color always", "cargo t -- --test-threads 1", "cargo test -- --skip a",
+        "cargo xtask test", "cargo xtask test --verbose",
+    ]);
+    light(&[
+        "cargo nextest run -p a",
+        "cargo nextest run -E a",
+        "cargo nextest run a",
+        "cargo nextest list",
+        "cargo test tests",
+        "cargo test -- --exact a",
+        "cargo xtask check --full",
+        "cargo xtask build-docs",
+        "cargo xtask test a",
+        "cargo xtask test -p a",
+        "cargo xtask test -- a",
+        "cargo xtask test-one",
+        "cargo nextest run --filterset=a",
+    ]);
+    other(&[
+        "cargo xtask", "cargo xtask deploy", "cargo xtask release test", "cargo -q run",
+    ]);
+}
+
+#[test]
+fn one_of_the_usual_directories_is_no_single_file() {
+    heavy(&[
+        "pytest tests/", "pytest ./tests -v", "python3 -m pytest tests", "pytest src", "pytest ./",
+        "vitest run src", "jest __tests__", "playwright test e2e/", "mocha spec",
+        "npm test -- src", "yarn test ./test/",
+    ]);
+    light(&[
+        "pytest tests/unit/api", "vitest run src/button", "jest button", "mocha test/a.js",
+        "npm test -- src/button",
+    ]);
+}
+
+#[test]
+fn the_value_of_an_option_is_no_file() {
+    heavy(&[
+        "vitest run --bail 1", "vitest run --retry 2", "jest --bail 1", "npm test -- --load 50%",
+        "npm test -- --maxWorkers 2", "yarn test --reporter verbose", "npm test -- -t 'a name'",
+        "npm test --prefix a", "pytest --timeout 60", "pytest --cov app", "pytest --cov -k name",
+        "pytest --log-format a", "jest --modulePaths a", "mocha --ui tdd", "mocha -u tdd",
+        "mocha --file a.js", "playwright test --timeout 99", "tsc --outFile dist/a.js",
+        "tsc --jsxFactory a.b",
+    ]);
+    light(&[
+        "jest --bail src/a.test.ts",
+        "eslint a.ts --concurrency 2",
+        "eslint --env browser a.ts",
+        "eslint a.ts --rulesdir rules",
+        "eslint --ignore-path b a.ts",
+        "mocha -c test/a.js",
+        "mocha -p test/a.js",
+        "eslint a.ts --cache-strategy content",
+        "eslint a.ts --report-unused-disable-directives-severity error",
+        "eslint a.ts --report-unused-inline-configs error",
+        "eslint a.ts --resolve-plugins-relative-to b",
+    ]);
+}
+
+#[test]
+fn a_narrowed_run_is_light() {
+    light(&[
+        "pytest --lf",
+        "pytest --last-failed -x",
+        "jest --onlyFailures",
+        "jest -o",
+        "npm t -- --testPathPattern=a",
+        "yarn test --changed",
+        "npm test -- --onlyChanged",
+        "yarn test --lastCommit",
+        "npm test -- --include a.ts",
+        "pytest --co -q",
+        "pytest --fixtures",
+        "pytest --markers",
+        "jest --clearCache",
+        "playwright test --last-failed",
+        "playwright test --only-changed=main",
+    ]);
+    heavy(&[
+        "pytest --ff", "pytest -o a=b", "npm test -- -o", "eslint . -o a.txt",
+    ]);
+}
+
+#[test]
+fn what_keeps_running_is_something_else() {
+    other(&[
+        "webpack watch", "webpack w", "webpack s", "rollup -cw", "tsc -bw", "mocha -w",
+        "vitest --watch=true", "jest --watchAll=true", "playwright test --debug",
+        "playwright test --ui", "npm run test:ui", "npm run test:debug", "yarn e2e:open",
+        "yarn web:test:ui", "yarn build:serve", "yarn start:test",
+    ]);
+    heavy(&[
+        "jest --watch=false", "npm run test:server", "npm run build:ui", "tsc -allowJs",
+    ]);
+    light(&["yarn ui:test"]);
+}

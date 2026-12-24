@@ -17,6 +17,7 @@ const FILE: &str = ".config/ork/policy.json";
 /// What may be used in a directory and below it. Where nothing is listed, everything may be.
 pub struct Policy {
     file: PathBuf,
+    exists: bool,
     directories: BTreeMap<PathBuf, Vec<Permit>>,
 }
 
@@ -50,12 +51,20 @@ impl Policy {
     /// Reads the file, if there is one. A mistake in it is an error, because it could allow too much.
     pub fn read(user_home: &Path) -> io::Result<Self> {
         let file = user_home.join(FILE);
-        let directories = list(&file, user_home).map_err(|error| at(&file, &error))?;
-        Ok(Self { file, directories })
+        let loaded = list(&file, user_home).map_err(|error| at(&file, &error))?;
+        Ok(Self {
+            file,
+            exists: loaded.is_some(),
+            directories: loaded.unwrap_or_default(),
+        })
     }
 
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    pub fn exists(&self) -> bool {
+        self.exists
     }
 
     /// Refuses an order that is not allowed in each of these places. Returns true when every
@@ -136,14 +145,14 @@ impl fmt::Display for Refusal {
 }
 
 /// What a file allows, by the directories that its paths lead to.
-fn list(file: &Path, user_home: &Path) -> io::Result<BTreeMap<PathBuf, Vec<Permit>>> {
+fn list(file: &Path, user_home: &Path) -> io::Result<Option<BTreeMap<PathBuf, Vec<Permit>>>> {
     let text = match fs::read(file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             // No file means no limits. A link that leads nowhere means that somebody wanted some.
             let mut links = file.ancestors().filter(|it| it.is_symlink());
             return match links.find(|it| !it.exists()) {
                 Some(link) => Err(mistake(&link.display(), "this link leads nowhere")),
-                None => Ok(BTreeMap::new()),
+                None => Ok(None),
             };
         }
         text => text?,
@@ -167,7 +176,7 @@ fn list(file: &Path, user_home: &Path) -> io::Result<BTreeMap<PathBuf, Vec<Permi
             return Err(mistake(&path.display(), reason));
         }
     }
-    Ok(directories)
+    Ok(Some(directories))
 }
 
 /// What is wrong with something in the file.

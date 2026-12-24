@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::agents::{Agent, SubAgent, SubAgents};
 pub use crate::focus::{FocusError, caption};
 pub use crate::gone::Gone;
+pub use crate::place::LinkedWorktree;
 use crate::place::Place;
 
 /// Seconds after which a session that nothing was heard of is dropped. Its next event brings it
@@ -51,16 +52,21 @@ pub fn in_main_worktree(directory: &Path) -> PathBuf {
     Place::of(directory).in_main_worktree(directory)
 }
 
-/// The linked worktree around a directory and the main worktree of its repository, when there is
-/// both. In the main worktree itself, in a bare repository, in a submodule and outside of a
-/// repository this is nothing.
-pub fn linked_worktree(directory: &Path) -> Option<(PathBuf, PathBuf)> {
+/// The registered linked worktree around a directory, the main worktree of its repository and its
+/// own Git directory, when all three exist. In the main worktree itself, in a bare repository, in
+/// a submodule, in an unregistered copy and outside of a repository this is nothing.
+pub fn linked_worktree(directory: &Path) -> Option<LinkedWorktree> {
     Place::of(directory).linked_worktree()
 }
 
 /// The branch checked out in a worktree, read directly from its Git `HEAD`.
 pub fn branch(worktree: &Path) -> Option<String> {
     place::branch(worktree)
+}
+
+/// The nearest enclosing directory with a `.git` entry when that `.git` is unregistered or broken.
+pub fn broken_worktree(directory: &Path) -> Option<PathBuf> {
+    place::broken_worktree(directory)
 }
 
 /// The open sessions of one ork home.

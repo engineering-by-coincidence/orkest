@@ -18,22 +18,26 @@ use std::process::{Child, Command, Stdio};
 use ork_home::{at, create_private};
 use serde::{Deserialize, Serialize};
 
-pub use crate::kind::{Kind, heavy, kind};
+pub use crate::kind::{Kind, heavy, kind, summary, unexpected_task};
 pub use crate::logs::Log;
 pub use crate::run::{Streams, run};
 
 /// Runs beside the command and shares the lock, so that the gate stays shut until the command has
 /// ended, even if this process is killed. Ctrl-C reaches all three, so this ignores it, and the
-/// command gets three seconds to end by itself.
+/// command gets three seconds to end by itself. While this process lives, the command has not been
+/// waited for, so its process id cannot be reused; once this process dies, checking at once and
+/// every tenth of a second ends before the id can go to another process.
 const WATCH: &str = r#"
 trap '' HUP INT QUIT TERM
+pid=$0
 read -r _
+kill -0 "$pid" || exit 0
 tenths=0
-while /bin/sleep 0.1 && kill -0 "$0" && [ $tenths -lt 90 ]; do
+while /bin/sleep 0.1 && kill -0 "$pid" && [ $tenths -lt 90 ]; do
     tenths=$((tenths + 1))
     case $tenths in
-        30) kill -TERM "$0" ;;
-        80) kill -KILL "$0" ;;
+        30) kill -TERM "$pid" ;;
+        80) kill -KILL "$pid" ;;
     esac
 done
 "#;
@@ -153,7 +157,7 @@ impl Turn {
     /// Keeps the gate shut until this command has ended. The command itself does not get the lock,
     /// because something that it leaves in the background would keep it.
     fn watch(&mut self, command: &Child) {
-        let start = |lock: File| {
+        let watch = |lock| {
             Command::new("/bin/sh")
                 .args(["-c", WATCH, &command.id().to_string()])
                 .stdin(Stdio::piped())
@@ -162,7 +166,7 @@ impl Turn {
                 .spawn()
         };
         // If this fails, the command runs all the same.
-        self.watch = self.lock.try_clone().and_then(start).ok();
+        self.watch = self.lock.try_clone().and_then(watch).ok();
     }
 }
 

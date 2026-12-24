@@ -20,7 +20,10 @@ pub(crate) enum Error {
     Input(io::Error),
     Run(String, io::Error),
     Event(serde_json::Error),
-    NotACheck(String),
+    NotACheck {
+        command: String,
+        task: Option<String>,
+    },
     NotOnPath(String),
     NoHarness,
     NoWorker(Vec<&'static str>),
@@ -28,6 +31,10 @@ pub(crate) enum Error {
     IsWorker,
     NoText,
     NoDirectory(PathBuf, io::Error),
+    BrokenWorktree {
+        worktree: PathBuf,
+        policy: PathBuf,
+    },
     /// The file with what the user allows makes no sense.
     Policy(io::Error),
     NotAllowed(Refusal),
@@ -115,6 +122,13 @@ impl Error {
             Self::NoDirectory(path, error) => {
                 write!(formatter, "cannot work in {}: {error}", path.display())
             }
+            Self::BrokenWorktree { worktree, policy } => write!(
+                formatter,
+                "{} has a `.git` that is not registered with a repository, so ork cannot check \
+                 {}\nif this worktree was moved, `git worktree repair` fixes it",
+                worktree.display(),
+                policy.display()
+            ),
             Self::Policy(error) => {
                 write!(formatter, "could not read what the user allows: {error}")
             }
@@ -152,14 +166,28 @@ impl Error {
                 write!(formatter, "this session has no message with the id `{id}`")
             }
             Self::Tool(error) => write!(formatter, "could not read the call: {error}"),
-            Self::NotACheck(command) => write!(
-                formatter,
-                "the gate only runs a test, a build or a check that ends by itself, and this does \
-                 not look like one: {command}\nRun it without the gate. If there is a test, build or \
-                 check inside it, put the gate right in front of that."
-            ),
+            Self::NotACheck { command, task } => not_a_check(formatter, command, task.as_deref()),
         }
     }
+}
+
+fn not_a_check(
+    formatter: &mut fmt::Formatter<'_>,
+    command: &str,
+    task: Option<&str>,
+) -> fmt::Result {
+    let what = task.map_or_else(|| "this".to_owned(), |task| format!("`{task}`"));
+    let option = if task.is_some() {
+        " If it is the value of an option, write `--option=value`."
+    } else {
+        ""
+    };
+    write!(
+        formatter,
+        "the gate only runs a test, a build or a check that ends by itself, and {what} does not \
+         look like one: {command}\nRun it without the gate. If there is a test, build or check \
+         inside it, put the gate right in front of that.{option}"
+    )
 }
 
 fn no_recipient(formatter: &mut fmt::Formatter<'_>, to: &str, others: &[String]) -> fmt::Result {

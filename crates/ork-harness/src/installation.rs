@@ -106,7 +106,7 @@ pub enum State {
     Missing,
 }
 
-/// What keeps a harness from using a part that is installed.
+/// What keeps a harness from using a part, or another entry that setup left alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Obstacle {
     /// The user has not told Codex yet that they trust a hook, or it has changed since.
@@ -115,6 +115,12 @@ pub enum Obstacle {
     Off,
     /// Codex did not say.
     Unknown,
+    /// Another server already uses the name `ork`.
+    ForeignServer,
+    /// Another server uses the name `peer-mailbox`.
+    ForeignPrevious,
+    /// Other servers use both `ork` and `peer-mailbox`.
+    ForeignBoth,
 }
 
 /// Why a part could not be handled. It is as it was.
@@ -171,11 +177,15 @@ impl Installation {
             Task::Check if file::would_change(&path, remove)? => (State::Outdated, false),
             Task::Check => (State::Missing, false),
         };
-        let is_there = state == State::Installed;
+        let obstacle = self.obstacle(task, part, state, programs);
+        let foreign = matches!(
+            obstacle,
+            Some(Obstacle::ForeignServer | Obstacle::ForeignBoth)
+        );
         Ok(Outcome {
-            state,
+            state: if foreign { State::Missing } else { state },
             has_changed,
-            obstacle: is_there.then(|| self.obstacle(part, programs)).flatten(),
+            obstacle,
         })
     }
 
@@ -201,7 +211,16 @@ impl Installation {
         }
     }
 
-    fn obstacle(&self, part: Part, programs: Programs<'_>) -> Option<Obstacle> {
+    fn obstacle(
+        &self,
+        task: Task,
+        part: Part,
+        state: State,
+        programs: Programs<'_>,
+    ) -> Option<Obstacle> {
+        if part == Part::Hooks && state != State::Installed {
+            return None;
+        }
         if self.harness == Harness::Codex {
             let command = hooks::command(self.harness, programs.ork);
             return programs.codex.map_or(Some(Obstacle::Unknown), |codex| {
@@ -209,11 +228,16 @@ impl Installation {
             });
         }
         let text = file::read(&self.file(part)).unwrap_or_default();
-        let is_off = match part {
-            Part::Hooks => hooks::is_off(self.harness, &text),
-            Part::Server => servers::is_off(&text),
-        };
-        is_off.then_some(Obstacle::Off)
+        let conflict = (part == Part::Server)
+            .then(|| servers::foreign_obstacle(task, &text))
+            .flatten();
+        conflict.or_else(|| {
+            let is_off = match part {
+                Part::Hooks => hooks::is_off(self.harness, &text),
+                Part::Server => servers::is_off(&text),
+            };
+            (state == State::Installed && is_off).then_some(Obstacle::Off)
+        })
     }
 }
 

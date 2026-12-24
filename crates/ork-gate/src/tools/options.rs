@@ -112,3 +112,69 @@ pub(crate) const CARGO_PARTS: &[&str] = &[
     "--bin", "--doc", "--example", "--filter-expr", "--filterset", "--lib", "--package", "--test",
     "-E", "-p",
 ];
+/// Options of each build or task runner that take a separate argument value.
+pub(crate) fn runner_options(name: &str) -> &'static [&'static str] {
+    match name {
+        "gmake" | "make" => &[
+            "--assume-new", "--assume-old", "--directory", "--file", "--include-dir", "--makefile",
+            "--new-file", "--old-file", "--what-if", "-C", "-I", "-W", "-f", "-o",
+        ],
+        "gradle" | "gradlew" => &[
+            "--build-file", "--console", "--exclude-task", "--gradle-user-home", "--init-script",
+            "--max-workers", "--priority", "--project-cache-dir", "--project-dir",
+            "--project-prop", "--settings-file", "--system-prop", "--warning-mode", "-I", "-b",
+            "-c", "-g", "-p", "-x",
+        ],
+        "mvn" | "mvnw" => &[
+            "--activate-profiles", "--color", "--file", "--global-settings", "--global-toolchains",
+            "--log-file", "--projects", "--resume-from", "--settings", "--threads", "--toolchains",
+            "-P", "-T", "-f", "-gs", "-gt", "-l", "-pl", "-rf", "-s", "-t",
+        ],
+        "just" => &[
+            "--color", "--dotenv-filename", "--dotenv-path", "--justfile", "--working-directory",
+            "-d", "-f",
+        ],
+        "task" => &[
+            "--concurrency", "--dir", "--interval", "--output", "--taskfile", "-C", "-d", "-o",
+            "-t",
+        ],
+        "nx" => &[
+            "--configuration", "--exclude", "--output-style", "--parallel", "--projects",
+            "--runner", "--target", "--targets", "-c", "-p", "-t",
+        ],
+        "turbo" => &[
+            "--cache", "--cache-dir", "--color", "--concurrency", "--cwd", "--env-mode",
+            "--filter", "--framework-inference", "--global-deps", "--log-order", "--log-prefix",
+            "--output-logs", "--remote-only", "--ui", "-F",
+        ],
+        "lerna" => &[
+            "--concurrency", "--ignore", "--loglevel", "--max-buffer", "--npm-client", "--scope",
+        ],
+        "xcodebuild" => &[
+            "-arch", "-configuration", "-derivedDataPath", "-destination", "-destination-timeout",
+            "-jobs", "-project", "-resultBundlePath", "-scheme", "-sdk", "-target", "-toolchain",
+            "-workspace", "-xcconfig", "-xctestrun",
+        ],
+        _ => &[],
+    }
+}
+
+/// Options of a runner whose separate value is optional and numeric (as in `make -j 4 test`).
+pub(crate) fn runner_numeric_options(name: &str) -> &'static [&'static str] {
+    match name {
+        "gmake" | "make" => &["--jobs", "--load-average", "--max-load", "-j", "-l"],
+        _ => &[],
+    }
+}
+
+/// Options before the subcommand of `deno`, `go` or `swift` that take a separate value.
+pub(crate) fn subcommand_options(name: &str) -> &'static [&'static str] {
+    match name {
+        "deno" => &[
+            "--config", "--import-map", "--lock", "--log-level", "-L", "-c",
+        ],
+        "go" => &["-C"],
+        "swift" => &["--build-path", "--package-path", "--scratch-path"],
+        _ => &[],
+    }
+}

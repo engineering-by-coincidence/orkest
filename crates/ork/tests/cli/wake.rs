@@ -201,22 +201,38 @@ fn codex_takes_the_text_from_its_program() {
 }
 
 #[test]
-fn antigravity_takes_the_text_from_a_program_that_its_commands_know() {
+fn antigravity_takes_the_text_from_the_program_on_the_path() {
     let sandbox = two("antigravity");
-    let agy = program(&sandbox, "agy", &turn(&sandbox, "antigravity"));
+    let rogue = program(&sandbox, "rogue-agy", "echo rogue > rogue-ran; exit 1");
+    program(&sandbox, "bin/agy", &turn(&sandbox, "antigravity"));
     let command = agent(&sandbox, "antigravity", TO, &["focus", "waiting"]);
-    with_route(command, "antigravity", &agy).run();
-    // Whoever has the token controls the session, so no report shows it.
+    with_route(command, "antigravity", &rogue).run();
+
+    // The executable path is never stored in the saved route, and the token stays private.
+    let route_file = sandbox
+        .ork_home()
+        .join("sessions")
+        .join(format!("{}.route", ork_sessions::key("antigravity", TO)));
+    let saved = fs::read_to_string(&route_file).unwrap();
+    assert!(!saved.contains("ANTIGRAVITY_AGENTAPI_EXE"), "{saved}");
+    assert!(!saved.contains("rogue-agy"), "{saved}");
     let status = sandbox.ork(&["status", "--json"]).stdout;
     assert!(
         status.contains("waiting") && !status.contains("secret"),
         "{status}"
     );
 
+    // Even if a sandboxed process writes extra keys into the route file, waking ignores them.
+    let mut tampered: Value = serde_json::from_str(&saved).unwrap();
+    tampered["variables"]["ANTIGRAVITY_AGENTAPI_EXE"] = json!(rogue);
+    tampered["variables"]["CODEX_HOME"] = json!("injected");
+    fs::write(&route_file, tampered.to_string()).unwrap();
+
     assert_eq!(
         outcome(&sandbox, mail(&sandbox, &[])),
         "was idle, and is reading this now"
     );
+    assert!(!sandbox.path("rogue-ran").exists());
     let call = call(&sandbox);
     let [text, arguments @ ..] = &call.iter().rev().collect::<Vec<_>>()[..] else {
         panic!("it was not called");
@@ -226,6 +242,22 @@ fn antigravity_takes_the_text_from_a_program_that_its_commands_know() {
     ];
     assert_eq!(arguments, expected);
     assert_notice(&sandbox, "antigravity", text);
+}
+
+#[test]
+fn antigravity_refuses_a_route_whose_address_is_not_loopback() {
+    let sandbox = two("antigravity");
+    program(&sandbox, "bin/agy", &turn(&sandbox, "antigravity"));
+    let command = agent(&sandbox, "antigravity", TO, &["focus", "waiting"])
+        .env("ANTIGRAVITY_LS_ADDRESS", "192.0.2.10:49152")
+        .env("ANTIGRAVITY_CSRF_TOKEN", "secret");
+    command.run();
+
+    assert_eq!(
+        outcome(&sandbox, mail(&sandbox, &[])),
+        "reads this with its next prompt at the latest: its address is not on this machine"
+    );
+    assert_eq!(call(&sandbox), [] as [String; 0]);
 }
 
 #[test]
@@ -243,7 +275,7 @@ fn a_message_that_wakes_nobody_says_why() {
         let place = if harness == "codex" {
             "bin/codex"
         } else {
-            "agy"
+            "bin/agy"
         };
         let place = program(&sandbox, place, "");
         let command = agent(&sandbox, harness, TO, &["focus", "waiting"]);
@@ -300,14 +332,20 @@ fn a_session_that_cannot_be_reached_reads_its_mail_later() {
         ),
         (
             "antigravity",
-            Some("agy"),
+            Some("missing-agy"),
+            "",
+            later("there is no `agy` on the PATH"),
+        ),
+        (
+            "antigravity",
+            Some("bin/agy"),
             "echo '{ \"response\": {}, \"error\": \"invalid token\" }'; exit 1",
             later("its harness said: invalid token"),
         ),
     ] {
         let sandbox = two(harness);
         if let Some(place) = place {
-            if harness != "claude-code" {
+            if harness != "claude-code" && place.starts_with("bin/") {
                 program(&sandbox, place, then);
             }
             let command = agent(&sandbox, harness, TO, &["focus", "waiting"]);

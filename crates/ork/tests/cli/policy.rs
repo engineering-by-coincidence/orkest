@@ -290,3 +290,59 @@ fn a_linked_worktree_cannot_spend_credits_that_its_repository_forbids() {
     allow(&sandbox, &policy.to_string());
     assert_eq!(hand(&sandbox, &second).code, Some(0));
 }
+
+#[test]
+fn broken_or_dangling_worktree_registration_refuses_delegation_under_policy() {
+    let sandbox = answering();
+    let (main, second) = sandbox.repository();
+    let moved = sandbox.path("moved-worktree");
+    fs::rename(&second, &moved).unwrap();
+    let dangling = sandbox.path("dangling-worktree");
+    fs::create_dir_all(&dangling).unwrap();
+    fs::write(dangling.join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+
+    // Without a policy file, neither `ork run` nor `ork consult` is blocked.
+    for dir in [&moved, &dangling] {
+        assert_eq!(hand(&sandbox, dir).code, Some(0), "{dir:?}");
+    }
+
+    // With a policy file present, both `ork run` and `ork consult` refuse and mention repair.
+    let file = allow(&sandbox, &json!({ main.to_str().unwrap(): [] }).to_string());
+    for dir in [&moved, &dangling] {
+        let run = hand(&sandbox, dir);
+        let consult = sandbox.ork(&[
+            "consult",
+            "--harness",
+            "codex",
+            "--model",
+            "gpt-6-luna",
+            "--in",
+            &dir.display().to_string(),
+            "Check.",
+        ]);
+        for res in [run, consult] {
+            assert_eq!(res.code, Some(1), "{dir:?}: {}", res.stdout);
+            assert!(
+                res.stderr.contains("git worktree repair")
+                    && res.stderr.contains(&file.display().to_string()),
+                "{dir:?}: {}",
+                res.stderr
+            );
+        }
+    }
+
+    // Repairing the worktree registration brings the main repository's policy rule back into force.
+    let real_moved = fs::canonicalize(&moved).unwrap();
+    fs::write(
+        main.join(".git/worktrees/fix/gitdir"),
+        format!("{}\n", real_moved.join(".git").display()),
+    )
+    .unwrap();
+    let repaired = hand(&sandbox, &moved);
+    assert_eq!(repaired.code, Some(1));
+    assert!(
+        repaired.stderr.contains("allowed there: nothing"),
+        "{}",
+        repaired.stderr
+    );
+}

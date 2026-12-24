@@ -11,7 +11,9 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::copy::{CopyOutcome, copy_one, destination_needed, is_safe_relative, source_size};
+use crate::copy::{
+    CopyOutcome, Targets, copy_one, destination_needed, is_safe_relative, source_size,
+};
 use crate::git::GitError;
 
 /// Most files copied into a worktree in one go.
@@ -68,17 +70,15 @@ pub fn populate(directory: &Path, git: Option<&Path>) -> Report {
 }
 
 fn populate_within(directory: &Path, git: Option<&Path>, patience: Duration) -> Report {
-    let Some((worktree, main)) = ork_sessions::linked_worktree(directory) else {
+    let Some(linked) = ork_sessions::linked_worktree(directory) else {
         return Report::default();
     };
+    let (main, worktree) = (&linked.main, &linked.worktree);
     let mut report = Report::default();
-    let env_candidates = match root_env_files(&main) {
+    let env_candidates = match root_env_files(main) {
         Ok(files) => files,
         Err(error) => {
-            report.failed.push(Failure {
-                path: ".".to_owned(),
-                reason: error.to_string(),
-            });
+            report.failed.push(fail(".", &error));
             return report;
         }
     };
@@ -89,30 +89,70 @@ fn populate_within(directory: &Path, git: Option<&Path>, patience: Duration) -> 
     }
 
     let deadline = Instant::now() + patience;
-    let selected_envs = match git::filter_ignored(git, &main, &env_candidates, deadline) {
+    let selected_envs = match git::filter_ignored(git, main, &env_candidates, deadline) {
         Ok(ignored) => ignored,
         Err(error) => {
             report.left_out = Some(into_left_out(error));
-            env_candidates
+            return report;
         }
     };
-    let include_candidates = if has_include && report.left_out.is_none() {
-        match git::included(git, &main, deadline) {
+    let include_candidates = if has_include {
+        match git::included(git, main, deadline) {
             Ok(paths) => without_duplicates(paths, &selected_envs),
+            Err(GitError::TooMany) => {
+                report.left_out = Some(LeftOut::TooManyFiles { limit: MAX_FILES });
+                Vec::new()
+            }
             Err(error) => {
                 report.left_out = Some(into_left_out(error));
-                Vec::new()
+                return report;
             }
         }
     } else {
         Vec::new()
     };
 
-    let env_plan = plan(&main, &worktree, selected_envs, &mut report.failed);
-    let include_plan = plan(&main, &worktree, include_candidates, &mut report.failed);
+    let mut env_plan = plan(main, worktree, selected_envs, &mut report.failed);
+    let mut include_plan = plan(main, worktree, include_candidates, &mut report.failed);
+    if let Err(error) =
+        filter_for_worktree(git, worktree, &mut env_plan, &mut include_plan, deadline)
+    {
+        report.left_out = Some(into_left_out(error));
+        return report;
+    }
     let chosen = apply_limits(env_plan, include_plan, &mut report.left_out);
-    execute(&main, &worktree, chosen, &mut report);
+    execute(
+        &Targets {
+            main,
+            worktree,
+            git_dir: &linked.git_dir,
+        },
+        chosen,
+        &mut report,
+    );
     report
+}
+
+fn filter_for_worktree(
+    git: Option<&Path>,
+    worktree: &Path,
+    env_plan: &mut Vec<(String, u64)>,
+    include_plan: &mut Vec<(String, u64)>,
+    deadline: Instant,
+) -> Result<(), GitError> {
+    let paths: Vec<_> = env_plan
+        .iter()
+        .chain(&*include_plan)
+        .map(|(p, _)| p.clone())
+        .collect();
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let ignored = git::filter_ignored(git, worktree, &paths, deadline)?;
+    let allowed: BTreeSet<_> = ignored.iter().map(String::as_str).collect();
+    env_plan.retain(|(p, _)| allowed.contains(p.as_str()));
+    include_plan.retain(|(p, _)| allowed.contains(p.as_str()));
+    Ok(())
 }
 
 fn root_env_files(main: &Path) -> std::io::Result<Vec<String>> {
@@ -155,20 +195,14 @@ fn plan(
             Ok(Some(size)) => size,
             Ok(None) => continue,
             Err(error) => {
-                failed.push(Failure {
-                    path,
-                    reason: error.to_string(),
-                });
+                failed.push(fail(path, &error));
                 continue;
             }
         };
         match destination_needed(worktree, &path) {
             Ok(true) => planned.push((path, size)),
             Ok(false) => {}
-            Err(error) => failed.push(Failure {
-                path,
-                reason: error.to_string(),
-            }),
+            Err(error) => failed.push(fail(path, &error)),
         }
     }
     planned
@@ -228,11 +262,11 @@ fn total_bytes(plan: &[(String, u64)]) -> u64 {
         .fold(0_u64, |sum, (_, size)| sum.saturating_add(*size))
 }
 
-fn execute(main: &Path, worktree: &Path, paths: Vec<String>, report: &mut Report) {
+fn execute(targets: &Targets<'_>, paths: Vec<String>, report: &mut Report) {
     let mut bytes: u64 = 0;
     for path in paths {
         let remaining = MAX_BYTES.saturating_sub(bytes);
-        match copy_one(main, worktree, &path, remaining) {
+        match copy_one(targets, &path, remaining) {
             Ok(CopyOutcome::Copied(written)) => {
                 bytes = bytes.saturating_add(written);
                 report.copied.push(path);
@@ -243,13 +277,17 @@ fn execute(main: &Path, worktree: &Path, paths: Vec<String>, report: &mut Report
                     .left_out
                     .get_or_insert(LeftOut::TooLarge { limit: MAX_BYTES });
             }
-            Err(error) => report.failed.push(Failure {
-                path,
-                reason: error.to_string(),
-            }),
+            Err(error) => report.failed.push(fail(path, &error)),
         }
     }
     report.copied.sort();
+}
+
+fn fail(path: impl Into<String>, error: &std::io::Error) -> Failure {
+    Failure {
+        path: path.into(),
+        reason: error.to_string(),
+    }
 }
 
 fn into_left_out(error: GitError) -> LeftOut {
