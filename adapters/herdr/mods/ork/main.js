@@ -395,10 +395,6 @@ export default class OrkMod extends View {
   }
 
   followRun(row) {
-    if (row?.machine || row?.terminal?.includes("/")) {
-      this.focusSession(row.terminal);
-      return;
-    }
     const fallbackFolder = this.activeSpace()?.folder || "";
     if (!followWorkerRun(this, { runFn: run, homeDir: home() }, row, fallbackFolder)) {
       this.setBanner("Run number unavailable", "blocked");

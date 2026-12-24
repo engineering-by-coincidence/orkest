@@ -104,16 +104,12 @@ export function renderAgentInspector(view, t, row) {
               ),
               div().w(1).h(12).bg(t.border),
             ]),
-          ).when(row.runId != null, (el) =>
+          ).when(row.runId != null && !row.terminal, (el) =>
             el.child(
               compactActionBtn("act-follow", "FOLLOW", (_ev, cx) => {
                 view.followRun(row);
                 cx.notify();
-              }).tooltip(
-                isRemoteRun
-                  ? "Open remote worker terminal"
-                  : `Watch run ${row.runId} in a terminal`,
-              ),
+              }).tooltip(`Watch run ${row.runId} in a terminal`),
             ),
           ).when(canMessage, (el) =>
             el.child(
@@ -219,23 +215,26 @@ export function renderAgentInspector(view, t, row) {
           )
           .when(!isRemote && !isLocalRun && Boolean(row.terminal && (row.session || row.name)), (line) =>
             line.child(
-              Toggle.new("mail-only").pressed(view.mailOnly).tab_stop(true).cursor_pointer()
-                .flex().w_full().h(20).px(2).items_center().justify_start().gap(6)
-                .rounded(tk.radius.md).text_color(view.mailOnly ? t.accent : t.muted)
-                .text_size(ar.badgeSize)
+              div().w_full().h(20).flex_none()
                 .tooltip(useMail ? "Sends via mail only (may wake the agent)." : delivery)
-                .focus((style) => style.border_1().border_color(t.accent))
-                .hover((style) => style.bg(t.hover).text_color(t.foreground))
-                .on_change((next, cx) => {
-                  view.mailOnly = next;
-                  cx.notify();
-                }).accessibility_label("Mail only").child(
-                  div().size(12).flex_none().rounded(tk.radius.md).border_1()
-                    .border_color(view.mailOnly ? t.accent : p.switchBorder)
-                    .bg(view.mailOnly ? `${t.accent}22` : p.lcdBg).flex().items_center()
-                    .justify_center().text_size(8.5).font_bold().text_color(t.accent)
-                    .child(view.mailOnly ? "✓" : ""),
-                ).child(etched(div().font_semibold().child("MAIL ONLY"))),
+                .child(
+                  Toggle.new("mail-only").pressed(view.mailOnly).tab_stop(true).cursor_pointer()
+                    .flex().w_full().h(20).px(2).items_center().justify_start().gap(6)
+                    .rounded(tk.radius.md).text_color(view.mailOnly ? t.accent : t.muted)
+                    .text_size(ar.badgeSize)
+                    .focus((style) => style.border_1().border_color(t.accent))
+                    .hover((style) => style.bg(t.hover).text_color(t.foreground))
+                    .on_change((next, cx) => {
+                      view.mailOnly = next;
+                      cx.notify();
+                    }).accessibility_label("Mail only").child(
+                      div().size(12).flex_none().rounded(tk.radius.md).border_1()
+                        .border_color(view.mailOnly ? t.accent : p.switchBorder)
+                        .bg(view.mailOnly ? `${t.accent}22` : p.lcdBg).flex().items_center()
+                        .justify_center().text_size(8.5).font_bold().text_color(t.accent)
+                        .child(view.mailOnly ? "✓" : ""),
+                    ).child(etched(div().font_semibold().child("MAIL ONLY"))),
+                ),
             ),
           ),
       ),

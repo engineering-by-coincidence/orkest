@@ -47,7 +47,7 @@ import {
   QUOTA_TTL_MS,
   walletReadingFor,
 } from "./shared/controller.js";
-import { cleanText, isRemoteTerminal } from "./shared/identity.js";
+import { cleanText } from "./shared/identity.js";
 import {
   agentDirectory,
   destination,
@@ -266,10 +266,6 @@ export default class OrkAmpMod extends View {
   }
 
   followRun(row) {
-    if (isRemoteTerminal(row)) {
-      this.focusSession(row.terminal);
-      return;
-    }
     const fallbackFolder = this.activeSpace()?.folder || "";
     if (!followWorkerRun(this, { runFn: run, homeDir: home() }, row, fallbackFolder)) {
       this.setBanner("Run number unavailable", "blocked");

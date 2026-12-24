@@ -194,11 +194,12 @@ export function renderAmpDeskPanel(view, t) {
       ),
     ).child(
       view.bannerText
-        ? h_flex().w_full().items_center().justify_between().px(GUTTER).py("5px").bg(t.raised)
-            .border_b_1().border_color(t.border).child(
-              div().text_size(TYPE.meta)
-                .text_color(view.bannerLevel === "blocked" ? t.blocked : t.muted).truncate()
-                .child(view.bannerText),
+        ? h_flex().w_full().items_center().justify_between().gap(6).px(GUTTER).py("5px")
+            .bg(t.raised).border_b_1().border_color(t.border).child(
+              div().flex_1().min_w(0).max_h(48).overflow_hidden().whitespace_normal()
+                .line_height("16px").text_size(TYPE.meta)
+                .text_color(view.bannerLevel === "blocked" ? t.blocked : t.muted)
+                .tooltip(view.bannerText).child(view.bannerText),
             ).child(
               iconButton(
                 "banner-dismiss",
@@ -209,7 +210,7 @@ export function renderAmpDeskPanel(view, t) {
                   view.bannerText = "";
                   dismissCx.notify();
                 },
-              ),
+              ).self_start(),
             )
         : div(),
     ).child(

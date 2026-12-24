@@ -272,21 +272,16 @@ describe("installed ork-amp panel, floating desk, quota monitor, and usage-dock 
     assert.match(inboxText, /2 SUB/u);
     assert.match(inboxText, /USAGE/u);
 
-    // Remote `ork.run` terminal stays isolated from local runs: FOLLOW focuses remote terminal, Steer/Message omitted.
+    // Remote `ork.run` terminal stays isolated from local runs: Open/Peek shown, FOLLOW/Steer/Message omitted.
     const inbox = panel.inbox();
     const remoteRow = inbox.rows.find((r) => r.terminal === "remote-box/t9");
     assert.ok(remoteRow);
     panel.selectAgent(remoteRow);
     const remoteInspectorText = collectElementTexts(panel.render(cx)).join(" | ");
-    assert.match(remoteInspectorText, /FOLLOW/u);
+    assert.match(remoteInspectorText, /Open/u);
+    assert.doesNotMatch(remoteInspectorText, /FOLLOW/u);
     assert.doesNotMatch(remoteInspectorText, /Steer/u);
     assert.doesNotMatch(remoteInspectorText, /Message/u);
-    panel.followRun(remoteRow);
-    assert.deepEqual(getHerdrCalls().run.at(-1), {
-      name: "agent.focus",
-      args: { terminal: "remote-box/t9" },
-    });
-    assert.ok(!getHerdrCalls().run.some((c) => c.name === "terminal.open"));
 
     // Local busy session delivers via `ork mail send --to <id> <text>`.
     const localRow = inbox.visible.find((r) => r.shortName === "phobos");

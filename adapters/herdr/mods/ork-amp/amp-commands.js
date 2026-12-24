@@ -1,6 +1,6 @@
 // Messaging, worker steer, direct harness launch, command routing, and keyboard navigation for `ork-amp`.
 
-import { closeOverlay, exec, hc, home, run, shared, spaces } from "herdr";
+import { closeOverlay, exec, hc, home, run, shared, spaces, terminals } from "herdr";
 
 import { isAmpUsageOpen } from "./amp-actions.js";
 import { AMP_USAGE_DOCK_KEY, AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palette.js";
@@ -21,7 +21,7 @@ export function sendAmpAgentMessage(view, cx) {
     try {
       const res = await deliverAgentMessage(
         view,
-        { hcFn: hc, execFn: exec, homeDir: home() },
+        { hcFn: hc, execFn: exec, homeDir: home(), terminalsFn: terminals },
         row,
         text,
         { mailOnly: view.mailOnly },

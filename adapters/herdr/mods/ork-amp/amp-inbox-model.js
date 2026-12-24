@@ -18,14 +18,14 @@ function synthesizeNativeSubRows(parentRow, nativeSubs) {
     const rawSt = sub?.status || "working";
     const status =
       rawSt === "stopped" ? "idle" : rawSt === "unknown" ? "working" : rawSt;
-    const shortName = sub?.name || sub?.kind || sub?.id || `sub-${idx + 1}`;
+    const shortName = sub?.name || sub?.kind || "sub-agent";
     const subId = `${parentRow.id}:sub:${sub?.id || idx}`;
     return {
       id: subId,
       key: subId,
       kind: "subagent",
       shortName,
-      fullName: sub?.name || sub?.id || shortName,
+      fullName: sub?.name || shortName,
       harness: parentRow.harness,
       icon: parentRow.icon,
       iconTint: parentRow.iconTint,
