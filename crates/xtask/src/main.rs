@@ -9,7 +9,6 @@ mod gate;
 mod hooks;
 mod install;
 mod install_report;
-mod previous;
 mod process;
 mod structure;
 
