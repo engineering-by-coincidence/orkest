@@ -11,6 +11,7 @@ cargo xtask check --full   # the same plus the dependency audit (needs cargo-den
 cargo xtask test           # every test, two at a time; the pre-push hook runs this
 cargo xtask bless          # accept changed snapshots, after reading the diff
 cargo xtask fix            # apply formatting and lint fixes
+cargo xtask install        # build ork, install it into ~/.local/bin and set up the machine
 ```
 
 `check`, `test` and `cargo xtask setup` point git at `.githooks`.
@@ -21,7 +22,7 @@ cargo xtask fix            # apply formatting and lint fixes
 | -------------- | ---------------------------------------------------------------------------------------- |
 | `crates/ork`   | The binary: arguments, one module per command, output. No logic of its own.              |
 | `crates/ork-*` | Libraries, one concern each. They never read the environment and never print.            |
-| `crates/xtask` | The gate, the test runner and the git hooks. Standard library only. Never shipped.       |
+| `crates/xtask` | The gate, the test runner, the installer and the git hooks. Standard library only. Never shipped. |
 | `adapters/`    | Files a host application loads in its own language. The only place for non-Rust code.    |
 | `docs/`        | Reference a reader needs. No plans and no status reports.                                |
 
@@ -55,7 +56,9 @@ one is a commit of its own that says why.
 - **One owner for each kind of state.** Everything `ork` stores lives under the home that
   `ork-home` resolves, and only one crate opens each store. Other code asks that crate.
 - **No compatibility code.** There is no earlier version to migrate from. Do not add fallbacks,
-  aliases or format converters for one.
+  aliases or format converters for one. The one exception is `crates/xtask/src/previous`, which
+  takes the previous tool off a machine during `cargo xtask install` and goes once the last machine
+  has switched.
 - **A dependency is a decision.** Before adding one, check its latest stable version and its
   licence, declare it once in `[workspace.dependencies]`, and make `cargo xtask check --full` pass.
   Allowing a new licence in `deny.toml` is a separate decision.

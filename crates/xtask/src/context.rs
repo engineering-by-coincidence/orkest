@@ -13,6 +13,8 @@ pub(crate) struct Context {
     pub(crate) ci: bool,
     /// The user's home directory, for paths in git configuration that start with a tilde.
     pub(crate) user_home: Option<PathBuf>,
+    /// The `PATH` variable, for checking whether `~/.local/bin` is reachable.
+    pub(crate) path: OsString,
     /// Inherited `GIT_*` variable names, captured so git hooks can scrub them when starting cargo.
     pub(crate) git_variables: Vec<OsString>,
     /// Variable names removed when starting cargo.
@@ -39,6 +41,7 @@ impl Context {
             cargo: std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")),
             ci: std::env::var_os("CI").is_some_and(|value| value == "true"),
             user_home: std::env::home_dir(),
+            path: std::env::var_os("PATH").unwrap_or_default(),
             git_variables,
             cargo_without: Vec::new(),
         }
