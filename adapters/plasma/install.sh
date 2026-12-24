@@ -43,8 +43,25 @@ while [ "$#" -gt 0 ]; do
 done
 
 target="${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids/ork.quota"
+widget_id="ork.quota"
+
+has_widget_id() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    tr '\n\r\t' '   ' < "$1" | grep -q "\"Id\" *: *\"$widget_id\""
+}
+
+check_target() {
+    [ ! -L "$target" ] || die "$target is a symbolic link; leaving it alone"
+    if [ -e "$target" ]; then
+        if [ ! -d "$target" ] || ! has_widget_id "$target/metadata.json"; then
+            die "$target does not have widget id $widget_id; leaving it alone"
+        fi
+    fi
+}
+
+check_target
 if [ "$mode" = "remove" ]; then
-    if [ -e "$target" ] || [ -L "$target" ]; then
+    if [ -e "$target" ]; then
         rm -rf "$target"
         echo "removed $target"
     fi
@@ -108,10 +125,21 @@ if is_current; then
     exit 0
 fi
 
-mkdir -p "$(dirname "$target")"
-stage="$(mktemp -d "$(dirname "$target")/.ork.quota.XXXXXX")"
+parent="$(dirname "$target")"
+mkdir -p "$parent"
+stage="$(mktemp -d "$parent/.ork.quota.new.XXXXXX")"
+old="$parent/.ork.quota.old.$$"
+rm -rf "$old"
 cleanup_stage() {
-    rm -rf "$stage"
+    if [ ! -e "$target" ] && [ -d "$old" ]; then
+        mv "$old" "$target" 2>/dev/null || true
+    fi
+    if [ -n "$stage" ] && [ -d "$stage" ]; then
+        rm -rf "$stage"
+    fi
+    if [ -e "$target" ] && [ -d "$old" ]; then
+        rm -rf "$old"
+    fi
 }
 trap cleanup_stage EXIT INT TERM
 
@@ -121,7 +149,11 @@ cp "$here/contents/ui/panel.js" "$stage/contents/ui/panel.js"
 cp "$here/contents/ui/quota.js" "$stage/contents/ui/quota.js"
 render_qml > "$stage/contents/ui/main.qml"
 chmod -R u+rwX,go+rX "$stage"
-rm -rf "$target"
+if [ -e "$target" ]; then
+    mv "$target" "$old"
+fi
 mv "$stage" "$target"
+stage=""
+rm -rf "$old"
 trap - EXIT INT TERM
 echo "installed $target (ork: $ork_path)"

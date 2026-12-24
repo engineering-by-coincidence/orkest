@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::configs::setup_target_files;
 use super::copies::Tracker;
 use super::move_away::{claude_homes, codex_homes};
+use crate::install::Machine;
 
 const FIXED_WORDS: [&str; 6] = [
     "run_agent.py", "peer-mailbox", "ork-fast", "orkest.sh", "mailbox_daemon.py", "observe.mjs",
@@ -47,7 +48,19 @@ pub(super) fn collect_notes(tracker: &Tracker<'_>, ork_existed_before: bool) -> 
                 .to_owned(),
         );
     }
-    if is_switch_or_fresh && !codex_homes(home).is_empty() {
+    if tracker.flags.zshrc_replaced {
+        notes.push(
+            "Open new terminals: a shell that is open still has the previous start functions, which fail now."
+                .to_owned(),
+        );
+    }
+    let has_codex = !codex_homes(home).is_empty()
+        || tracker
+            .machine
+            .codex_home
+            .as_ref()
+            .is_some_and(|cx| cx.is_dir());
+    if is_switch_or_fresh && has_codex {
         notes.push("In Codex, trust the hooks under /hooks.".to_owned());
     }
     if is_switch_or_fresh {
@@ -113,16 +126,15 @@ fn leftover_data_dirs(home: &Path) -> Vec<String> {
 }
 
 fn files_naming_previous_commands(tracker: &Tracker<'_>) -> Vec<String> {
-    let setup_canons: BTreeSet<PathBuf> =
-        if tracker.machine.is_check && !tracker.flags.setup_skipped {
-            setup_target_files(&tracker.machine.home)
-                .into_iter()
-                .filter_map(|p| fs::canonicalize(p).ok())
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-    let candidates = candidate_files(&tracker.machine.home);
+    let setup_canons: BTreeSet<PathBuf> = if tracker.machine.is_check {
+        setup_target_files(tracker.machine)
+            .into_iter()
+            .filter_map(|p| fs::canonicalize(p).ok())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let candidates = candidate_files(tracker.machine);
     let mut seen_canon = BTreeSet::new();
     let mut findings = Vec::new();
     for path in candidates {
@@ -152,10 +164,23 @@ fn files_naming_previous_commands(tracker: &Tracker<'_>) -> Vec<String> {
     findings
 }
 
-fn candidate_files(home: &Path) -> Vec<PathBuf> {
+fn candidate_files(machine: &Machine<'_>) -> Vec<PathBuf> {
+    let home = &machine.home;
     let mut list: Vec<PathBuf> = SHELL_STARTUPS.iter().map(|r| home.join(r)).collect();
-    let claude = claude_homes(home);
-    let codex = codex_homes(home);
+    let mut claude = claude_homes(home);
+    if let Some(ch) = &machine.claude_home
+        && ch.is_dir()
+        && !claude.contains(ch)
+    {
+        claude.push(ch.clone());
+    }
+    let mut codex = codex_homes(home);
+    if let Some(cx) = &machine.codex_home
+        && cx.is_dir()
+        && !codex.contains(cx)
+    {
+        codex.push(cx.clone());
+    }
     for ch in &claude {
         list.push(ch.join("CLAUDE.md"));
     }

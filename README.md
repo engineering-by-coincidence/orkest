@@ -60,10 +60,10 @@ To update, run `git pull && cargo xtask install`.
 
 `cargo xtask install` builds `ork`, installs it at `~/.local/bin/ork`, runs `ork setup`, updates the
 Herdr Desktop plugin when `~/.config/herdr-app` is present, and installs the desktop quota display when
-`--desktop` is passed or one was already installed. If the previous tool is on the machine, it takes that
-out in the same go and saves copies under `~/.local/state/ork-install/`. To remove `ork`, run
-`ork setup --remove`, pass `--remove` to any installed adapter's `install.sh`, and delete
-`~/.local/bin/ork`.
+`--desktop` is passed or one was already installed. Existing files that `ork setup` may rewrite are copied
+to `~/.local/state/ork-install/` before anything changes, and if the previous tool is on the machine, it
+takes that out in the same go with copies there too. To remove `ork`, run `ork setup --remove`, pass
+`--remove` to any installed adapter's `install.sh`, and delete `~/.local/bin/ork`.
 
 `ork setup` covers `~/.claude` and every `~/.claude-*` that Claude Code has used, `~/.codex` and
 `~/.gemini/config`. When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a home elsewhere, each of them

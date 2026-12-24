@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::copies::Tracker;
 use super::leftovers::found_command_words;
@@ -43,6 +44,8 @@ pub(super) fn base_machine<'a>(area: &TempArea, home: &Path, exec: ExecFn<'a>) -
     }
     Machine {
         home: home.to_path_buf(),
+        claude_home: None,
+        codex_home: None,
         path: OsString::from(home.join(".local/bin")),
         cargo: "cargo".to_owned(),
         target_dir,
@@ -51,6 +54,8 @@ pub(super) fn base_machine<'a>(area: &TempArea, home: &Path, exec: ExecFn<'a>) -
         copies: home.join(".local/state/ork-install/2026-12-24T00-00-00Z"),
         is_check: false,
         desktop: false,
+        stop_timeout: Duration::from_millis(20),
+        stop_poll: Duration::from_millis(2),
         exec,
     }
 }
@@ -259,6 +264,9 @@ fn symlinks_including_directory_symlinks_resolve_inside_home_and_refuse_outside_
     let exec = |_: RunMode, _: &str, args: &[&str]| -> Result<String, String> {
         if args == ["--version"] {
             return Ok("ork 0.1.0\n".to_owned());
+        }
+        if args == ["setup", "--check"] {
+            return Err("outdated".to_owned());
         }
         Ok(String::new())
     };

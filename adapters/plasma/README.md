@@ -13,7 +13,8 @@ sh adapters/plasma/install.sh --check                # print what would change
 ```
 
 Add **Ork Quota** from **Add Widgets** in Plasma 6. Re-run `install.sh` after updating `ork` or
-this repository.
+this repository; updates stage the new directory beside the existing one and swap them, and both
+install and `--remove` refuse symbolic links or another widget's directory.
 
 ## Remove
 

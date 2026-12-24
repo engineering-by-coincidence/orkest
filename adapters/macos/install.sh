@@ -55,22 +55,48 @@ info_plist="$app/Contents/Info.plist"
 domain="gui/$(id -u)"
 service="$domain/$label"
 
-if [ "$mode" = "remove" ]; then
-    if [ -e "$app" ] && ! grep -q "<string>$label</string>" "$info_plist" 2>/dev/null; then
-        die "$app is not the app that this script builds; it stays"
+plist_has() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    tr '\n\r\t' '   ' < "$1" | grep -q "<key>$2</key> *<string>$3</string>"
+}
+
+check_app() {
+    [ ! -L "$app" ] || die "$app is a symbolic link; leaving it alone"
+    if [ -e "$app" ]; then
+        if [ ! -d "$app" ] || [ -L "$app/Contents" ] || [ -L "$app/Contents/MacOS" ] \
+            || [ -L "$binary" ] || ! plist_has "$info_plist" CFBundleIdentifier "$label"; then
+            die "$app does not have bundle identifier $label; leaving it alone"
+        fi
     fi
-    if command -v launchctl >/dev/null 2>&1; then
+}
+
+check_plist() {
+    [ ! -L "$plist" ] || die "$plist is a symbolic link; leaving it alone"
+    if [ -e "$plist" ] && ! plist_has "$plist" Label "$label"; then
+        die "$plist does not have label $label; leaving it alone"
+    fi
+}
+
+if [ "$mode" = "remove" ]; then
+    check_app
+    check_plist
+    if { [ -e "$plist" ] || [ -e "$app" ]; } && command -v launchctl >/dev/null 2>&1; then
         launchctl bootout "$service" >/dev/null 2>&1 || true
     fi
-    if [ -e "$plist" ] || [ -L "$plist" ]; then
+    if [ -e "$plist" ]; then
         rm -f "$plist"
         echo "removed $plist"
     fi
-    if [ -e "$app" ] || [ -L "$app" ]; then
+    if [ -e "$app" ]; then
         rm -rf "$app"
         echo "removed $app"
     fi
     exit 0
+fi
+
+check_app
+if [ "$login" = 1 ]; then
+    check_plist
 fi
 
 resolve_ork() {

@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::time::Duration;
 
 use super::tests_copies::TempArea;
 use crate::install::{Machine, RunMode, run};
@@ -44,6 +45,8 @@ fn lookalikes_for_every_row_stay_completely_untouched() {
     };
     let machine = Machine {
         home: home.clone(),
+        claude_home: None,
+        codex_home: None,
         path: OsString::from(home.join(".local/bin")),
         cargo: "cargo".to_owned(),
         target_dir,
@@ -52,6 +55,8 @@ fn lookalikes_for_every_row_stay_completely_untouched() {
         copies: home.join(".local/state/ork-install/2026-12-24T01-00-00Z"),
         is_check: false,
         desktop: false,
+        stop_timeout: Duration::from_millis(20),
+        stop_poll: Duration::from_millis(2),
         exec: &exec,
     };
 
@@ -237,6 +242,8 @@ fn clean_home_without_previous_tool_and_failed_herdr_unlink_reminder() {
     };
     let machine = Machine {
         home: home.clone(),
+        claude_home: None,
+        codex_home: None,
         path: OsString::from(home.join(".local/bin")),
         cargo: "cargo".to_owned(),
         target_dir,
@@ -245,6 +252,8 @@ fn clean_home_without_previous_tool_and_failed_herdr_unlink_reminder() {
         copies: home.join(".local/state/ork-install/2026-12-24T02-00-00Z"),
         is_check: false,
         desktop: false,
+        stop_timeout: Duration::from_millis(20),
+        stop_poll: Duration::from_millis(2),
         exec: &exec,
     };
 
@@ -316,6 +325,8 @@ fn covers_script_ork_dangling_skill_link_existing_quota_app_and_policy_suppressi
     let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
     let machine = Machine {
         home: home.clone(),
+        claude_home: None,
+        codex_home: None,
         path: OsString::from(home.join(".local/bin")),
         cargo: "cargo".to_owned(),
         target_dir,
@@ -324,11 +335,18 @@ fn covers_script_ork_dangling_skill_link_existing_quota_app_and_policy_suppressi
         copies: home.join(".local/state/ork-install/2026-12-24T03-00-00Z"),
         is_check: false,
         desktop: false,
+        stop_timeout: Duration::from_millis(20),
+        stop_poll: Duration::from_millis(2),
         exec: &exec,
     };
 
     let rep = run(&machine);
     assert!(rep.ok, "{:?}", rep.problems);
+    assert!(
+        rep.rollback_removes.is_empty(),
+        "{:?}",
+        rep.rollback_removes
+    );
     for expected in [
         "move     ~/.local/bin/ork",
         "move     ~/.claude/skills/side",

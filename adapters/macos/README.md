@@ -17,7 +17,8 @@ sh adapters/macos/install.sh --check                # print what would change
 ```
 
 Re-run the same command to update; unchanged sources keep the existing binary so macOS privacy
-permissions are preserved.
+permissions are preserved. Both install and `--remove` stop without changing anything if the app or
+LaunchAgent path is a symbolic link or carries another identifier.
 
 ## Remove
 

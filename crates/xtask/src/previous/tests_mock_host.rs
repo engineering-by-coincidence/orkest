@@ -1,7 +1,8 @@
-//! Simulated `ork setup`, `herdr plugin unlink`, `ork update disable` and adapter scripts for
-//! end-to-end made-up home tests.
+//! Simulated `ork setup`, `herdr plugin unlink`, `ork update disable`, `launchctl` and adapter
+//! scripts for end-to-end made-up home tests.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -10,13 +11,25 @@ use crate::install::RunMode;
 
 pub(super) struct MockHost {
     daemon_alive: Cell<bool>,
+    setup_installed: Cell<bool>,
+    loaded_agents: RefCell<BTreeSet<String>>,
     pub(super) calls: RefCell<Vec<String>>,
 }
 
 impl MockHost {
     pub(super) fn new() -> Self {
+        let loaded = [
+            "gui/501/dev.loftshed.agent-mailbox",
+            "gui/501/local.monitor.observer",
+            "gui/501/local.monitor.bar",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
         Self {
             daemon_alive: Cell::new(true),
+            setup_installed: Cell::new(false),
+            loaded_agents: RefCell::new(loaded),
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -38,6 +51,23 @@ impl MockHost {
         if prog == "id" && args == ["-u"] {
             return Ok("501\n".to_owned());
         }
+        if prog == "launchctl" {
+            return match args {
+                ["bootout", target] => self
+                    .loaded_agents
+                    .borrow_mut()
+                    .remove(*target)
+                    .then(String::new)
+                    .ok_or_else(|| "not loaded".to_owned()),
+                ["print", target] => self
+                    .loaded_agents
+                    .borrow()
+                    .contains(*target)
+                    .then(|| "loaded\n".to_owned())
+                    .ok_or_else(|| "not found".to_owned()),
+                _ => Ok(String::new()),
+            };
+        }
         if args == ["update", "disable", "--quiet"] {
             write_mode(
                 home,
@@ -56,12 +86,21 @@ impl MockHost {
             );
             return Ok(String::new());
         }
+        if args == ["setup", "--check"] {
+            return self
+                .setup_installed
+                .get()
+                .then(String::new)
+                .ok_or_else(|| "not installed".to_owned());
+        }
         if args == ["setup"] {
             simulate_ork_setup(home, true);
+            self.setup_installed.set(true);
             return Ok(String::new());
         }
         if args == ["setup", "--remove"] {
             simulate_ork_setup(home, false);
+            self.setup_installed.set(false);
             return Ok(String::new());
         }
         if prog == "sh" {
@@ -152,13 +191,13 @@ fn simulate_adapter_script(home: &Path, is_mac: bool, args: &[&str]) {
             write_mode(
                 home,
                 "Applications/Ork Quota.app/Contents/Info.plist",
-                "<plist/>",
+                "<plist><dict><key>CFBundleIdentifier</key><string>ork.quota-bar</string></dict></plist>",
                 0o644,
             );
             write_mode(
                 home,
                 "Library/LaunchAgents/ork.quota-bar.plist",
-                "<plist/>",
+                "<plist><dict><key>Label</key><string>ork.quota-bar</string></dict></plist>",
                 0o644,
             );
         }
@@ -169,7 +208,7 @@ fn simulate_adapter_script(home: &Path, is_mac: bool, args: &[&str]) {
             write_mode(
                 home,
                 ".local/share/plasma/plasmoids/ork.quota/metadata.json",
-                "{}",
+                "{\"KPlugin\": {\"Id\": \"ork.quota\"}}",
                 0o644,
             );
         }

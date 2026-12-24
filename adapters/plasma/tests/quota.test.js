@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -192,9 +192,44 @@ test("plasma install.sh handles --check, --ork, idempotent update and --remove",
         assert.match(run(["--check", "--ork", fakeOrk]), /up to date/);
         assert.match(run(["--ork", fakeOrk]), /unchanged/);
 
+        // Updating swaps the new directory beside the old one, leaving no staging directories.
+        const secondOrk = path.join(dir, "ork2");
+        fs.writeFileSync(secondOrk, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        fs.writeFileSync(path.join(target, "stale.txt"), "from-previous-install");
+        assert.match(run(["--ork", secondOrk]), /installed/);
+        assert.equal(fs.existsSync(path.join(target, "stale.txt")), false);
+        assert.match(fs.readFileSync(path.join(target, "contents", "ui", "main.qml"), "utf8"), new RegExp(secondOrk));
+        const entries = fs.readdirSync(path.dirname(target));
+        assert.deepEqual(entries.sort(), ["ork.quota", "other.widget"]);
+
         assert.match(run(["--remove"]), /removed/);
         assert.equal(fs.existsSync(target), false);
         assert.equal(fs.existsSync(sibling), true);
+
+        // Refuses symlinks and foreign widget directories across install, --check and --remove.
+        const runRaw = (args) => spawnSync("sh", [script, ...args], {
+            env: { ...process.env, HOME: dir, XDG_DATA_HOME: xdg },
+            encoding: "utf8"
+        });
+        fs.writeFileSync(path.join(sibling, "keep.txt"), "safe");
+        fs.symlinkSync(sibling, target);
+        for (const args of [["--ork", fakeOrk], ["--check", "--ork", fakeOrk], ["--remove"]]) {
+            const res = runRaw(args);
+            assert.notEqual(res.status, 0);
+            assert.match(res.stderr, /symbolic link/);
+            assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
+            assert.equal(fs.existsSync(path.join(sibling, "keep.txt")), true);
+        }
+        fs.unlinkSync(target);
+
+        fs.mkdirSync(target, { recursive: true });
+        fs.writeFileSync(path.join(target, "metadata.json"), JSON.stringify({ KPlugin: { Id: "other.widget" } }));
+        for (const args of [["--ork", fakeOrk], ["--check", "--ork", fakeOrk], ["--remove"]]) {
+            const res = runRaw(args);
+            assert.notEqual(res.status, 0);
+            assert.match(res.stderr, /widget id/);
+            assert.equal(JSON.parse(fs.readFileSync(path.join(target, "metadata.json"), "utf8")).KPlugin.Id, "other.widget");
+        }
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }

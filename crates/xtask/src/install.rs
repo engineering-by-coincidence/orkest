@@ -6,10 +6,14 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process as sys_process;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::console::say;
 use crate::context::Context;
+#[cfg(test)]
+pub(crate) use crate::install_report::utc_timestamp;
+pub(crate) use crate::install_report::{Log, Report};
+use crate::install_report::{copies_tilde_path, copies_utc_time, unique_copies_dir};
 use crate::{previous, process};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -29,6 +33,8 @@ pub(crate) type ExecFn<'a> = &'a dyn Fn(RunMode, &str, &[&str]) -> Result<String
 
 pub(crate) struct Machine<'a> {
     pub(crate) home: PathBuf,
+    pub(crate) claude_home: Option<PathBuf>,
+    pub(crate) codex_home: Option<PathBuf>,
     pub(crate) path: OsString,
     pub(crate) cargo: String,
     pub(crate) target_dir: PathBuf,
@@ -37,6 +43,8 @@ pub(crate) struct Machine<'a> {
     pub(crate) copies: PathBuf,
     pub(crate) is_check: bool,
     pub(crate) desktop: bool,
+    pub(crate) stop_timeout: Duration,
+    pub(crate) stop_poll: Duration,
     pub(crate) exec: ExecFn<'a>,
 }
 
@@ -51,78 +59,6 @@ impl Machine<'_> {
 
     pub(crate) fn run_quiet(&self, program: &str, arguments: &[&str]) -> Result<(), String> {
         (self.exec)(RunMode::Quiet, program, arguments).map(|_| ())
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Log {
-    pub(crate) lines: Vec<String>,
-    pub(crate) problems: Vec<String>,
-}
-
-impl Log {
-    pub(crate) fn action(&mut self, verb: &str, detail: &str) {
-        self.lines.push(format!("{verb:<8} {detail}"));
-    }
-
-    pub(crate) fn problem(&mut self, message: &str) {
-        if !self.problems.iter().any(|existing| existing == message) {
-            self.problems.push(message.to_owned());
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct Report {
-    pub(crate) ok: bool,
-    pub(crate) lines: Vec<String>,
-    pub(crate) problems: Vec<String>,
-    pub(crate) copies_tilde: Option<String>,
-    pub(crate) rollback_removes: Vec<String>,
-    pub(crate) left_for_you: Vec<String>,
-    pub(crate) is_check: bool,
-}
-
-impl Report {
-    fn fatal(message: impl Into<String>, is_check: bool) -> Self {
-        Self {
-            ok: false,
-            lines: Vec::new(),
-            problems: vec![message.into()],
-            copies_tilde: None,
-            rollback_removes: Vec::new(),
-            left_for_you: Vec::new(),
-            is_check,
-        }
-    }
-
-    pub(crate) fn render(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.is_check && (self.ok || !self.lines.is_empty()) {
-            out.push("Nothing was changed (--check).".to_owned());
-        }
-        out.extend(self.lines.iter().cloned());
-        out.extend(self.problems.iter().map(|p| format!("error: {p}")));
-        if let Some(copies) = &self.copies_tilde {
-            if !out.is_empty() {
-                out.push(String::new());
-            }
-            out.push(format!("Copies of what was changed: {copies}"));
-            out.push("To go back, run this here and then log in again:".to_owned());
-            out.push("  ork setup --remove".to_owned());
-            out.push(format!("  cp -pPR {copies}/home/. ~/"));
-            for script in &self.rollback_removes {
-                out.push(format!("  sh {script} --remove"));
-            }
-        }
-        if !self.left_for_you.is_empty() {
-            if !out.is_empty() {
-                out.push(String::new());
-            }
-            out.push("Left for you:".to_owned());
-            out.extend(self.left_for_you.iter().map(|item| format!("- {item}")));
-        }
-        out
     }
 }
 
@@ -152,12 +88,16 @@ pub(crate) fn command(context: &Context, options: Options) -> bool {
     let machine = Machine {
         built_ork: target_dir.join("release/ork"),
         target_dir,
+        claude_home: context.claude_home.clone(),
+        codex_home: context.codex_home.clone(),
         path: context.path.clone(),
         cargo: cargo.clone(),
         is_mac: cfg!(target_os = "macos"),
         copies,
         is_check: options.is_check,
         desktop: options.desktop,
+        stop_timeout: Duration::from_secs(5),
+        stop_poll: Duration::from_millis(100),
         home,
         exec: &exec,
     };
@@ -218,8 +158,16 @@ pub(crate) fn run(machine: &Machine<'_>) -> Report {
         );
     }
 
-    let mut log = Log::default();
+    let setup_has_work = machine.is_check
+        || machine
+            .run_quiet(&machine.built_ork.to_string_lossy(), &["setup", "--check"])
+            .is_err();
     let mut migration = previous::begin(machine);
+    if setup_has_work && let Err(reason) = migration.backup_setup_targets() {
+        return Report::fatal(reason, machine.is_check);
+    }
+
+    let mut log = Log::default();
     if let Err(msg) = place_ork_first(machine, &mut migration, &mut log, existing, |from, to| {
         fs::rename(from, to)
     }) {
@@ -227,13 +175,10 @@ pub(crate) fn run(machine: &Machine<'_>) -> Report {
     }
 
     migration.take_out_before_setup(&mut log);
-    if migration.backup_before_setup(&mut log) {
-        if run_setup_step(machine, &mut log, &ork_bin) {
-            migration.stop_mail_service(&mut log);
-        }
-    } else {
-        log.problem("~/.local/bin/ork setup: not run, because a file could not be copied");
+    if run_setup_step(machine, &mut log, &ork_bin) {
+        migration.stop_mail_service(&mut log);
     }
+
     let mut rollback_removes = Vec::new();
     if install_herdr_step(machine, &mut log, &mut migration, &ork_bin) {
         rollback_removes.push("adapters/herdr/install.sh".to_owned());
@@ -244,24 +189,39 @@ pub(crate) fn run(machine: &Machine<'_>) -> Report {
         rollback_removes.push(script.to_owned());
     }
 
+    finish_report(machine, log, &migration, existing, rollback_removes)
+}
+
+fn finish_report(
+    machine: &Machine<'_>,
+    log: Log,
+    migration: &previous::Migration<'_>,
+    existing: ExistingOrk,
+    rollback_removes: Vec<String>,
+) -> Report {
+    let copies_tilde = copies_tilde_path(
+        &machine.home,
+        &machine.copies,
+        machine.is_check,
+        migration.copied_any(),
+    );
+    let copies_utc = copies_tilde
+        .as_ref()
+        .map(|_| copies_utc_time(&machine.copies));
+    let extra_rollback_copies = copies_tilde
+        .as_deref()
+        .map_or_default(|tilde| migration.extra_rollback_copies(tilde));
     Report {
         ok: log.problems.is_empty(),
         lines: log.lines,
         problems: log.problems,
-        copies_tilde: copies_tilde_path(machine, migration.copied_any()),
+        copies_tilde,
+        copies_utc,
+        extra_rollback_copies,
         rollback_removes,
         left_for_you: migration.left_for_you(existing == ExistingOrk::Ours),
         is_check: machine.is_check,
     }
-}
-
-fn copies_tilde_path(machine: &Machine<'_>, copied_any: bool) -> Option<String> {
-    (!machine.is_check && copied_any).then(|| {
-        machine.copies.strip_prefix(&machine.home).map_or_else(
-            |_| machine.copies.display().to_string(),
-            |rel| format!("~/{}", rel.display()),
-        )
-    })
 }
 
 fn classify_existing_ork(
@@ -302,6 +262,7 @@ pub(crate) fn place_ork_first(
     } else {
         Some(
             stage_new_binary(&bin_dir, &machine.built_ork)
+                .inspect_err(|_| migration.discard_pre_change_copies())
                 .map_err(|e| format!("~/.local/bin/ork: {e}"))?,
         )
     };
@@ -314,9 +275,10 @@ pub(crate) fn place_ork_first(
         }
     };
     let moved_prev = if existing == ExistingOrk::Previous {
-        migration
-            .prepare_ork_replacement()
-            .inspect_err(|_| cleanup(&staged))?
+        migration.prepare_ork_replacement().inspect_err(|_| {
+            cleanup(&staged);
+            migration.discard_pre_change_copies();
+        })?
     } else {
         None
     };
@@ -331,6 +293,7 @@ pub(crate) fn place_ork_first(
                 "~/.local/bin/ork: {err}; the previous one is at {where_prev}"
             ));
         }
+        migration.discard_pre_change_copies();
         return Err(format!("~/.local/bin/ork: {err}"));
     }
     if existing == ExistingOrk::Previous {
@@ -382,9 +345,11 @@ fn install_herdr_step(
     migration: &mut previous::Migration<'_>,
     ork_bin: &Path,
 ) -> bool {
-    if !machine.home.join(".config/herdr-app").is_dir() {
+    let herdr_app = machine.home.join(".config/herdr-app");
+    if !herdr_app.is_dir() {
         return false;
     }
+    let was_installed = fs::symlink_metadata(herdr_app.join(".ork-manifest")).is_ok();
     if machine.is_check {
         log.action("install", "~/.config/herdr-app");
         migration.migrate_herdr_desktop(log);
@@ -400,7 +365,7 @@ fn install_herdr_step(
             log.problem(&format_script_failure("adapters/herdr/install.sh", &detail));
         }
     }
-    true
+    !was_installed
 }
 
 fn install_quota_step(
@@ -417,12 +382,18 @@ fn install_quota_step(
             "adapters/plasma/install.sh",
         )
     };
-    if !had_previous_quota
-        && fs::symlink_metadata(machine.home.join(rel)).is_err()
-        && !machine.desktop
-    {
+    let target_exists = fs::symlink_metadata(machine.home.join(rel)).is_ok();
+    let plist_exists = machine.is_mac
+        && fs::symlink_metadata(
+            machine
+                .home
+                .join("Library/LaunchAgents/ork.quota-bar.plist"),
+        )
+        .is_ok();
+    if !had_previous_quota && !target_exists && !machine.desktop {
         return None;
     }
+    let was_installed = target_exists || plist_exists;
     let target = format!("~/{rel}");
     if machine.is_check {
         log.action("install", &target);
@@ -437,7 +408,7 @@ fn install_quota_step(
             ));
         }
     }
-    Some(script)
+    (!was_installed).then_some(script)
 }
 
 fn format_script_failure(script: &str, detail: &str) -> String {
@@ -456,37 +427,4 @@ fn is_on_path(bin_dir: &Path, path_var: &OsString) -> bool {
                 .as_ref()
                 .is_some_and(|cb| fs::canonicalize(&entry).ok().as_ref() == Some(cb))
     })
-}
-
-fn unique_copies_dir(home: &Path) -> PathBuf {
-    let base = home.join(".local/state/ork-install");
-    let stamp = utc_timestamp(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
-    );
-    let first = base.join(&stamp);
-    if !first.exists() {
-        return first;
-    }
-    (2..1000_u32)
-        .map(|suffix| base.join(format!("{stamp}-{suffix}")))
-        .find(|candidate| !candidate.exists())
-        .unwrap_or(first)
-}
-
-pub(crate) fn utc_timestamp(secs: u64) -> String {
-    let (days, rem) = (secs / 86_400, secs % 86_400);
-    let (hour, min, sec) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-    let z = days + 719_468;
-    let (era, doe) = (z / 146_097, z % 146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    year += u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}-{min:02}-{sec:02}Z")
 }

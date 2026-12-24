@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Instant;
 
 use super::copies::{MovedOrk, Tracker, normalize_lexical};
 use super::{json, shell};
@@ -20,9 +22,9 @@ const SKILL_LINK_PATTERNS: [&str; 5] = [
 const SLASH_COMMANDS: [&str; 7] = [
     "account", "chief", "cleanup", "horde", "side", "swarm", "update",
 ];
-const LAUNCH_AGENTS: [&str; 4] = [
-    "dev.loftshed.agent-mailbox", "local.monitor.observer", "local.monitor.bar",
-    "local.ai-usage.bar",
+const MAIL_LAUNCH_AGENT: &str = "dev.loftshed.agent-mailbox";
+const EARLY_LAUNCH_AGENTS: [&str; 3] = [
+    "local.monitor.observer", "local.monitor.bar", "local.ai-usage.bar",
 ];
 const BAR_AGENTS: [&str; 2] = ["local.monitor.bar", "local.ai-usage.bar"];
 const MACOS_APPS: [&str; 2] = ["Applications/Monitor.app", "Applications/AI Usage.app"];
@@ -96,16 +98,12 @@ fn prefixed_homes(home: &Path, exact: &str, prefix: &str) -> Vec<PathBuf> {
     homes
 }
 
-/// Moves the previous `~/.local/bin/ork` into the copies directory before the new binary is
-/// renamed into place.
 pub(super) fn prepare_previous_ork_replacement(
     tracker: &mut Tracker<'_>,
 ) -> Result<Option<MovedOrk>, String> {
     tracker.stage_move_ork(Path::new(".local/bin/ork"))
 }
 
-/// Logs the move of `~/.local/bin/ork` and turns the previous tool's self-update off (copying
-/// `config.json` first) once the new binary has been renamed into place.
 pub(super) fn finish_previous_ork_replacement(
     tracker: &mut Tracker<'_>,
     log: &mut Log,
@@ -155,11 +153,16 @@ pub(super) fn capture_shell_aliases(home: &Path) -> Vec<String> {
 }
 
 pub(super) fn stop_and_move_login_items(tracker: &mut Tracker<'_>, log: &mut Log) {
+    stop_and_move_launch_agents(tracker, log, &EARLY_LAUNCH_AGENTS);
+}
+
+fn stop_and_move_launch_agents(tracker: &mut Tracker<'_>, log: &mut Log, labels: &[&str]) {
     if !tracker.machine.is_mac {
         return;
     }
-    let present: Vec<&str> = LAUNCH_AGENTS
-        .into_iter()
+    let present: Vec<&str> = labels
+        .iter()
+        .copied()
         .filter(|label| {
             let rel = format!("Library/LaunchAgents/{label}.plist");
             fs::symlink_metadata(tracker.machine.home.join(rel)).is_ok()
@@ -168,21 +171,24 @@ pub(super) fn stop_and_move_login_items(tracker: &mut Tracker<'_>, log: &mut Log
     if present.is_empty() {
         return;
     }
-    let uid = if tracker.machine.is_check {
-        None
-    } else {
-        tracker
-            .machine
-            .call("id", &["-u"])
-            .map(|s| s.trim().to_owned())
-    };
-    if !tracker.machine.is_check && uid.is_none() {
+    if !tracker.machine.is_check && resolve_uid(tracker).is_none() {
         log.problem("id -u failed; could not unload launch agents");
+        return;
     }
     for label in present {
-        if let Some(uid) = &uid {
+        if let Some(uid) = tracker.uid.as_deref() {
             let target = format!("gui/{uid}/{label}");
             let _ = tracker.machine.call("launchctl", &["bootout", &target]);
+            if tracker
+                .machine
+                .call("launchctl", &["print", &target])
+                .is_some()
+            {
+                log.problem(&format!(
+                    "{label} is still running; left ~/Library/LaunchAgents/{label}.plist where it is"
+                ));
+                continue;
+            }
         }
         tracker.record(log, "stop", label);
         let rel = PathBuf::from(format!("Library/LaunchAgents/{label}.plist"));
@@ -190,6 +196,17 @@ pub(super) fn stop_and_move_login_items(tracker: &mut Tracker<'_>, log: &mut Log
             tracker.flags.had_quota_display = true;
         }
     }
+}
+
+fn resolve_uid<'a>(tracker: &'a mut Tracker<'_>) -> Option<&'a str> {
+    if tracker.uid.is_none() {
+        tracker.uid = tracker
+            .machine
+            .call("id", &["-u"])
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+    }
+    tracker.uid.as_deref()
 }
 
 pub(super) fn move_non_shell_files(tracker: &mut Tracker<'_>, log: &mut Log) {
@@ -413,6 +430,8 @@ fn move_desktop_displays(tracker: &mut Tracker<'_>, log: &mut Log) {
 }
 
 pub(super) fn stop_mail_service(tracker: &mut Tracker<'_>, log: &mut Log) {
+    stop_and_move_launch_agents(tracker, log, &[MAIL_LAUNCH_AGENT]);
+
     let state_path = tracker
         .machine
         .home
@@ -424,18 +443,49 @@ pub(super) fn stop_mail_service(tracker: &mut Tracker<'_>, log: &mut Log) {
         return;
     };
     let pid_str = pid.to_string();
-    let Some(cmd) = tracker
-        .machine
-        .call("ps", &["-o", "command=", "-p", &pid_str])
-    else {
-        return;
-    };
-    if !cmd.contains("mailbox_daemon.py") {
+    if !is_mail_daemon_alive(tracker, &pid_str) {
         return;
     }
-    if !tracker.machine.is_check && tracker.machine.call("kill", &[&pid_str]).is_none() {
+    if tracker.machine.is_check {
+        tracker.record(log, "stop", "mailbox_daemon.py");
+        return;
+    }
+    let killed = tracker.machine.call("kill", &[&pid_str]).is_some();
+    if !killed && is_mail_daemon_alive(tracker, &pid_str) {
         log.problem(&format!("kill {pid_str} failed for mailbox_daemon.py"));
         return;
     }
+    if !wait_for_daemon_exit(tracker, &pid_str) {
+        log.problem(&format!(
+            "mailbox_daemon.py (pid {pid_str}) is still running after kill"
+        ));
+        return;
+    }
     tracker.record(log, "stop", "mailbox_daemon.py");
+}
+
+fn is_mail_daemon_alive(tracker: &Tracker<'_>, pid_str: &str) -> bool {
+    tracker
+        .machine
+        .call("ps", &["-o", "command=", "-p", pid_str])
+        .is_some_and(|cmd| cmd.contains("mailbox_daemon.py"))
+}
+
+fn wait_for_daemon_exit(tracker: &Tracker<'_>, pid_str: &str) -> bool {
+    let deadline = Instant::now() + tracker.machine.stop_timeout;
+    loop {
+        if !is_mail_daemon_alive(tracker, pid_str) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        thread::sleep(
+            tracker
+                .machine
+                .stop_poll
+                .min(deadline.saturating_duration_since(now)),
+        );
+    }
 }
