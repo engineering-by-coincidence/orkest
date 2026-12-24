@@ -29,7 +29,11 @@ function normalizeSubStatus(raw) {
   return text ? "unknown" : "working";
 }
 
-function parseTerminalRecords(records, parentSessionId = "") {
+function isClaudeSubAgentId(id) {
+  return /^a[0-9a-fA-F]{16}$/u.test(id);
+}
+
+function parseTerminalRecords(records, parentSessionId = "", knownAgentIds = new Set()) {
   const list = [];
   if (Array.isArray(records)) {
     for (const item of records) {
@@ -39,7 +43,9 @@ function parseTerminalRecords(records, parentSessionId = "") {
     }
   } else if (records && typeof records === "object") {
     const nested = records.agents || records.subagents;
-    if (Array.isArray(nested)) return parseTerminalRecords(nested, parentSessionId);
+    if (Array.isArray(nested)) {
+      return parseTerminalRecords(nested, parentSessionId, knownAgentIds);
+    }
     for (const [key, value] of Object.entries(records)) {
       if (typeof value === "string") list.push([key, { id: key, description: value }]);
       else if (value && typeof value === "object") list.push([key, value]);
@@ -52,6 +58,14 @@ function parseTerminalRecords(records, parentSessionId = "") {
       String(rec.id || rec.agent_id || rec.agentId || rec.session || rawKey || ""),
       128,
     );
+    const app = cleanText(String(rec.app || ""), 32).toLowerCase();
+    const strippedId = rawId.replace(/^subagent-/u, "");
+    if (
+      app === "claude-code" &&
+      (!strippedId || (!isClaudeSubAgentId(strippedId) && !knownAgentIds.has(strippedId)))
+    ) {
+      continue;
+    }
     const description = cleanText(
       rec.description || rec.task || rec.msg || rec.prompt || rec.summary || rec.title || "",
       160,
@@ -99,7 +113,13 @@ export function subAgentsOf(session, term = null) {
     : Array.isArray(session?.rawAgents)
       ? session.rawAgents
       : [];
-  const recordsById = parseTerminalRecords(term?.records, sessionId);
+  const knownAgentIds = new Set();
+  for (const agent of rawAgents) {
+    if (!agent || typeof agent !== "object") continue;
+    const rawId = cleanText(String(agent.id || agent.session || ""), 128);
+    if (rawId) knownAgentIds.add(rawId.replace(/^subagent-/u, ""));
+  }
+  const recordsById = parseTerminalRecords(term?.records, sessionId, knownAgentIds);
   const merged = [];
   const usedRecordIds = new Set();
 

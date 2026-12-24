@@ -75,16 +75,12 @@ export function renderAgentInspector(view, t, row) {
               ).accessibility_label((isWorkerRun ? "Steer " : "Message ") + row.shortName),
             ),
           )
-          .when(row.runId != null, (el) =>
+          .when(row.runId != null && !row.terminal, (el) =>
             el.child(
               renderQuietButton("act-follow", "Follow", t, (_ev, cx) => {
                 view.followRun(row);
                 cx.notify();
-              }).tooltip(
-                isRemoteRun
-                  ? "Open remote worker terminal"
-                  : `Watch run ${row.runId} in a terminal`,
-              ),
+              }).tooltip(`Watch run ${row.runId} in a terminal`),
             ),
           )
           .when(Boolean(row.terminal), (el) =>

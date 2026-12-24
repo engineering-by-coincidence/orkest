@@ -217,7 +217,7 @@ export function sendAgentMessageForView(view, cx) {
     try {
       const res = await deliverAgentMessage(
         view,
-        { hcFn: hc, execFn: exec, homeDir: home() },
+        { hcFn: hc, execFn: exec, homeDir: home(), terminalsFn: terminals },
         row,
         text,
         { mailOnly: view.mailOnly },

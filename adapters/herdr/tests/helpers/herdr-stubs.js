@@ -48,10 +48,20 @@ Object.defineProperty(globalThis, "localStorage", {
   writable: true,
 });
 
+const TOGGLE_TOOLTIP_ERROR =
+  "`tooltip` is not wired on a Toggle: it needs an element the shell owns the hover listeners " +
+  "of, which today is a plain `div`, `h_flex` or `v_flex` and a `Button`. Wrap it and write " +
+  "`tooltip` on the wrapper";
+
 function makeElement(tag, elementId = null) {
   const node = { __gpui: true, tag, elementId, attrs: {}, handlers: {}, childrenList: [] };
   const proxy = new Proxy(node, {
     get(target, prop) {
+      if (tag === "toggle" && prop === "tooltip") {
+        return () => {
+          throw new Error(TOGGLE_TOOLTIP_ERROR);
+        };
+      }
       if (prop === "id") {
         return (nextId) => {
           target.elementId = nextId;

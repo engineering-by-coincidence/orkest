@@ -354,7 +354,7 @@ function safeTrailingTextArg(text) {
 
 export async function deliverAgentMessage(
   view,
-  { hcFn, execFn, homeDir },
+  { hcFn, execFn, homeDir, terminalsFn },
   row,
   rawText,
   { mailOnly = false } = {},
@@ -386,7 +386,15 @@ export async function deliverAgentMessage(
     if (!row.terminal) {
       return { ok: false, message: "Agent busy. Open the session to respond." };
     }
-    const res = await hcFn(["send", "--if", "idle", "--json", "--", row.terminal, text]);
+    const termList = typeof terminalsFn === "function" ? terminalsFn() : null;
+    const term = Array.isArray(termList)
+      ? termList.find((item) => item?.address === row.terminal)
+      : null;
+    const hcArgs =
+      term?.status === "done"
+        ? ["send", "--json", "--", row.terminal, text]
+        : ["send", "--if", "idle", "--json", "--", row.terminal, text];
+    const res = await hcFn(hcArgs);
     useMail = res?.code !== 0;
   }
 

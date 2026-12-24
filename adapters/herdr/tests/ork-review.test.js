@@ -1,5 +1,5 @@
 // Integration tests for Orkest branding, quota refresh modes (45s TTL vs forced `--refresh` vs `--cached`),
-// remote `ork.run` terminal isolation ("Follow" focuses remote terminal, "Steer" omitted),
+// remote `ork.run` terminal isolation (card opens remote terminal, Follow and Steer omitted),
 // manual API balances, Kiro `credits.parts[]` Details disclosure, and OpenRouter spending rows.
 
 import assert from "node:assert/strict";
@@ -248,7 +248,7 @@ describe("Orkest plugin review behaviors", () => {
     ork.close();
   });
 
-  it("keeps remote ork.run terminals separate from local runs: Follow focuses terminal and Steer is omitted", async () => {
+  it("keeps remote ork.run terminals separate from local runs and omits Follow and Steer when a terminal exists", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const statusJson = {
       sessions: [],
@@ -304,20 +304,13 @@ describe("Orkest plugin review behaviors", () => {
     assert.ok(remoteRow);
     assert.ok(localRow);
 
-    // Selecting remote run shows Follow + Preview, never Steer or Message.
+    // Selecting remote run shows Preview, never Follow, Steer, or Message.
     ork.selectAgent(remoteRow);
     const remoteInspectorText = collectElementTexts(ork.render(cx)).join(" | ");
-    assert.match(remoteInspectorText, /Follow/u);
+    assert.match(remoteInspectorText, /Preview/u);
+    assert.doesNotMatch(remoteInspectorText, /Follow/u);
     assert.doesNotMatch(remoteInspectorText, /Steer/u);
     assert.doesNotMatch(remoteInspectorText, /Message/u);
-
-    // Following remote run focuses `devbox/t9` and never launches local `ork run follow`.
-    ork.followRun(remoteRow);
-    assert.deepEqual(getHerdrCalls().run.at(-1), {
-      name: "agent.focus",
-      args: { terminal: "devbox/t9" },
-    });
-    assert.ok(!getHerdrCalls().run.some((c) => c.name === "terminal.open"));
     ork.close();
   });
 

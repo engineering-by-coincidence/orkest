@@ -121,22 +121,24 @@ export function renderUsageDock(view, t) {
             .child(ampPaintPath(DECK_TRI_DOWN, Background.solid(p.lcdPeak)).size_full()),
         );
 
-  const deckToggleKey = Toggle.new("usage-dock-toggle").pressed(isExpanded)
-    .track_focus(view.drawerFocus).tab_stop(true).accessibility_label(toggleHint)
-    .tooltip(toggleHint).cursor_pointer().relative().overflow_hidden().flex_none().flex()
-    .items_center().justify_center().w(34).h(34).rounded(tk.radius.md)
-    .bg(isExpanded ? p.barBot : p.switchBg).border_1()
-    .border_color(isToggleFocused ? t.accent : isExpanded ? p.lcdPeak : p.switchBorder)
-    .hover((s) => s.border_color(isExpanded ? p.lcdPeak : p.sheenFocus))
-    .on_change((next, toggleCx) => view.toggleUsageDock(next, toggleCx))
-    .child(ampBrushedBg(isExpanded ? p.barBot : p.switchBg, p.barBot))
-    .child(ampExtrudedBevel(p, { isPressed: isExpanded })).child(
-      v_flex().size_full().items_center().justify_center().pb(0.5).gap(2.5).child(ejectTriangle)
-        .child(
-          div().w(10.5).h(2).flex_none().rounded(0.5).bg(ejectInk)
-            .opacity(isExpanded ? 1 : ejectIdleOp),
-        ),
-    );
+  const deckToggleKey = div().relative().flex_none().w(34).h(34).tooltip(toggleHint).child(
+    Toggle.new("usage-dock-toggle").pressed(isExpanded)
+      .track_focus(view.drawerFocus).tab_stop(true).accessibility_label(toggleHint)
+      .cursor_pointer().relative().overflow_hidden().flex_none().flex()
+      .items_center().justify_center().w(34).h(34).rounded(tk.radius.md)
+      .bg(isExpanded ? p.barBot : p.switchBg).border_1()
+      .border_color(isToggleFocused ? t.accent : isExpanded ? p.lcdPeak : p.switchBorder)
+      .hover((s) => s.border_color(isExpanded ? p.lcdPeak : p.sheenFocus))
+      .on_change((next, toggleCx) => view.toggleUsageDock(next, toggleCx))
+      .child(ampBrushedBg(isExpanded ? p.barBot : p.switchBg, p.barBot))
+      .child(ampExtrudedBevel(p, { isPressed: isExpanded })).child(
+        v_flex().size_full().items_center().justify_center().pb(0.5).gap(2.5).child(ejectTriangle)
+          .child(
+            div().w(10.5).h(2).flex_none().rounded(0.5).bg(ejectInk)
+              .opacity(isExpanded ? 1 : ejectIdleOp),
+          ),
+      ),
+  );
 
   const cellCtx = { creditsByProvider, isCompact, isExpanded, isTight, p, t, tk };
   const vfdBays =

@@ -82,7 +82,7 @@ function snoozeButton(view, item, restore, t) {
 function renderSubAgentLines(item, t) {
   const subs = Array.isArray(item.subAgents) ? item.subAgents : [];
   return subs.map((sub) => {
-    const head = sub.kind || sub.name || sub.id || "sub-agent";
+    const head = sub.kind || sub.name || "sub-agent";
     const desc = sub.task || (sub.kind && sub.name ? sub.name : "");
     const color = sub.status === "blocked" ? t.blocked : t.muted;
     return h_flex()
