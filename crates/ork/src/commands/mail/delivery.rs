@@ -196,11 +196,15 @@ pub(super) fn tell(
     environment: &Environment,
 ) -> Result<(), WakeError> {
     let harness = Harness::from_name(&session.harness).ok_or(WakeError::NoHarness)?;
+    let program = match harness {
+        Harness::ClaudeCode => None,
+        Harness::Codex | Harness::Antigravity => environment.find(harness.worker().program()),
+    };
     harness.wake(&Notice {
         to: &session.id,
         home: session.home.as_deref(),
         route: &sessions.route(session).unwrap_or_default(),
-        codex: environment.find("codex").as_deref(),
+        program: program.as_deref(),
         from: &message.from,
         text: &texts::notice(message, Access::of(harness, &environment.program)),
     })

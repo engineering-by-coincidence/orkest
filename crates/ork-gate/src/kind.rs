@@ -65,7 +65,20 @@ pub enum Kind {
 /// What a command is, given as its words.
 pub fn kind(command: &[String]) -> Kind {
     let words = unwrapped(command);
-    gated(words).map_or_else(|| judged(words), kind)
+    gated(words).map_or_else(|| target_kind(&resolve(words)), kind)
+}
+
+/// The first goal or task in `command` that makes a multi-task tool run something other than a
+/// test, a build or a check.
+pub fn unexpected_task(command: &[String]) -> Option<String> {
+    let words = unwrapped(command);
+    gated(words).map_or_else(|| target_rejected(&resolve(words)), unexpected_task)
+}
+
+/// The tool in `command` and what it does, without leading assignments, options or arguments.
+pub fn summary(command: &[String]) -> String {
+    let words = unwrapped(command);
+    gated(words).map_or_else(|| describe_target(words, &resolve(words)), summary)
 }
 
 /// The first heavy command in a shell command line that is not behind the gate of the program with
@@ -89,7 +102,8 @@ fn first_heavy(line: &str, gate: &str, scripts: usize) -> Option<String> {
             return first_heavy(script, gate, scripts.checked_sub(1)?);
         }
         let in_front = command.words.len() - start.len();
-        (judged(words) == Kind::Heavy).then(|| command.source_after(in_front).to_owned())
+        (target_kind(&resolve(words)) == Kind::Heavy)
+            .then(|| command.source_after(in_front).to_owned())
     })
 }
 
@@ -176,49 +190,90 @@ fn gated(words: &[String]) -> Option<&[String]> {
     rest.get(end_of_options + 1..).filter(|_| is_gate)
 }
 
-fn judged(words: &[String]) -> Kind {
+enum Target<'words> {
+    Tool(&'words str, &'words str, &'words [String]),
+    Playwright(&'words [String]),
+    PackageScript(&'words str, &'words str, &'words [String]),
+    RunnerTask(&'words str, &'words str, &'words [String]),
+    InterpreterTest(&'words str, &'words [String]),
+    None,
+}
+
+fn target_kind(target: &Target<'_>) -> Kind {
+    match target {
+        Target::Tool(raw, name, args) => {
+            tools::tool(name, args).unwrap_or_else(|| tools::own_script(raw, args))
+        }
+        Target::Playwright(options) => {
+            let test = [&["test".to_owned()], *options].concat();
+            tools::tool("playwright", &test).unwrap_or(Kind::Other)
+        }
+        Target::PackageScript(_, script, args) => tools::package_script(script, args),
+        Target::RunnerTask(_, task, args) => judge(args, tools::is_check_goal(task), false),
+        Target::InterpreterTest(_, args) => judge(args, true, false),
+        Target::None => Kind::Other,
+    }
+}
+
+fn target_rejected(target: &Target<'_>) -> Option<String> {
+    match target {
+        Target::Tool(_, name, args) => tools::rejected_task(name, args),
+        _ => None,
+    }
+}
+
+fn describe_target(words: &[String], target: &Target<'_>) -> String {
+    match target {
+        Target::Tool(raw, name, args) => tools::describe_tool(name, raw, args),
+        Target::Playwright(_) => "playwright test".to_owned(),
+        Target::PackageScript(mgr, script, _) => {
+            format!("{mgr} {}", program(without_version(script)))
+        }
+        Target::RunnerTask(runner, task, _) => format!("{runner} {}", program(task)),
+        Target::InterpreterTest(interp, _) => format!("{interp} --test"),
+        Target::None => words
+            .first()
+            .map_or_else(String::new, |w| program(without_version(w)).to_owned()),
+    }
+}
+
+fn resolve(words: &[String]) -> Target<'_> {
     let Some((first, arguments)) = words.split_first() else {
-        return Kind::Other;
+        return Target::None;
     };
     let first = without_version(first);
     match program(first) {
-        "bunx" | "npx" | "pnpx" => judged(after_options(arguments, PACKAGE_VALUES)),
-        "bun" | "npm" | "pnpm" | "yarn" => package_manager(arguments),
-        name if RUNNERS.contains(&name) => runner(arguments),
+        "bunx" | "npx" | "pnpx" => resolve(after_options(arguments, PACKAGE_VALUES)),
+        "bun" | "npm" | "pnpm" | "yarn" => package_target(program(first), arguments),
+        name if RUNNERS.contains(&name) => runner_target(name, arguments),
         name if name == "node" || name.starts_with("python") || SHELLS.contains(&name) => {
-            interpreter(name, words, arguments)
+            let rest = after_options(arguments, INTERPRETER_VALUES);
+            let options = in_front(arguments, rest);
+            if script(words).is_some() || holds_code(options, name) {
+                Target::None
+            } else if has(options, &["--test"]) {
+                Target::InterpreterTest(name, arguments)
+            } else {
+                resolve(rest)
+            }
         }
-        name => tools::tool(name, arguments).unwrap_or_else(|| tools::own_script(first, arguments)),
+        name => Target::Tool(first, name, arguments),
     }
 }
 
 /// What `uv run` and its like start: a program, or a script that the project gave a name.
-fn runner(arguments: &[String]) -> Kind {
+fn runner_target<'words>(runner: &'words str, arguments: &'words [String]) -> Target<'words> {
     let command = match after_options(arguments, RUNNER_VALUES) {
         [word, rest @ ..] if word == "run" || word == "exec" => after_options(rest, RUNNER_VALUES),
-        _ => return Kind::Other,
+        _ => return Target::None,
     };
-    match judged(unwrapped(command)) {
-        Kind::Other => {
-            let task = command.first().map(String::as_str);
-            judge(command, tools::is_told_to_check(task), false)
-        }
-        known => known,
+    let inner = resolve(unwrapped(command));
+    if target_kind(&inner) != Kind::Other || target_rejected(&inner).is_some() {
+        return inner;
     }
-}
-
-/// An interpreter with a script, a module or the test runner that is part of it.
-fn interpreter(name: &str, words: &[String], arguments: &[String]) -> Kind {
-    let rest = after_options(arguments, INTERPRETER_VALUES);
-    let options = in_front(arguments, rest);
-    if script(words).is_some() || holds_code(options, name) {
-        Kind::Other
-    } else if has(options, &["--test"]) {
-        judge(arguments, true, false)
-    } else {
-        // A module has the name of its program, as in `python -m pytest`.
-        judged(rest)
-    }
+    command.first().map_or(Target::None, |task| {
+        Target::RunnerTask(runner, task, command)
+    })
 }
 
 /// True when one of the options holds code, or makes the interpreter read it from its input.
@@ -242,27 +297,26 @@ fn holds_code(options: &[String], interpreter: &str) -> bool {
     has(options, &["--eval", "--interactive", "--print"]) || options.iter().any(is_code)
 }
 
-fn package_manager(arguments: &[String]) -> Kind {
+fn package_target<'words>(manager: &'words str, arguments: &'words [String]) -> Target<'words> {
     let Some((first, rest)) = after_options(arguments, PACKAGE_VALUES).split_first() else {
-        return Kind::Other;
+        return Target::None;
     };
     match first.as_str() {
         // "yarn workspace NAME ..." names the package without a dash.
-        "workspace" => package_manager(rest.get(1..).unwrap_or_default()),
-        "foreach" => package_manager(after_options(rest, EACH_VALUES)),
+        "workspace" => package_target(manager, rest.get(1..).unwrap_or_default()),
+        "foreach" => package_target(manager, after_options(rest, EACH_VALUES)),
         "run" | "run-script" | "workspaces" => match after_options(rest, PACKAGE_VALUES) {
-            // Without a subcommand the program only shows its help, but a script of its name tests.
             [name, options @ ..]
                 if name == "playwright" && options.iter().all(|it| it.starts_with('-')) =>
             {
-                let test = [&["test".to_owned()], options].concat();
-                tools::tool(name, &test).unwrap_or(Kind::Other)
+                Target::Playwright(options)
             }
-            script => package_manager(script),
+            script => package_target(manager, script),
         },
-        "dlx" | "exec" | "x" => judged(after_options(rest, PACKAGE_VALUES)),
-        "t" | "tst" => tools::package_script("test", rest),
-        name => tools::tool(name, rest).unwrap_or_else(|| tools::package_script(name, rest)),
+        "dlx" | "exec" | "x" => resolve(after_options(rest, PACKAGE_VALUES)),
+        "t" | "tst" => Target::PackageScript(manager, "test", rest),
+        name if tools::tool(name, rest).is_some() => Target::Tool(name, name, rest),
+        name => Target::PackageScript(manager, name, rest),
     }
 }
 

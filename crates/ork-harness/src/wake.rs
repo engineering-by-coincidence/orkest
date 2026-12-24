@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
@@ -20,8 +21,7 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// Where Claude Code takes texts for a session.
 const SOCKET: &str = "CLAUDE_CODE_MESSAGING_SOCKET";
 
-/// The program that takes them for Antigravity. It finds the session's server by the other two.
-const AGENTAPI: &str = "ANTIGRAVITY_AGENTAPI_EXE";
+/// What leads `agy` to the local server of an open Antigravity session.
 const SERVER: &str = "ANTIGRAVITY_LS_ADDRESS";
 const TOKEN: &str = "ANTIGRAVITY_CSRF_TOKEN";
 
@@ -36,8 +36,8 @@ pub struct Notice<'a> {
     /// The home of its harness, if that is not the usual one.
     pub home: Option<&'a Path>,
     pub route: &'a Route,
-    /// The program of Codex, which takes the texts for its sessions.
-    pub codex: Option<&'a Path>,
+    /// The CLI of its harness on the caller's `PATH`, when one takes texts for its sessions.
+    pub program: Option<&'a Path>,
     /// The name of the sender.
     pub from: &'a str,
     pub text: &'a str,
@@ -50,6 +50,10 @@ pub enum WakeError {
     NoHarness,
     /// Nobody has said how to reach it.
     NoRoute(Harness),
+    /// Its saved address does not point to this machine.
+    NotLocal,
+    /// Its CLI is not on the caller's `PATH`.
+    NoProgram(&'static str),
     Call(CallError),
 }
 
@@ -57,10 +61,7 @@ impl WakeError {
     /// True when another program could not wake the session either. A command of an agent can run in a
     /// sandbox, where it reaches nobody.
     pub fn is_final(&self) -> bool {
-        matches!(
-            self,
-            Self::NoHarness | Self::NoRoute(Harness::ClaudeCode | Harness::Antigravity)
-        )
+        matches!(self, Self::NoHarness | Self::NoRoute(_) | Self::NotLocal)
     }
 }
 
@@ -76,7 +77,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => &[SOCKET],
             Self::Codex => &[],
-            Self::Antigravity => &[AGENTAPI, SERVER, TOKEN],
+            Self::Antigravity => &[SERVER, TOKEN],
         }
     }
 
@@ -90,7 +91,8 @@ impl Harness {
                 post(Path::new(socket), notice).map_err(CallError::Broken)?;
             }
             Self::Codex => {
-                let mut codex = Command::new(notice.codex.ok_or_else(no_route)?);
+                let program = notice.program.ok_or(WakeError::NoProgram("codex"))?;
+                let mut codex = Command::new(program);
                 codex.args(["queue", "--thread", notice.to, "--message", notice.text]);
                 match notice.home {
                     Some(home) => codex.env("CODEX_HOME", home),
@@ -100,14 +102,51 @@ impl Harness {
                 run(&mut codex)?;
             }
             Self::Antigravity => {
-                let mut agy = Command::new(notice.route.get(AGENTAPI).ok_or_else(no_route)?);
-                agy.args(["agentapi", "send-message", notice.to, notice.text]);
-                agy.envs(notice.route);
+                let get = |key| {
+                    notice
+                        .route
+                        .get(key)
+                        .filter(|v| !v.is_empty())
+                        .ok_or_else(no_route)
+                };
+                let (server, token) = (get(SERVER)?, get(TOKEN)?);
+                if !is_loopback(server) {
+                    return Err(WakeError::NotLocal);
+                }
+                let mut agy = Command::new(notice.program.ok_or(WakeError::NoProgram("agy"))?);
+                agy.args(["agentapi", "send-message", notice.to, notice.text])
+                    .env_remove("ANTIGRAVITY_AGENTAPI_EXE")
+                    .env(SERVER, server)
+                    .env(TOKEN, token);
                 run(&mut agy)?;
             }
         }
         Ok(())
     }
+}
+
+/// True when `address` names a TCP port on this machine (`localhost`, `127.0.0.0/8` or `[::1]`).
+fn is_loopback(address: &str) -> bool {
+    let authority = address
+        .strip_prefix("http://")
+        .or_else(|| address.strip_prefix("https://"))
+        .unwrap_or(address);
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    if port.is_empty()
+        || !port.bytes().all(|b| b.is_ascii_digit())
+        || !port.parse::<u16>().is_ok_and(|n| n > 0)
+    {
+        return false;
+    }
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .and_then(|s| s.parse::<Ipv6Addr>().ok())
+            .is_some_and(|ip| ip.is_loopback())
+        || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Writes a line to the socket of a Claude Code session, which does not answer.
@@ -129,10 +168,14 @@ impl fmt::Display for WakeError {
             Self::NoRoute(Harness::ClaudeCode) => {
                 formatter.write_str("its hooks have not said where it takes messages")
             }
-            Self::NoRoute(Harness::Codex) => formatter.write_str("there is no `codex` on the PATH"),
+            Self::NoRoute(Harness::Codex) => formatter.write_str("its harness needs no route"),
             Self::NoRoute(Harness::Antigravity) => formatter.write_str(
                 "only the commands of its agent know how to reach it, and none of them was ork",
             ),
+            Self::NotLocal => formatter.write_str("its address is not on this machine"),
+            Self::NoProgram(program) => {
+                write!(formatter, "there is no `{program}` on the PATH")
+            }
             Self::Call(error) => write!(formatter, "its harness {error}"),
         }
     }

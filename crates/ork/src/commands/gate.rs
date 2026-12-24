@@ -22,14 +22,17 @@ pub(crate) fn run(command: &[OsString], environment: &Environment) -> Result<Exi
         .collect();
     if ork_gate::kind(&words) == Kind::Other {
         // Whoever lets an agent use the gate has not let it run just anything.
-        return Err(Error::NotACheck(line(command)));
+        return Err(Error::NotACheck {
+            command: line(command),
+            task: ork_gate::unexpected_task(&words),
+        });
     }
     let gate = Gate::new(home(environment)?.root());
     if let Some(holder) = holder(&gate, environment) {
         // Waiting for itself would never end.
         return execute(command, holder, None, None);
     }
-    let turn = enter(&gate, command, environment);
+    let turn = enter(&gate, &words, environment);
     let log = turn.as_ref().and_then(|_| gate.log().ok());
     let code = execute(command, std::process::id(), turn, log.as_ref())?;
     if let Some(log) = log {
@@ -52,10 +55,10 @@ fn holder(gate: &Gate, environment: &Environment) -> Option<u32> {
 
 /// Takes a turn. When the gate itself is broken the command runs without one: that costs speed,
 /// where refusing would stop the agent's work.
-fn enter(gate: &Gate, command: &[OsString], environment: &Environment) -> Option<Turn> {
+fn enter(gate: &Gate, words: &[String], environment: &Environment) -> Option<Turn> {
     let holder = Holder {
         pid: std::process::id(),
-        command: line(command),
+        command: ork_gate::summary(words),
         directory: environment.directory.clone().unwrap_or_default(),
     };
     let started = Instant::now();

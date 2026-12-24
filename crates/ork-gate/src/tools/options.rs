@@ -112,3 +112,18 @@ pub(crate) const CARGO_PARTS: &[&str] = &[
     "--bin", "--doc", "--example", "--filter-expr", "--filterset", "--lib", "--package", "--test",
     "-E", "-p",
 ];
+/// Options of build and task runners that take a separate argument value.
+pub(crate) const TASK_VALUES: &[&str] = &[
+    "--activate-profiles", "--color", "--concurrency", "--config", "--configuration", "--console",
+    "--cwd", "--derivedDataPath", "--destination", "--dir", "--directory", "--exclude",
+    "--exclude-task", "--filter", "--global-settings", "--gradle-user-home", "--include-dir",
+    "--log-file", "--loglevel", "--max-workers", "--output", "--output-mode", "--output-sync",
+    "--prefix", "--priority", "--profile", "--project", "--project-dir", "--projects",
+    "--reporter", "--resultBundlePath", "--resume-from", "--scheme", "--scope", "--sdk",
+    "--settings", "--threads", "--ui", "--warning-mode", "--working-directory", "--workspace",
+    "-C", "-I", "-O", "-P", "-T", "-arch", "-configuration", "-d", "-derivedDataPath",
+    "-destination", "-g", "-gs", "-o", "-p", "-pl", "-project", "-resultBundlePath", "-rf", "-s",
+    "-scheme", "-sdk", "-workspace", "-x", "-xcconfig",
+];
+/// Options of build tools whose value is optional and numeric, as in `make -j 4 build`.
+pub(crate) const NUMERIC_TASK_VALUES: &[&str] = &["--jobs", "--load-average", "-j", "-l"];

@@ -61,7 +61,8 @@ pub(crate) fn run(task: Task, environment: &Environment) -> Result<Report, Error
         .collect();
     let is_good = parts.iter().all(|row| match task {
         Task::Check => row.state == Some(State::Installed) && row.problem.is_none(),
-        Task::Install | Task::Remove => row.state.is_some(),
+        Task::Install => row.state == Some(State::Installed),
+        Task::Remove => row.state == Some(State::Missing) && row.problem.is_none(),
     });
     Ok(Report { parts, is_good })
 }
@@ -93,6 +94,13 @@ fn explain(obstacle: Obstacle) -> &'static str {
         }
         Obstacle::Off => "but switched off there, so it does nothing",
         Obstacle::Unknown => "Codex could not be asked whether it runs them",
+        Obstacle::ForeignServer => "another server uses the name `ork` and was left alone",
+        Obstacle::ForeignPrevious => {
+            "another server uses the name `peer-mailbox` and was left alone"
+        }
+        Obstacle::ForeignBoth => {
+            "other servers use the names `ork` and `peer-mailbox` and were left alone"
+        }
     }
 }
 

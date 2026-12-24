@@ -124,19 +124,58 @@ fn output_is_shown_and_kept() {
 }
 
 #[test]
-fn a_second_command_waits_for_the_first() {
+fn mixed_goals_are_refused_and_name_the_offending_goal() {
     let sandbox = Sandbox::new();
-    let first = gated(&sandbox, HOLD).start();
+    for (command, bad) in [
+        (&["make", "test", "install"][..], "`install`"),
+        (&["just", "check", "deploy"], "`deploy`"),
+        (&["task", "build", "release"], "`release`"),
+        (&["mvn", "clean", "test", "install"], "`install`"),
+        (&["gradle", "test", "publish"], "`publish`"),
+        (&["npx", "turbo", "run", "test", "deploy"], "`deploy`"),
+    ] {
+        let arguments = [&["gate", "--"], command].concat();
+        let run = sandbox.ork(&arguments);
+        assert_eq!(
+            (run.code, run.stdout.as_str()),
+            (Some(1), ""),
+            "{command:?}"
+        );
+        assert!(run.stderr.contains(bad), "{bad}: {}", run.stderr);
+        assert!(
+            run.stderr.contains(&command.join(" ")),
+            "{command:?}: {}",
+            run.stderr
+        );
+    }
+    assert!(!sandbox.ork_home().exists());
+}
+
+#[test]
+fn a_second_command_waits_for_the_first_and_sees_no_assignments_or_arguments() {
+    let sandbox = Sandbox::new();
+    fs::write(sandbox.path("check.sh"), HOLD).unwrap();
+    let first = sandbox
+        .prepare(&[
+            "gate", "--", "API_KEY=secret-token", SHELL, "check.sh", "--password=top-secret",
+        ])
+        .start();
     wait_until("the first command", || sandbox.path("started").exists());
 
     let second = queue_second(&sandbox);
     let notes = notes(&sandbox);
-    assert!(notes.starts_with("gate: waiting for \"/bin/sh check.sh\" in /"));
+    assert!(
+        notes.starts_with("gate: waiting for \"check.sh\" in /"),
+        "{notes}"
+    );
     assert!(notes.ends_with(&format!("(process {})\n", first.id())));
+    assert!(!notes.contains("secret"), "{notes}");
     assert!(!sandbox.path("second").exists());
-    let status = || sandbox.ork(&["status"]).stdout;
+    let status = sandbox.ork(&["status"]).stdout;
+    let status_json = sandbox.ork(&["status", "--json"]).stdout;
     let inside = notes.replace("waiting for ", "");
-    assert!(status().ends_with(&inside), "{}", status());
+    assert!(status.ends_with(&inside), "{status}");
+    assert!(!status.contains("secret") && !status_json.contains("secret"));
 
     fs::write(sandbox.path("release"), "").unwrap();
     assert_eq!(first.finish().code, Some(0));

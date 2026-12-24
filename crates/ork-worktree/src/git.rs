@@ -54,10 +54,10 @@ struct Output {
     truncated: bool,
 }
 
-/// Keeps only the paths among `paths` that Git ignores in `main`.
+/// Keeps only the paths among `paths` that Git leaves untracked and ignores in `worktree`.
 pub(crate) fn filter_ignored(
     git: Option<&Path>,
-    main: &Path,
+    worktree: &Path,
     paths: &[String],
     deadline: Instant,
 ) -> Result<Vec<String>, GitError> {
@@ -70,7 +70,7 @@ pub(crate) fn filter_ignored(
         input.push(0);
     }
     let arguments = ["check-ignore", "-v", "-n", "-z", "--stdin"];
-    let output = run(git, main, &arguments, &input, deadline)?;
+    let output = run(git, worktree, &arguments, &input, deadline)?;
     if !matches!(output.code, Some(0 | 1)) || output.truncated {
         return Err(GitError::Failed(complaint(&output)));
     }

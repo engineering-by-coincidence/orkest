@@ -20,11 +20,10 @@ fn first_paragraph(text: &str) -> &str {
 #[test]
 fn matches_root_ignored_dotenv_and_worktreeinclude_with_exceptions_from_subdirectory() {
     let repo = Repo::new();
-    fs::write(
-        repo.main.join(".gitignore"),
-        ".env\n.env.*\n.envrc\n!.env.example\n!.env.unignored\nconfig/*.local.json\nnested/\n",
-    )
-    .unwrap();
+    let ignore =
+        ".env\n.env.*\n.envrc\n!.env.example\n!.env.unignored\nconfig/*.local.json\nnested/\n";
+    fs::write(repo.main.join(".gitignore"), ignore).unwrap();
+    fs::write(repo.linked.join(".gitignore"), ignore).unwrap();
     fs::write(repo.main.join(".env"), "A=1\n").unwrap();
     fs::write(repo.main.join(".env.local"), "B=2\n").unwrap();
     fs::write(repo.main.join(".envrc"), "C=3\n").unwrap();
@@ -216,7 +215,7 @@ fn two_agents_starting_at_once_never_overwrite_or_see_half_a_file() {
 }
 
 #[test]
-fn file_count_and_byte_limits_and_git_failures_still_copy_dotenv_and_explain_why() {
+fn limits_put_dotenv_first_while_git_failures_copy_nothing_and_explain_why() {
     // 1. More than 200 files together.
     let repo = Repo::new();
     fs::write(repo.main.join(".env"), "ENV=1\n").unwrap();
@@ -258,34 +257,38 @@ fn file_count_and_byte_limits_and_git_failures_still_copy_dotenv_and_explain_why
     assert!(repo.linked.join(".env").is_file());
     assert!(!repo.linked.join("extra/huge.bin").exists());
 
-    // 3. Git exits with an error (tested via `ork run` as well).
+    // 3. Git exits with an error in the linked worktree (tested via `ork run` as well).
     let repo = Repo::new();
+    let real_git = system_git();
     fs::write(repo.main.join(".env"), "ENV=1\n").unwrap();
     fs::create_dir_all(repo.main.join("extra")).unwrap();
     fs::write(repo.main.join("extra/a.txt"), "a").unwrap();
     fs::write(repo.main.join(".worktreeinclude"), "extra/*\n").unwrap();
     fs::remove_file(repo.sandbox.path("bin/git")).unwrap();
-    repo.sandbox
-        .script("bin/git", "echo 'fatal: index broken' >&2\nexit 128");
+    repo.sandbox.script(
+        "bin/git",
+        &format!(
+            "if [ \"$PWD\" = '{}' ]; then echo 'fatal: index broken' >&2; exit 128; fi\nexec '{}' \"$@\"",
+            repo.linked.display(),
+            real_git.display()
+        ),
+    );
     install(&repo.sandbox, "codex", &print(WORKERS[1].2));
     let run = repo.sandbox.ork(&[
         "run", "--harness", "codex", "--model", "m-1", "--in", "linked", "Work.",
     ]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(
-        fs::read_to_string(repo.linked.join(".env")).unwrap(),
-        "ENV=1\n"
-    );
+    assert!(!repo.linked.join(".env").exists());
     assert!(!repo.linked.join("extra/a.txt").exists());
     let input = call(&repo.sandbox).input;
     assert!(
         input.contains(
-            "Copied from the main checkout: .env. The rest was left out: git failed (fatal: index broken)."
+            "Files from the main checkout were left out: git failed (fatal: index broken)."
         ),
         "{input}"
     );
 
-    // 4. Git missing from PATH altogether still copies `.env` and explains why `.worktreeinclude` was skipped.
+    // 4. Git missing from PATH altogether copies nothing and explains why.
     let repo = Repo::new();
     fs::write(repo.main.join(".env"), "ENV=1\n").unwrap();
     fs::write(repo.main.join(".worktreeinclude"), "extra/*\n").unwrap();
@@ -298,16 +301,13 @@ fn file_count_and_byte_limits_and_git_failures_still_copy_dotenv_and_explain_why
     .unwrap();
     assert_eq!(
         first_paragraph(&told),
-        "Copied from the main checkout: .env. The rest was left out: git failed (git is not on PATH)."
+        "Files from the main checkout were left out: git failed (git is not on PATH)."
     );
-    assert_eq!(
-        fs::read_to_string(repo.linked.join(".env")).unwrap(),
-        "ENV=1\n"
-    );
+    assert!(!repo.linked.join(".env").exists());
 }
 
 #[test]
-fn git_hanging_beyond_ten_seconds_is_stopped_and_dotenv_is_still_copied() {
+fn git_hanging_beyond_ten_seconds_is_stopped_and_copies_nothing() {
     let repo = Repo::new();
     fs::write(repo.main.join(".env"), "ENV=1\n").unwrap();
     fs::create_dir_all(repo.main.join("extra")).unwrap();
@@ -333,14 +333,11 @@ fn git_hanging_beyond_ten_seconds_is_stopped_and_dotenv_is_still_copied() {
         (Duration::from_secs(9)..Duration::from_secs(15)).contains(&elapsed),
         "unexpected elapsed: {elapsed:?}"
     );
-    assert_eq!(
-        fs::read_to_string(repo.linked.join(".env")).unwrap(),
-        "ENV=1\n"
-    );
+    assert!(!repo.linked.join(".env").exists());
     assert!(!repo.linked.join("extra/a.txt").exists());
     assert!(
         run.stdout.contains(
-            "Copied from the main checkout: .env. The rest was left out: git did not finish within 10 seconds."
+            "Files from the main checkout were left out: git did not finish within 10 seconds."
         ),
         "{}",
         run.stdout
@@ -362,26 +359,30 @@ fn init_with_commit(sandbox: &Sandbox, git: &Path, repo: &Path) {
     git_in(sandbox, git, repo, &["commit", "-qm", "chore: init"]);
 }
 
-fn non_linked_places(sandbox: &Sandbox) -> [PathBuf; 5] {
+fn non_linked_places(sandbox: &Sandbox) -> [PathBuf; 6] {
     let git = system_git();
     let (main, sub_origin) = (sandbox.path("main"), sandbox.path("sub-origin"));
-    let (bare, bare_wt, outside) = (
+    let (bare, bare_wt, sep, outside) = (
         sandbox.path("bare.git"),
         sandbox.path("bare-wt"),
+        sandbox.path("sep-checkout"),
         sandbox.path("outside"),
     );
+    let sep_git = sandbox.path("sep-store.git");
     fs::create_dir_all(&outside).expect("outside directory can be created");
+    fs::create_dir_all(&sep).expect("sep directory can be created");
     init_with_commit(sandbox, &git, &main);
     init_with_commit(sandbox, &git, &sub_origin);
+    let sep_git_str = sep_git.to_str().expect("sep_git path is UTF-8");
+    let init_sep = [
+        "init", "-q", "-b", "sep-branch", "--separate-git-dir", sep_git_str,
+    ];
+    git_in(sandbox, &git, &sep, &init_sep);
     let sub_str = sub_origin.to_str().expect("sub_origin path is UTF-8");
-    git_in(
-        sandbox,
-        &git,
-        &main,
-        &[
-            "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub_str, "sub",
-        ],
-    );
+    let add_sub = [
+        "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub_str, "sub",
+    ];
+    git_in(sandbox, &git, &main, &add_sub);
     git_in(sandbox, &git, &main, &["commit", "-qm", "chore: add sub"]);
     fs::write(main.join(".env"), "MAIN=1\n").expect("main .env can be written");
     fs::write(main.join(".worktreeinclude"), "*\n").expect(".worktreeinclude can be written");
@@ -402,7 +403,7 @@ fn non_linked_places(sandbox: &Sandbox) -> [PathBuf; 5] {
         &bare,
         &["worktree", "add", "-q", "-b", "from-bare", bare_wt_str],
     );
-    [main.clone(), main.join("sub"), bare, bare_wt, outside]
+    [main.clone(), main.join("sub"), bare, bare_wt, sep, outside]
 }
 
 #[test]
@@ -418,16 +419,9 @@ fn main_worktree_bare_repository_submodule_and_outside_spawn_no_git_process() {
 
     for (index, place) in places.into_iter().enumerate() {
         let place_str = place.to_str().unwrap();
-        let event = json!({
-            "hook_event_name": "UserPromptSubmit",
-            "session_id": format!("place-{index}"),
-            "cwd": place_str,
-        });
+        let event = prompt("codex", &format!("place-{index}"), place_str);
         let told = send(&sandbox, "codex", &event).unwrap();
-        assert!(
-            !told.contains("main checkout"),
-            "hook in {place_str}: {told}"
-        );
+        assert!(!told.contains("main checkout"), "{place_str}: {told}");
         let run = sandbox.ork(&[
             "run", "--harness", "codex", "--model", "m-1", "--in", place_str, "Check.",
         ]);
@@ -437,8 +431,58 @@ fn main_worktree_bare_repository_submodule_and_outside_spawn_no_git_process() {
             "{place_str}"
         );
     }
-    assert!(
-        !marker.exists(),
-        "git must not be spawned in any of these places"
+    assert!(!marker.exists(), "git must not be spawned");
+    let status: serde_json::Value =
+        serde_json::from_str(&sandbox.ork(&["status", "--json"]).stdout).unwrap();
+    let sep = status["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "place-4")
+        .unwrap();
+    let sep_store = fs::canonicalize(sandbox.path("sep-store.git")).unwrap();
+    assert_eq!(
+        (&sep["project"], &sep["branch"]),
+        (&json!(sep_store), &json!("sep-branch"))
     );
+}
+
+#[test]
+fn copied_or_falsely_linked_worktrees_and_branch_tracked_or_unignored_paths_get_no_secrets() {
+    let repo = Repo::new();
+    let git = system_git();
+    let rules = ".env\n.env.*\n!.env.example\n!.env.unignored_here\nconfig/*.local.json\n";
+    fs::write(repo.linked.join(".gitignore"), rules).unwrap();
+    fs::write(repo.linked.join(".env.deleted_tracked"), "OLD=1\n").unwrap();
+    git_in(&repo.sandbox, &git, &repo.linked, &["add", ".gitignore"]);
+    let track = ["add", "-f", ".env.deleted_tracked"];
+    git_in(&repo.sandbox, &git, &repo.linked, &track);
+    let commit = ["commit", "-qm", "chore: linked rules"];
+    git_in(&repo.sandbox, &git, &repo.linked, &commit);
+    fs::remove_file(repo.linked.join(".env.deleted_tracked")).unwrap();
+
+    for name in [".env", ".env.unignored_here", ".env.deleted_tracked"] {
+        fs::write(repo.main.join(name), "SECRET=1\n").unwrap();
+    }
+    let copied = repo.sandbox.path("copied-linked");
+    fs::create_dir_all(&copied).unwrap();
+    fs::copy(repo.linked.join(".git"), copied.join(".git")).unwrap();
+    let symlinked = repo.sandbox.path("symlinked-git");
+    fs::create_dir_all(&symlinked).unwrap();
+    symlink(repo.main.join(".git"), symlinked.join(".git")).unwrap();
+
+    for (idx, fake) in [&copied, &symlinked].into_iter().enumerate() {
+        let event = prompt("codex", &format!("fake-{idx}"), fake.to_str().unwrap());
+        let told = send(&repo.sandbox, "codex", &event).unwrap();
+        assert!(!told.contains("main checkout"), "{told}");
+        assert!(!fake.join(".env").exists());
+    }
+    let event = prompt("codex", ID, repo.linked.to_str().unwrap());
+    let told = send(&repo.sandbox, "codex", &event).unwrap();
+    assert_eq!(
+        first_paragraph(&told),
+        "Copied from the main checkout: .env."
+    );
+    assert!(!repo.linked.join(".env.unignored_here").exists());
+    assert!(!repo.linked.join(".env.deleted_tracked").exists());
 }

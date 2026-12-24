@@ -22,32 +22,70 @@ const PREVIOUS: &str = "peer-mailbox";
 /// The member of a JSON file that holds the servers.
 const SERVERS: &str = "mcpServers";
 
-/// Puts the server in and takes the previous one out. What a user has added to its entry stays.
+/// Puts the server in and takes the previous one out, leaving unrelated servers with the same names
+/// untouched. What a user has added to an existing ork entry stays.
 pub(crate) fn install(harness: Harness, text: &str, ork: &Path) -> Result<String> {
-    let layout = Layout::of(text);
-    let mut root = Members::of(text)?;
-    let mut servers = Members::of(root.get(SERVERS).unwrap_or("{}"))?;
-    let mut own = Members::of(servers.get(NAME).unwrap_or("{}"))?;
-    own.set("command", layout.value(3, &ork)?);
-    own.set("args", layout.value(3, &arguments(harness))?);
-    servers.set(NAME, layout.object(2, &own)?);
-    servers.retain(|name, _| name != PREVIOUS);
-    root.set(SERVERS, layout.object(1, &servers)?);
-    layout.object(0, &root)
+    edit_servers(text, |layout, servers| {
+        let can_write = parsed(servers, NAME)?.as_ref().is_none_or(is_own_server);
+        let drop_prev = parsed(servers, PREVIOUS)?
+            .as_ref()
+            .is_some_and(is_previous_server);
+        if can_write {
+            let mut own = Members::of(servers.get(NAME).unwrap_or("{}"))?;
+            own.set("command", layout.value(3, &ork)?);
+            own.set("args", layout.value(3, &arguments(harness))?);
+            servers.set(NAME, layout.object(2, &own)?);
+        }
+        if drop_prev {
+            servers.retain(|name, _| name != PREVIOUS);
+        }
+        Ok(can_write || drop_prev)
+    })
 }
 
-/// Takes the server out and leaves everything else as it was.
+/// Takes the server out if it is ork's own, and leaves everything else as it was.
 pub(crate) fn remove(text: &str) -> Result<String> {
+    edit_servers(text, |_, servers| {
+        let drop_own = parsed(servers, NAME)?.as_ref().is_some_and(is_own_server);
+        if drop_own {
+            servers.retain(|name, _| name != NAME);
+        }
+        Ok(drop_own)
+    })
+}
+
+fn parsed(servers: &Members, name: &str) -> Result<Option<Value>> {
+    servers.get(name).map(serde_json::from_str).transpose()
+}
+
+fn edit_servers(
+    text: &str,
+    change: impl FnOnce(&Layout<'_>, &mut Members) -> Result<bool>,
+) -> Result<String> {
     let layout = Layout::of(text);
     let mut root = Members::of(text)?;
     let mut servers = Members::of(root.get(SERVERS).unwrap_or("{}"))?;
-    if servers.get(NAME).is_none() {
+    if !change(&layout, &mut servers)? {
         return Ok(text.to_owned());
     }
-    servers.retain(|name, _| name != NAME);
     root.set(SERVERS, layout.object(1, &servers)?);
     root.retain(|name, _| name != SERVERS || !servers.is_empty());
     layout.object(0, &root)
+}
+
+/// Reports any unrelated `ork` or `peer-mailbox` entry in a JSON server configuration.
+pub(crate) fn foreign_obstacle(task: Task, text: &str) -> Option<Obstacle> {
+    if task == Task::Remove {
+        return None;
+    }
+    let servers = Members::of(Members::of(text).ok()?.get(SERVERS)?).ok()?;
+    let foreign_ork = parsed(&servers, NAME)
+        .ok()?
+        .is_some_and(|v| !is_own_server(&v));
+    let foreign_prev = parsed(&servers, PREVIOUS)
+        .ok()?
+        .is_some_and(|v| !is_previous_server(&v));
+    conflict(foreign_ork, foreign_prev)
 }
 
 /// True when the user has switched the server off, which only Antigravity notes there.
@@ -59,6 +97,51 @@ pub(crate) fn is_off(text: &str) -> bool {
         Some(own.get("disabled")? == "true")
     };
     is_off().unwrap_or_default()
+}
+
+/// True when an `ork` entry starts `ork` or `ork2` with `mcp` as its subcommand.
+fn is_own_server(entry: &Value) -> bool {
+    let cmd = entry
+        .get("command")
+        .and_then(Value::as_str)
+        .and_then(|c| Path::new(c).file_name());
+    let is_ork = cmd
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| matches!(n, "ork" | "ork2"));
+    let first = entry
+        .get("args")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first());
+    is_ork && first.and_then(Value::as_str) == Some("mcp")
+}
+
+/// True when a `peer-mailbox` entry points to the loopback daemon or Python script of the previous tool.
+fn is_previous_server(entry: &Value) -> bool {
+    let is_url = ["url", "serverUrl", "httpUrl"]
+        .into_iter()
+        .filter_map(|key| entry.get(key).and_then(Value::as_str))
+        .any(|url| url.contains("127.0.0.1"));
+    let args = entry
+        .get("args")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let is_script = entry
+        .get("command")
+        .into_iter()
+        .chain(args)
+        .filter_map(Value::as_str)
+        .any(|part| part.contains("mailbox_mcp.py"));
+    is_url || is_script
+}
+
+fn conflict(foreign_ork: bool, foreign_previous: bool) -> Option<Obstacle> {
+    match (foreign_ork, foreign_previous) {
+        (true, true) => Some(Obstacle::ForeignBoth),
+        (true, false) => Some(Obstacle::ForeignServer),
+        (false, true) => Some(Obstacle::ForeignPrevious),
+        (false, false) => None,
+    }
 }
 
 /// What ork is told when a harness starts it as a server.
@@ -78,38 +161,62 @@ pub(crate) fn in_codex(
     let mut codex = AppServer::start(Command::new(codex).env("CODEX_HOME", home))?;
     let settings = codex.ask("config/read", &json!({}))?;
     let server = |name: &str| settings.pointer(&format!("/config/mcp_servers/{name}"));
-    let own = server(NAME);
-    let (command, arguments) = (ork.to_string_lossy(), json!(arguments(Harness::Codex)));
-    let variables = passed_on(own, variables);
-    let is_right = own.is_some_and(|own| {
-        own["command"] == *command && own["args"] == arguments && own["env_vars"] == variables
-    });
-    let is_current = is_right && server(PREVIOUS).is_none();
-    let (state, edits) = match task {
-        Task::Install if !is_current => {
-            let edits = vec![
-                edit(PREVIOUS, &Value::Null),
-                edit(&format!("{NAME}.command"), &json!(command)),
-                edit(&format!("{NAME}.args"), &arguments),
-                edit(&format!("{NAME}.env_vars"), &variables),
-            ];
-            (State::Installed, edits)
+    let (own, previous) = (server(NAME), server(PREVIOUS));
+    let (own_ok, drop_prev) = (
+        own.is_none_or(is_own_server),
+        previous.is_some_and(is_previous_server),
+    );
+    let foreign_prev = task != Task::Remove && previous.is_some() && !drop_prev;
+    let (command, args) = (ork.to_string_lossy(), json!(arguments(Harness::Codex)));
+    let vars = passed_on(own.filter(|_| own_ok), variables);
+    let is_right = own_ok
+        && own.is_some_and(|o| {
+            o["command"] == *command && o["args"] == args && o["env_vars"] == vars
+        });
+    let installed = if own_ok {
+        State::Installed
+    } else {
+        State::Missing
+    };
+    let mut edits = Vec::new();
+    let state = match task {
+        Task::Install => {
+            if drop_prev {
+                edits.push(edit(PREVIOUS, &Value::Null));
+            }
+            if own_ok && !is_right {
+                for (k, v) in [
+                    ("command", json!(command)),
+                    ("args", args),
+                    ("env_vars", vars),
+                ] {
+                    edits.push(edit(&format!("{NAME}.{k}"), &v));
+                }
+            }
+            installed
         }
-        Task::Install => (State::Installed, vec![]),
-        Task::Remove if own.is_some() => (State::Missing, vec![edit(NAME, &Value::Null)]),
-        Task::Check if is_current => (State::Installed, vec![]),
-        Task::Check if own.is_some() => (State::Outdated, vec![]),
-        Task::Check | Task::Remove => (State::Missing, vec![]),
+        Task::Remove => {
+            if own_ok && own.is_some() {
+                edits.push(edit(NAME, &Value::Null));
+            }
+            State::Missing
+        }
+        Task::Check if is_right && !drop_prev => State::Installed,
+        Task::Check if own_ok && own.is_some() => State::Outdated,
+        Task::Check => State::Missing,
     };
     let has_changed = !edits.is_empty();
     if has_changed {
         codex.ask("config/batchWrite", &json!({ "edits": edits }))?;
     }
     let is_off = state == State::Installed && own.is_some_and(|own| own["enabled"] == false);
+    let obstacle = (task != Task::Remove)
+        .then(|| conflict(!own_ok, foreign_prev).or_else(|| is_off.then_some(Obstacle::Off)))
+        .flatten();
     Ok(Outcome {
         state,
         has_changed,
-        obstacle: is_off.then_some(Obstacle::Off),
+        obstacle,
     })
 }
 

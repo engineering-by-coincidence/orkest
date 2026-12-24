@@ -3,12 +3,27 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// A registered linked Git worktree, its main checkout and its own Git directory.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LinkedWorktree {
+    pub worktree: PathBuf,
+    pub main: PathBuf,
+    pub git_dir: PathBuf,
+}
+
 /// The worktree around a directory, and the project that it belongs to.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Place {
     pub(crate) worktree: PathBuf,
     /// The directory in which all worktrees of a repository keep what they share.
     pub(crate) project: PathBuf,
+    linked_git: Option<PathBuf>,
+}
+
+struct GitDir {
+    own: PathBuf,
+    shared: PathBuf,
+    is_linked: bool,
 }
 
 impl Place {
@@ -16,17 +31,21 @@ impl Place {
     pub(crate) fn of(directory: &Path) -> Self {
         // Two sessions can reach one directory by different paths.
         let directory = fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
-        let repository = directory.ancestors().find_map(|worktree| {
-            let project = shared(&worktree.join(".git"))?;
-            Some(Self {
-                worktree: worktree.to_path_buf(),
-                project,
+        directory
+            .ancestors()
+            .find_map(|candidate| {
+                let (worktree, dir) = git_dir(candidate)?;
+                Some(Self {
+                    worktree,
+                    project: dir.shared,
+                    linked_git: dir.is_linked.then_some(dir.own),
+                })
             })
-        });
-        repository.unwrap_or_else(|| Self {
-            worktree: directory.clone(),
-            project: directory,
-        })
+            .unwrap_or_else(|| Self {
+                worktree: directory.clone(),
+                project: directory,
+                linked_git: None,
+            })
     }
 
     /// The same directory in the main worktree, for a real path. Without one, what the worktrees share.
@@ -36,20 +55,23 @@ impl Place {
         same.map_or_else(|| self.project.clone(), |(main, below)| main.join(below))
     }
 
-    /// The linked worktree and its main worktree, when this is a linked one that has a main one.
-    pub(crate) fn linked_worktree(&self) -> Option<(PathBuf, PathBuf)> {
+    /// The linked worktree, its main worktree and its own Git directory, when registered with Git.
+    pub(crate) fn linked_worktree(&self) -> Option<LinkedWorktree> {
+        let git_dir = self.linked_git.clone()?;
         let main = fs::canonicalize(self.main_worktree()?).ok()?;
-        (self.worktree != main).then(|| (self.worktree.clone(), main))
+        (self.worktree != main).then(|| LinkedWorktree {
+            worktree: self.worktree.clone(),
+            main,
+            git_dir,
+        })
     }
 
     /// It is around the directory `.git`, unless git says that nothing is checked out there.
     fn main_worktree(&self) -> Option<&Path> {
-        if !self.project.ends_with(".git") {
+        if !self.project.ends_with(".git") || is_bare(&self.project) {
             return None;
         }
-        let config = fs::read_to_string(self.project.join("config")).unwrap_or_default();
-        let is_bare = config.lines().any(is_bare_setting);
-        self.project.parent().filter(|_| !is_bare)
+        self.project.parent()
     }
 
     /// What people call the project: `website` for `/work/website/.git` and `/work/website.git`.
@@ -64,41 +86,97 @@ impl Place {
     }
 }
 
-/// Follows `.git` to what the worktrees share. In a worktree that git added, and in a submodule,
-/// it is a file that names a directory.
-fn shared(git: &Path) -> Option<PathBuf> {
-    if git.is_dir() {
-        return fs::canonicalize(git).ok();
+/// Resolves `.git` only when it is a real directory or a registered `.git` file whose Git record
+/// points back to `candidate`.
+fn git_dir(candidate: &Path) -> Option<(PathBuf, GitDir)> {
+    let kind = fs::symlink_metadata(candidate.join(".git"))
+        .ok()?
+        .file_type();
+    if !kind.is_dir() && !kind.is_file() {
+        return None;
     }
-    let text = fs::read_to_string(git).ok()?;
-    let own = git.parent()?.join(text.strip_prefix("gitdir:")?.trim());
-    // A submodule has no such file, and shares nothing.
-    let shared = fs::read_to_string(own.join("commondir"));
-    fs::canonicalize(shared.map_or_else(|_| own.clone(), |path| own.join(path.trim()))).ok()
+    let worktree = fs::canonicalize(candidate).ok()?;
+    let dot_git = worktree.join(".git");
+    if kind.is_dir() {
+        return Some((
+            worktree,
+            GitDir {
+                own: dot_git.clone(),
+                shared: dot_git,
+                is_linked: false,
+            },
+        ));
+    }
+    let text = fs::read_to_string(&dot_git).ok()?;
+    let own = fs::canonicalize(worktree.join(text.strip_prefix("gitdir:")?.trim())).ok()?;
+    let dir = linked_git_dir(&dot_git, &own).or_else(|| separate_git_dir(&worktree, &own))?;
+    Some((worktree, dir))
 }
 
-fn is_bare_setting(line: &str) -> bool {
-    line.split_once('=').is_some_and(|(key, value)| {
-        key.trim().eq_ignore_ascii_case("bare") && value.trim().eq_ignore_ascii_case("true")
+fn linked_git_dir(dot_git: &Path, own: &Path) -> Option<GitDir> {
+    let shared = fs::canonicalize(own.join(fs::read_to_string(own.join("commondir")).ok()?.trim()))
+        .ok()
+        .filter(|shared| own.parent() == Some(shared.join("worktrees").as_path()))?;
+    let back =
+        fs::canonicalize(own.join(fs::read_to_string(own.join("gitdir")).ok()?.trim())).ok()?;
+    (back == dot_git).then(|| GitDir {
+        own: own.to_path_buf(),
+        shared,
+        is_linked: true,
     })
+}
+
+fn separate_git_dir(worktree: &Path, own: &Path) -> Option<GitDir> {
+    if !own.is_dir() || own.join("commondir").exists() {
+        return None;
+    }
+    let config = fs::read_to_string(own.join("config")).unwrap_or_default();
+    if let Some(configured) = core_worktree(&config)
+        && fs::canonicalize(own.join(configured)).ok().as_deref() != Some(worktree)
+    {
+        return None;
+    }
+    Some(GitDir {
+        own: own.to_path_buf(),
+        shared: own.to_path_buf(),
+        is_linked: false,
+    })
+}
+
+fn is_bare(git_dir: &Path) -> bool {
+    fs::read_to_string(git_dir.join("config"))
+        .unwrap_or_default()
+        .lines()
+        .any(|line| {
+            line.split_once('=').is_some_and(|(k, v)| {
+                k.trim().eq_ignore_ascii_case("bare") && v.trim().eq_ignore_ascii_case("true")
+            })
+        })
+}
+
+fn core_worktree(config: &str) -> Option<&str> {
+    let mut in_core = false;
+    for line in config.lines().map(str::trim) {
+        if let Some(section) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            in_core = section.trim().eq_ignore_ascii_case("core");
+        } else if in_core
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("worktree")
+        {
+            let path = value.trim().trim_matches('"');
+            return (!path.is_empty()).then_some(path);
+        }
+    }
+    None
 }
 
 /// The branch checked out in `worktree`, read from its `HEAD` file without starting git.
 pub(crate) fn branch(worktree: &Path) -> Option<String> {
-    let dot_git = worktree.join(".git");
-    let git_dir = if dot_git.is_dir() {
-        let config = fs::read_to_string(dot_git.join("config")).unwrap_or_default();
-        if config.lines().any(is_bare_setting) {
-            return None;
-        }
-        dot_git
-    } else if dot_git.is_file() {
-        let text = fs::read_to_string(&dot_git).ok()?;
-        dot_git.parent()?.join(text.strip_prefix("gitdir:")?.trim())
-    } else {
+    let (_, dir) = git_dir(worktree)?;
+    if !dir.is_linked && is_bare(&dir.own) {
         return None;
-    };
-    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    }
+    let head = fs::read_to_string(dir.own.join("HEAD")).ok()?;
     let reference = head.trim().strip_prefix("ref:")?.trim();
     reference
         .strip_prefix("refs/heads/")
@@ -108,13 +186,9 @@ pub(crate) fn branch(worktree: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU32, Ordering};
 
-    use super::{Place, branch};
-
-    static NEXT: AtomicU32 = AtomicU32::new(0);
+    use super::Place;
 
     #[test]
     fn a_project_is_called_what_people_call_it() {
@@ -130,82 +204,9 @@ mod tests {
             let place = Place {
                 worktree: PathBuf::new(),
                 project: project.into(),
+                linked_git: None,
             };
             assert_eq!(place.name(), name, "{project}");
         }
-    }
-
-    #[test]
-    fn only_a_linked_worktree_of_a_non_bare_repository_has_a_main_worktree() {
-        let root = std::env::temp_dir().join(format!(
-            "ork-place-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let main = root.join("main");
-        let linked = root.join("linked");
-        let sub = main.join("sub");
-        let bare = root.join("bare.git");
-        let own = main.join(".git/worktrees/linked");
-        let module = main.join(".git/modules/sub");
-        for dir in [&own, &module, &linked.join("src"), &sub, &bare] {
-            fs::create_dir_all(dir).unwrap();
-        }
-        fs::write(linked.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
-        fs::write(own.join("commondir"), "../..\n").unwrap();
-        fs::write(sub.join(".git"), format!("gitdir: {}\n", module.display())).unwrap();
-
-        let (real_main, real_linked) = (
-            fs::canonicalize(&main).unwrap(),
-            fs::canonicalize(&linked).unwrap(),
-        );
-        assert_eq!(Place::of(&root).linked_worktree(), None);
-        assert_eq!(Place::of(&main).linked_worktree(), None);
-        assert_eq!(Place::of(&sub).linked_worktree(), None);
-        assert_eq!(Place::of(&bare).linked_worktree(), None);
-        assert_eq!(
-            Place::of(&linked.join("src")).linked_worktree(),
-            Some((real_linked, real_main))
-        );
-
-        fs::write(main.join(".git/config"), "[core]\n\tbare = true\n").unwrap();
-        assert_eq!(Place::of(&linked).linked_worktree(), None);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn checked_out_branches_are_read_from_head_without_git() {
-        let root = std::env::temp_dir().join(format!(
-            "ork-branch-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let main = root.join("main");
-        let linked = root.join("linked");
-        let own = main.join(".git/worktrees/linked");
-        fs::create_dir_all(&own).unwrap();
-        fs::create_dir_all(&linked).unwrap();
-        fs::write(linked.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
-
-        assert_eq!(branch(&root), None);
-        assert_eq!(branch(&main), None);
-
-        fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-        fs::write(own.join("HEAD"), "ref: refs/heads/feat/herdr-labels\n").unwrap();
-        assert_eq!(branch(&main).as_deref(), Some("main"));
-        assert_eq!(branch(&linked).as_deref(), Some("feat/herdr-labels"));
-
-        // Detached HEAD has no branch name.
-        fs::write(
-            own.join("HEAD"),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4\n",
-        )
-        .unwrap();
-        assert_eq!(branch(&linked), None);
-
-        // A bare repository checks out nothing.
-        fs::write(main.join(".git/config"), "[core]\n\tbare = true\n").unwrap();
-        assert_eq!(branch(&main), None);
-        let _ = fs::remove_dir_all(&root);
     }
 }

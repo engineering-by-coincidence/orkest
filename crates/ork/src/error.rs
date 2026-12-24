@@ -20,7 +20,10 @@ pub(crate) enum Error {
     Input(io::Error),
     Run(String, io::Error),
     Event(serde_json::Error),
-    NotACheck(String),
+    NotACheck {
+        command: String,
+        task: Option<String>,
+    },
     NotOnPath(String),
     NoHarness,
     NoWorker(Vec<&'static str>),
@@ -152,12 +155,17 @@ impl Error {
                 write!(formatter, "this session has no message with the id `{id}`")
             }
             Self::Tool(error) => write!(formatter, "could not read the call: {error}"),
-            Self::NotACheck(command) => write!(
-                formatter,
-                "the gate only runs a test, a build or a check that ends by itself, and this does \
-                 not look like one: {command}\nRun it without the gate. If there is a test, build or \
-                 check inside it, put the gate right in front of that."
-            ),
+            Self::NotACheck { command, task } => {
+                let what = task
+                    .as_deref()
+                    .map_or_else(|| "this".to_owned(), |task| format!("`{task}`"));
+                write!(
+                    formatter,
+                    "the gate only runs a test, a build or a check that ends by itself, and {what} \
+                     does not look like one: {command}\nRun it without the gate. If there is a \
+                     test, build or check inside it, put the gate right in front of that."
+                )
+            }
         }
     }
 }
