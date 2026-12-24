@@ -1,17 +1,18 @@
 //! ork hook: answer a harness, note what its session does, and hand over mail.
 
+mod helpers;
+
 use std::io;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ork_gate::Gate;
-use ork_harness::{Command, Effort as EventEffort, Event, Harness, Moment, Phase, SessionEvent};
+use ork_harness::{Answer, Command, Event, EventContext, Harness, Moment, Phase, SessionEvent};
 use ork_home::Home;
-use ork_mail::Taken;
+use ork_mail::{Mail, Taken};
 use ork_sessions::{Effort, Recorded, Session, Sessions, Sighting, State, SubAgent, SubAgents};
-use serde_json::Value;
 
+use self::helpers::{effort, first_files, join, populate, prepare_gate, turn_marker, welcome};
 use crate::commands::{home, mail, note_route};
 use crate::environment::{self, Environment};
 use crate::error::Error;
@@ -19,7 +20,7 @@ use crate::herdr;
 use crate::texts::{self, Access};
 
 type Step = (Moment, Option<String>, Option<String>, Option<Taken>);
-pub(crate) type Outcome = (Option<Value>, Option<Taken>);
+pub(crate) type Outcome = (Option<Answer>, Option<Taken>);
 
 struct Hook<'a> {
     harness: Harness,
@@ -31,7 +32,14 @@ struct Hook<'a> {
 
 /// Reads one event from standard input. No answer means that the harness carries on.
 pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Outcome, Error> {
-    let event = harness.event(io::stdin().lock()).map_err(Error::Event)?;
+    let harness_home = environment.places().home(harness);
+    let context = EventContext {
+        session_id: environment.caller_id(harness),
+        home: harness_home.as_deref(),
+    };
+    let event = harness
+        .event(io::stdin().lock(), context)
+        .map_err(Error::Event)?;
     let deadline = Instant::now() + mail::FAVOUR;
     let (moment, text, title, taken) = match event {
         Event::Command(command) => return on_command(harness, &command, deadline, environment),
@@ -76,7 +84,9 @@ fn on_command(
             let _ = ctx.note_command(command);
         }
         return Ok((
-            Some(harness.refusal(&texts::refusal(&heavy, program))),
+            Some(Answer::Json(
+                harness.refusal(&texts::refusal(&heavy, program)),
+            )),
             None,
         ));
     }
@@ -88,9 +98,14 @@ fn on_command(
         ctx.sync_sub_agent(event)?;
         return Ok((answer(None), None));
     }
-    let (letters, taken) = match &command.reader {
-        Some(id) => ctx.read_on_command(id, command)?,
-        None => (None, None),
+    let (letters, taken) = if let Some(id) = &command.reader {
+        ctx.read_on_command(id, command)?
+    } else {
+        // Its user has answered: a job in the background says nothing else before it ends.
+        if harness == Harness::Kiro {
+            ctx.note_command(command)?;
+        }
+        (None, None)
     };
     Ok((answer(letters.as_deref()), taken))
 }
@@ -120,6 +135,11 @@ impl<'a> Hook<'a> {
         self.sessions
             .get(self.harness.name(), id, environment::now().as_secs())
             .is_some()
+    }
+
+    fn wait_reminder(&self, mailbox: &str) -> Option<String> {
+        (self.harness == Harness::Kiro && !Mail::new(self.home.root()).is_waiting(mailbox))
+            .then(|| texts::start_mail_wait(&self.environment.program))
     }
 
     /// The open session that an event of a shared server belongs to. Only its window opens it.
@@ -238,6 +258,7 @@ impl<'a> Hook<'a> {
                 }
                 Ok(nothing)
             }
+            Phase::Step if self.harness == Harness::Kiro => self.on_after_tool(id, event),
             Phase::Step => {
                 self.after_step(id, self.goes_on_event(id, Some(event))?, &[]);
                 Ok(nothing)
@@ -293,6 +314,25 @@ impl<'a> Hook<'a> {
         }
     }
 
+    fn on_after_tool(&self, id: &str, event: &SessionEvent) -> Result<Step, Error> {
+        let now = environment::now().as_secs();
+        let is_working = self
+            .sessions
+            .get(self.harness.name(), id, now)
+            .is_some_and(|session| session.state == State::Working);
+        if !is_working {
+            return Ok((Moment::AfterTool, None, None, None));
+        }
+        let mailbox = ork_sessions::key(self.harness.name(), id);
+        let changed = self.goes_on_event(id, Some(event))?;
+        let gone = mail::catch_up(&self.home, &mailbox, self.deadline, self.environment);
+        self.after_step(id, changed, &gone);
+        let (letters, taken) =
+            mail::take_letters(&self.home, &mailbox, self.access(), 0, |_| true)?;
+        let text = letters.and_then(|letters| join([Some(letters), self.wait_reminder(&mailbox)]));
+        Ok((Moment::AfterTool, text, None, taken))
+    }
+
     fn record(&self, event: &SessionEvent, state: State) -> Result<Option<Recorded>, Error> {
         let prior = self.window_session(event);
         if prior.is_none() && !event.from_window {
@@ -308,9 +348,10 @@ impl<'a> Hook<'a> {
             } => SubAgents::Retain(running),
             _ => SubAgents::Keep,
         };
+        let places = self.environment.places();
         let of_window = |it: Session| (it.home, it.account, it.process);
         let here = || {
-            let home = self.environment.places().other(self.harness);
+            let home = places.other(self.harness);
             let account = self.environment.harness_account(self.harness);
             (
                 home.map(Path::to_path_buf),
@@ -319,11 +360,8 @@ impl<'a> Hook<'a> {
             )
         };
         let (home_dir, account, process) = prior.map_or_else(here, of_window);
-        let lock = self
-            .environment
-            .user_home
-            .as_deref()
-            .and_then(|h| self.harness.lock(h, &event.id));
+        let user_home = self.environment.user_home.as_deref();
+        let lock = user_home.and_then(|h| self.harness.lock(h, &event.id));
         let seen = Sighting {
             harness: self.harness.name(),
             id: &event.id,
@@ -338,6 +376,7 @@ impl<'a> Hook<'a> {
             is_clear: matches!(event.phase, Phase::Opened { is_clear: true, .. }),
             process,
             lock,
+            turn_marker: turn_marker(self.harness, &event.id, self.environment),
         };
         mail::finish_handovers(&self.home, Some(self.deadline));
         let now = environment::now().as_secs();
@@ -382,8 +421,10 @@ impl<'a> Hook<'a> {
             self.sessions
                 .sub_agent_stops(name, &event.id, &event.agent, now)
         } else {
-            let is_asking = matches!(self.harness, Harness::ClaudeCode | Harness::OpenCode)
-                && event.phase == Phase::Question;
+            let is_asking = matches!(
+                self.harness,
+                Harness::ClaudeCode | Harness::OpenCode | Harness::Kiro
+            ) && event.phase == Phase::Question;
             let agent = SubAgent {
                 id: &event.agent,
                 kind: event.agent_kind.as_deref(),
@@ -431,67 +472,11 @@ impl<'a> Hook<'a> {
             None
         };
         let guide = recorded.has_started.then(|| texts::guide(access));
+        let wait = self.wait_reminder(&mailbox);
         let start = join([files, welcome, guide]);
-        let besides = start.as_ref().map_or(0, String::len);
+        let besides =
+            start.as_ref().map_or(0, String::len) + wait.as_ref().map_or(0, |it| it.len() + 2);
         let (letters, taken) = mail::take_letters(&self.home, &mailbox, access, besides, |_| true)?;
-        Ok((Moment::Prompt, join([start, letters]), None, taken))
-    }
-}
-
-/// What an agent has to know that begins to work.
-fn welcome(
-    own: &Session,
-    sessions: &Sessions,
-    access: Access<'_>,
-) -> Result<Option<String>, Error> {
-    let mut others = sessions
-        .open(environment::now().as_secs())
-        .map_err(Error::Look)?;
-    others.retain(|other| other.worktree == own.worktree && other.key() != own.key());
-    if !others.is_empty() {
-        return Ok(Some(texts::welcome(own, &others, access)));
-    }
-    // The MCP server asks those that have its tools. The others cannot be woken before they run a
-    // command of ork, and this is one.
-    Ok(matches!(access, Access::Command(_)).then(|| texts::request(own, access)))
-}
-
-fn first_files(
-    recorded: &Recorded,
-    sessions: &Sessions,
-    environment: &Environment,
-) -> Option<String> {
-    if recorded.is_new {
-        populate(&recorded.session.directory, environment)
-    } else if recorded.has_started {
-        sessions.take_note(&recorded.session)
-    } else {
-        None
-    }
-}
-
-fn populate(directory: &Path, environment: &Environment) -> Option<String> {
-    let git = environment.find("git");
-    texts::copied_files(&ork_worktree::populate(directory, git.as_deref()))
-}
-
-fn join<const N: usize>(parts: [Option<String>; N]) -> Option<String> {
-    let texts: Vec<String> = parts.into_iter().flatten().collect();
-    (!texts.is_empty()).then(|| texts.join("\n\n"))
-}
-
-fn effort(effort: &EventEffort) -> Effort<'_> {
-    match effort {
-        EventEffort::Unchanged => Effort::Unchanged,
-        EventEffort::Default => Effort::Default,
-        EventEffort::Named(level) => Effort::Named(level),
-    }
-}
-
-/// The command may need the gate in a sandbox where it cannot create the lock. `ork setup` did, in
-/// a directory that people clear now and then. If this fails, the gate itself says so.
-fn prepare_gate(environment: &Environment) {
-    if let Ok(home) = home(environment) {
-        let _ = Gate::new(home.root()).prepare();
+        Ok((Moment::Prompt, join([start, letters, wait]), None, taken))
     }
 }

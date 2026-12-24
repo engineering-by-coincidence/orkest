@@ -39,7 +39,7 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
         Command::Gate { command } => gate::run(command, environment),
         Command::Hook { harness } => {
             let (answer, taken) = hook::run(*harness, environment)?;
-            answer.as_ref().map(output::json).transpose()?;
+            answer.as_ref().map(output::answer).transpose()?;
             let _ = taken.map(ork_mail::Taken::commit);
             Ok(ExitCode::SUCCESS)
         }

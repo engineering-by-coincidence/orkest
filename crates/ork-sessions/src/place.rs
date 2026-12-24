@@ -11,6 +11,25 @@ pub struct LinkedWorktree {
     pub git_dir: PathBuf,
 }
 
+/// The root of the worktree around a directory, by its real path. Outside of a repository, the
+/// directory itself.
+pub fn worktree(directory: &Path) -> PathBuf {
+    Place::of(directory).worktree
+}
+
+/// The same directory in the main worktree of its repository, for a real path. If there is no such
+/// worktree, what all worktrees share. Outside of a repository, the directory itself.
+pub fn in_main_worktree(directory: &Path) -> PathBuf {
+    Place::of(directory).in_main_worktree(directory)
+}
+
+/// The registered linked worktree around a directory, the main worktree of its repository and its
+/// own Git directory, when all three exist. In the main worktree itself, in a bare repository, in
+/// a submodule, in an unregistered copy and outside of a repository this is nothing.
+pub fn linked_worktree(directory: &Path) -> Option<LinkedWorktree> {
+    Place::of(directory).linked_worktree()
+}
+
 /// The worktree around a directory, and the project that it belongs to.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Place {
@@ -91,7 +110,7 @@ fn nearest_dot_git(directory: &Path) -> Option<&Path> {
 }
 
 /// The nearest enclosing directory with a `.git` entry when that `.git` is unregistered or broken.
-pub(crate) fn broken_worktree(directory: &Path) -> Option<PathBuf> {
+pub fn broken_worktree(directory: &Path) -> Option<PathBuf> {
     let directory = fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
     let candidate = nearest_dot_git(&directory)?;
     git_dir(candidate)
@@ -184,7 +203,7 @@ fn core_worktree(config: &str) -> Option<&str> {
 }
 
 /// The branch checked out in `worktree`, read from its `HEAD` file without starting git.
-pub(crate) fn branch(worktree: &Path) -> Option<String> {
+pub fn branch(worktree: &Path) -> Option<String> {
     let (_, dir) = git_dir(worktree)?;
     if !dir.is_linked && is_bare(&dir.own) {
         return None;

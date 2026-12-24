@@ -31,7 +31,11 @@ fn main() -> ExitCode {
         Err(error) if error.is_closed_pipe() => ExitCode::SUCCESS,
         Err(error) => {
             output::failure(&error);
-            ExitCode::FAILURE
+            if environment.is_kiro_hook {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
@@ -42,6 +46,7 @@ fn usage(error: &clap::Error, environment: &Environment) -> ExitCode {
     let _ = error.print();
     match error.exit_code() {
         0 => ExitCode::SUCCESS,
+        _ if environment.is_kiro_hook => ExitCode::SUCCESS,
         // From a hook, a harness takes code 2 as an order to block the agent's command.
         _ if environment.is_hook => ExitCode::FAILURE,
         _ => ExitCode::from(2),

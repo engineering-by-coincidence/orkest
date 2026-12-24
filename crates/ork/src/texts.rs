@@ -51,7 +51,7 @@ impl<'a> Access<'a> {
     pub(crate) fn of(harness: Harness, program: &'a str) -> Self {
         match harness {
             Harness::ClaudeCode | Harness::Codex => Self::Tool(program),
-            Harness::Antigravity | Harness::OpenCode => Self::Command(program),
+            Harness::Antigravity | Harness::OpenCode | Harness::Kiro => Self::Command(program),
         }
     }
 
@@ -252,6 +252,22 @@ pub(crate) fn addition(text: &str) -> String {
     format!(
         "You were interrupted because the other agent has something to add. Take it into account, and \
          go on.\n\n{text}"
+    )
+}
+
+/// What `ork mail wait` tells a Kiro background job once a message is ready for the next hook.
+pub(crate) const MAIL_NEXT_PROMPT: &str = "there is mail, and it comes with the next prompt";
+
+/// What `ork mail wait` says when another background wait is already running for that session.
+pub(crate) fn wait_running(program: &str) -> String {
+    format!("`{program} mail wait` is already running")
+}
+
+/// What a hook tells a Kiro agent while no background job waits for mail.
+pub(crate) fn start_mail_wait(program: &str) -> String {
+    format!(
+        "Start `{program} mail wait --for 2592000` in the background (`start_in_background`: \
+         `true`), because without it nobody can wake this session."
     )
 }
 

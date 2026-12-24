@@ -88,7 +88,7 @@ The agent reads the reason after `Tool "execute_bash" was intercepted by PreTool
 | The agent is done                        | `Stop`                                               |
 | `Esc` or `Ctrl+C` during a turn (3.11)   | None, and no `Stop`                                  |
 | `/compact`                               | `PreCompact`, `PostCompact`, `reason` `manual`       |
-| `/clear`                                 | `SessionEnd` (`other`); a new id at the next prompt  |
+| `/clear`; it ends background jobs too    | `SessionEnd` (`other`); a new id at the next prompt  |
 | `/quit`                                  | `SessionEnd` (`other`)                               |
 | Its terminal closes (SIGHUP)             | `SessionEnd` (`shutdown`)                            |
 | `kill -9` of `kiro-cli`                  | `SessionEnd` (`shutdown`); its children end too      |
@@ -101,13 +101,13 @@ The agent reads the reason after `Tool "execute_bash" was intercepted by PreTool
 - **A Stop hook keeps a turn going once.** When the agent stops again no `Stop` comes, also not
   after a tool call (3.11). The next `Stop` ends the next prompt.
 - **An open session has a lease,** `$KIRO_HOME/session-leases/<session_id>.lease`, with `pid` (the
-  engine), `parentPid` (the terminal UI), `acquiredAt` and `clientName` `kiro-cli`. It is written
-  when the session opens and removed at `SessionEnd`. A new engine rewrites it; after `/clear` the
-  same engine writes one for the new id. After `kill -9` of all processes it stays, with a dead
-  `pid`. No process holds it open or locked.
-- **A turn has a marker** in `~/Library/Application Support/kiro-cli/run/turn-markers`, shared by
-  all homes: `<pid>-<ms>.json`, with the pid of the terminal UI. It was there during a turn and gone
-  after it, also after `Esc` (3.11).
+  engine), `parentPid` (the terminal UI) and `clientName`: `kiro-cli` in a window, `Kiro CLI
+  (non-interactive)` in a run without one. It is written when the session opens and removed at
+  `SessionEnd`. A new engine rewrites it; after `/clear` the same engine writes one for the new id.
+  After `kill -9` of all processes it stays, with a dead `pid`. No process holds it open or locked.
+- **A turn has a marker,** `<pid>-<ms>.json` with the pid of the terminal UI. It is there before
+  `UserPromptSubmit` runs and while `Stop` runs, and gone right after `Stop` and after `Esc`. All
+  homes share the directory, which a hook in a window finds in `KIRO_TURN_MARKER_DIR`.
 
 ## Telling the agent something
 
@@ -137,6 +137,8 @@ with a `prompt` that began `[JOB NOTIFICATION]` and held the output. The agent d
   instructions come from hooks the user configured. So the mail belongs in `UserPromptSubmit`.
 - According to https://kiro.dev/docs/cli/chat/background-jobs.md a job that ends during a turn is
   read in that turn, and jobs stop with the session.
+- **A run without a window waits for its jobs.** With one that did not end, `--no-interactive` hung
+  for 35 seconds after `Stop` and exited 1.
 - **kmux** (`kiro-cli kmux`, 3.12.0 and later) lets the sessions of one kmux project message each
   other, according to https://kiro.dev/docs/cli/kmux.md. A plain `kiro-cli chat` had no kmux
   socket. Not tried.
@@ -177,24 +179,22 @@ The documentation names `allow` as the default `fsMode`; a file without it behav
 
 ## What follows for ork
 
-- **Setup** writes `~/.kiro/hooks/ork.json` (under `KIRO_HOME` when set) for `SessionStart`,
-  `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `PreCompact`,
-  `PostCompact` and `SessionEnd`, and the server in `settings/mcp.json`. There is no trust step.
-- **The refusal** is the JSON above with code 0. `ork hook` never exits 2 before a tool, and never 1
-  at `Stop`, which makes the agent go on. Code 127 and a signal let a command run; 101 is untried.
-- **Presence** starts at the first `UserPromptSubmit`, before `SessionStart`. Model and effort come
-  from `session.json`. A session is gone after `SessionEnd`, or when its lease's `pid` has ended
-  and no new engine took over. `/clear` and `/quit` send the same event, but after `/clear` the
-  same engine leases a new id, so name and mail can move over.
-- **Working** runs from `UserPromptSubmit` to `Stop`. `Esc` sends nothing, and nothing says when an
-  agent that a `Stop` hook sent on is done, so the turn marker has to end those. **Asking its
-  user** runs from `PermissionRequest` to the `PostToolUse` of that call.
-- **Waking** needs a background job of the agent, such as `ork mail wait`, which the hooks ask for
-  at the first prompt; the mail comes with `UserPromptSubmit`. A model can ignore the request, a
-  sandbox without `fsMode: allow` cannot run `ork`, and a session without the job stays asleep.
-- **An MCP server knows its session only through the engine,** the parent of it and of the hooks.
+- **Setup** writes `hooks/ork.json` in the home, and leaves a file of that name alone that is not
+  its own. There is no trust step. There is no MCP server either: agents use the commands.
+- **The refusal** is the JSON above. `ork hook kiro` always exits 0, also when it fails, because 2
+  would refuse a command and 1 would keep a turn going after `Stop`.
+- **A session** opens at `UserPromptSubmit`, if its lease names a window. Its process is the engine,
+  and another `session_id` than `KIRO_SESSION_ID` is a sub-agent. After `SessionEnd` with `other` it
+  stays while the engine lives, and the next session there takes over its name and mail.
+- **A run without a window is no session,** and is asked to start nothing. The gate still holds.
+- **Working** lasts from `UserPromptSubmit` to `Stop`. Without its turn marker it is interrupted.
+  **Asking its user** lasts from `PermissionRequest` to the next event of a tool.
+- **Waking:** hooks ask the agent to keep `ork mail wait --for 2592000` in the background, unless one
+  holds the lock on its mailbox. That ends once the session is idle and has mail, which
+  `UserPromptSubmit` hands over. During a turn mail comes at `PostToolUse`. A model can ignore the
+  request, a user can refuse it, and a sandbox without `fsMode: allow` cannot run it.
 
 ## Not tested
 
-A failed model request, a hook that answers `allow`, two hooks that disagree, `SubagentStop`,
-automatic compaction, kmux, custom agents, and a resume after `kill -9`.
+A failed model request, two hooks that disagree, `SubagentStop`, automatic compaction, kmux, custom
+agents, and a resume after `kill -9`.

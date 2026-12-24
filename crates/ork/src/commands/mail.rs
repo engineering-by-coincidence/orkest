@@ -29,6 +29,9 @@ const PROJECT: &str = "project";
 /// How often someone who waits looks into a mailbox.
 const PAUSE: Duration = Duration::from_millis(100);
 
+/// The same for a background job, which waits for days.
+const LONG_PAUSE: Duration = Duration::from_millis(500);
+
 /// What a session does with its mail.
 pub(crate) struct Desk<'a> {
     home: &'a Home,
@@ -123,8 +126,11 @@ pub(crate) fn run(action: &MailAction, environment: &Environment) -> Result<Repo
         }
         MailAction::Wait { seconds } => {
             let own = own(&sessions, environment)?;
-            Desk::new(&home, own, access, environment)
-                .wait(|| true, |waited| waited.as_secs() < *seconds)
+            let desk = Desk::new(&home, own, access, environment);
+            if desk.own.harness == Harness::Kiro.name() {
+                return desk.wait_kiro(*seconds);
+            }
+            desk.wait(|| true, |waited| waited.as_secs() < *seconds)
         }
     }
 }
@@ -255,6 +261,44 @@ impl<'a> Desk<'a> {
             text,
             taken,
         })
+    }
+
+    /// Waits in a background job of a Kiro session until that is idle and has mail, which its hook
+    /// then hands over. A session at work gets it after its next tool, and an interrupted one waits
+    /// for its user.
+    fn wait_kiro(&self, seconds: u64) -> Result<Report, Error> {
+        let mailbox = self.own.key();
+        let say = |text| Report::Unread {
+            messages: Vec::new(),
+            text,
+            taken: None,
+        };
+        let Some(_lock) = self.mail.try_wait(&mailbox).map_err(Error::Mailbox)? else {
+            return Ok(say(texts::wait_running(&self.environment.program)));
+        };
+        let start = Instant::now();
+        loop {
+            reconcile(self.home, Some(&mailbox), None, self.environment);
+            let now = environment::now().as_secs();
+            let Some(current) = self.sessions.get(&self.own.harness, &self.own.id, now) else {
+                return Ok(empty_unread());
+            };
+            if current.state == ork_sessions::State::Idle
+                && !current.is_asking()
+                && self
+                    .mail
+                    .unread(&mailbox)
+                    .map_err(Error::Mailbox)?
+                    .iter()
+                    .any(|message| !message.is_quiet)
+            {
+                return Ok(say(texts::MAIL_NEXT_PROMPT.to_owned()));
+            }
+            if start.elapsed().as_secs() >= seconds {
+                return Ok(empty_unread());
+            }
+            thread::sleep(LONG_PAUSE);
+        }
     }
 
     pub(crate) fn acknowledge(&self, ids: &[String]) -> Result<Report, Error> {

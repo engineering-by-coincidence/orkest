@@ -7,7 +7,8 @@ use ork_home::{at, beside, replace};
 
 use crate::clear::{self, CODEX_ENDED_KEPT};
 use crate::{
-    CLEAR, ENDED, FOCUS, KEPT, NEXT, NOTE, ROUTE, SESSION, Session, Sessions, UNLABELED, life,
+    CLEAR, ENDED, FOCUS, KEPT, NEXT, NOTE, ROUTE, SESSION, Session, Sessions, State, UNLABELED,
+    life,
 };
 
 /// A session whose files were removed because it had ended or died.
@@ -24,7 +25,7 @@ pub(crate) fn is_open(path: &Path, session: &Session, now: u64) -> bool {
     now.saturating_sub(session.since) < KEPT
         && !path.with_extension(ENDED).exists()
         && !path.with_extension(NEXT).exists()
-        && clear::is_fresh(path, now)
+        && clear::is_fresh(path, &session.harness, now)
         && life::exists(session.process)
         && is_locked != Some(false)
 }
@@ -36,9 +37,15 @@ pub(crate) fn read(path: &Path) -> Option<Session> {
 
 /// An open session, with what its agent says.
 pub(crate) fn open(path: &Path, now: u64) -> Option<Session> {
-    let session = read(path).filter(|session| is_open(path, session, now))?;
-    let focus = fs::read_to_string(path.with_extension(FOCUS)).ok();
-    Some(Session { focus, ..session })
+    let mut session = read(path).filter(|session| is_open(path, session, now))?;
+    if session.state == State::Working
+        && session.turn_marker.as_ref().and_then(life::has_turn_marker) == Some(false)
+    {
+        session.state = State::Interrupted;
+        session.asking.clear();
+    }
+    session.focus = fs::read_to_string(path.with_extension(FOCUS)).ok();
+    Some(session)
 }
 
 /// Removes a file that may be gone already.
@@ -281,6 +288,7 @@ mod tests {
             is_clear: false,
             process: std::process::id(),
             lock,
+            turn_marker: None,
         }
     }
 

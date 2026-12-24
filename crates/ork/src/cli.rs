@@ -47,7 +47,7 @@ pub(crate) enum Command {
     },
     /// Answer a harness hook. Harnesses call this; people do not.
     Hook {
-        /// The harness that calls: claude-code, codex, antigravity or opencode.
+        /// The harness that calls: claude-code, codex, antigravity, opencode or kiro.
         #[arg(value_parser = harness)]
         harness: Harness,
     },

@@ -65,6 +65,7 @@ fn hand_over_mailbox(
     }
     move_reported(from_dir, to_dir, &renumbered)?;
     move_history(from_dir, to_dir, &renumbered)?;
+    crate::wait::clear_wait(from_dir);
     let _ = fs::remove_dir(from_dir);
     Ok(renumbered)
 }
@@ -104,7 +105,7 @@ pub(crate) fn lock_directory(path: &Path, deadline: Option<Instant>) -> io::Resu
 }
 
 /// False when another file or directory has taken its place.
-fn is_file_at(file: &File, path: &Path) -> bool {
+pub(crate) fn is_file_at(file: &File, path: &Path) -> bool {
     let ids = |it: fs::Metadata| (it.dev(), it.ino());
     let there = fs::metadata(path).ok().map(ids);
     there.is_some() && file.metadata().ok().map(ids) == there

@@ -25,8 +25,11 @@ pub use crate::agents::{Agent, SubAgent, SubAgents};
 pub use crate::focus::{FocusError, caption};
 pub use crate::gone::Gone;
 use crate::gone::{clear_markers, is_open, open, read, remove, remove_rest};
-pub use crate::place::LinkedWorktree;
+pub use crate::life::TurnMarker;
 use crate::place::Place;
+pub use crate::place::{
+    LinkedWorktree, branch, broken_worktree, in_main_worktree, linked_worktree, worktree,
+};
 
 /// Seconds after which a session that nothing was heard of is dropped. Its next event brings it
 /// back. This is for the rare one that only seems open, because another program got its process id.
@@ -41,35 +44,6 @@ pub(crate) const CLEAR: &str = "clear";
 pub(crate) const ENDED: &str = "ended";
 pub(crate) const NEXT: &str = "next";
 pub(crate) const UNLABELED: &str = "unlabeled";
-
-/// The root of the worktree around a directory, by its real path. Outside of a repository, the
-/// directory itself.
-pub fn worktree(directory: &Path) -> PathBuf {
-    Place::of(directory).worktree
-}
-
-/// The same directory in the main worktree of its repository, for a real path. If there is no such
-/// worktree, what all worktrees share. Outside of a repository, the directory itself.
-pub fn in_main_worktree(directory: &Path) -> PathBuf {
-    Place::of(directory).in_main_worktree(directory)
-}
-
-/// The registered linked worktree around a directory, the main worktree of its repository and its
-/// own Git directory, when all three exist. In the main worktree itself, in a bare repository, in
-/// a submodule, in an unregistered copy and outside of a repository this is nothing.
-pub fn linked_worktree(directory: &Path) -> Option<LinkedWorktree> {
-    Place::of(directory).linked_worktree()
-}
-
-/// The branch checked out in a worktree, read directly from its Git `HEAD`.
-pub fn branch(worktree: &Path) -> Option<String> {
-    place::branch(worktree)
-}
-
-/// The nearest enclosing directory with a `.git` entry when that `.git` is unregistered or broken.
-pub fn broken_worktree(directory: &Path) -> Option<PathBuf> {
-    place::broken_worktree(directory)
-}
 
 /// The open sessions of one ork home.
 pub struct Sessions {
@@ -132,6 +106,9 @@ pub struct Session {
     pub process: u32,
     /// A file that its harness keeps locked while it is open.
     pub lock: Option<PathBuf>,
+    /// Where its harness keeps a marker file while a turn runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_marker: Option<TurnMarker>,
 }
 
 /// What an event says about the effort of a session.
@@ -160,6 +137,8 @@ pub struct Sighting<'a> {
     pub process: u32,
     /// A file that its harness may keep locked while it is open.
     pub lock: Option<PathBuf>,
+    /// Where its harness may keep a marker file while a turn runs.
+    pub turn_marker: Option<TurnMarker>,
 }
 
 /// A session after one of its hooks has seen it.
@@ -201,7 +180,7 @@ impl Sessions {
         // What a session left behind that was killed says nothing about the one that resumes it.
         let before = read(&path).filter(|before| is_open(&path, before, now));
         let mut dropped_clear = false;
-        let predecessor = if before.is_none() && seen.is_clear {
+        let predecessor = if before.is_none() && (seen.is_clear || seen.harness == "kiro") {
             self.predecessor(&seen, now)?
         } else {
             dropped_clear = self.mark_cleared_in_process(seen.harness, seen.id, seen.process, now);
@@ -231,11 +210,7 @@ impl Sessions {
             account: seen.account,
             // Not every event has these, and a cleared session runs in the same process.
             model: seen.model.or_else(|| prior.and_then(|it| it.model.clone())),
-            effort: match seen.effort {
-                Effort::Unchanged => prior.and_then(|it| it.effort.clone()),
-                Effort::Default => None,
-                Effort::Named(effort) => Some(effort.to_owned()),
-            },
+            effort: resolve_effort(seen.effort, prior),
             directory: seen.directory,
             worktree: place.worktree,
             project: place.project,
@@ -256,6 +231,7 @@ impl Sessions {
             process: seen.process,
             // A harness that stops using its lock must not make its sessions look closed.
             lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
+            turn_marker: active_turn_marker(seen.state, seen.turn_marker),
         };
         let changed = before.as_ref() != Some(&session);
         self.write_recorded(
@@ -434,6 +410,20 @@ impl Sessions {
 /// for that.
 pub fn key(harness: &str, id: &str) -> String {
     format!("{harness}-{:016x}", name::hash(id))
+}
+
+fn resolve_effort(effort: Effort<'_>, prior: Option<&Session>) -> Option<String> {
+    match effort {
+        Effort::Unchanged => prior.and_then(|it| it.effort.clone()),
+        Effort::Default => None,
+        Effort::Named(effort) => Some(effort.to_owned()),
+    }
+}
+
+fn active_turn_marker(state: State, marker: Option<TurnMarker>) -> Option<TurnMarker> {
+    marker
+        .filter(|_| state == State::Working)
+        .filter(|it| life::has_turn_marker(it) == Some(true))
 }
 
 impl Session {

@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// What starts the variables that a harness sets for the processes of one session.
-const OF_A_SESSION: [&str; 8] = [
+const OF_A_SESSION: [&str; 9] = [
     "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CODEX_", "ANTIGRAVITY_", "OPENCODE_SESSION_",
-    "OPENCODE_TERMINAL", "ORK_OPENCODE_",
+    "OPENCODE_TERMINAL", "ORK_OPENCODE_", "KIRO_SESSION_ID",
 ];
 
 /// A CLI that takes a task or a question.
