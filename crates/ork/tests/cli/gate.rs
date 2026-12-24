@@ -281,13 +281,30 @@ fn a_background_process_does_not_keep_the_gate_shut() {
     }
 }
 
+// Fill the reader's pipe but let the command finish through the upstream pipe.
+// Linux can give a busy user smaller pipes. Other platforms keep the usual load.
+fn slow_reader_text() -> String {
+    #[cfg(target_os = "linux")]
+    let bytes = {
+        let (reader, _writer) = std::io::pipe().expect("open a pipe");
+        let capacity = rustix::pipe::fcntl_getpipe_size(reader).expect("measure the pipe");
+        capacity + capacity / 2
+    };
+    #[cfg(not(target_os = "linux"))]
+    let bytes: usize = 102_000;
+
+    // Numbered lines that do not fit evenly reveal gaps or reordering.
+    (1..=bytes.div_ceil(85))
+        .map(|n| format!("{n:084}\n"))
+        .collect::<Vec<_>>()
+        .concat()
+}
+
 #[test]
 fn a_slow_reader_gets_everything_and_does_not_keep_the_gate_shut() {
     let sandbox = Sandbox::new();
     let read = |path: &Path| fs::read_to_string(path).unwrap();
-    // More than a pipe holds, and in pieces that do not fit into it evenly.
-    let text: Vec<_> = (1..=1200).map(|n| format!("{n:084}\n")).collect();
-    let text = text.concat();
+    let text = slow_reader_text();
     fs::write(sandbox.path("text"), &text).unwrap();
     let script = "echo tests; /bin/cat text; echo > ended; exit 3";
     fs::write(sandbox.path("check.sh"), script).unwrap();
@@ -336,7 +353,7 @@ fn late_output_still_comes_when_the_reader_was_slow() {
 #[test]
 fn a_slow_reader_of_one_stream_does_not_keep_the_other_one_open() {
     let sandbox = Sandbox::new();
-    let text = "more than a pipe holds\n".repeat(4000);
+    let text = slow_reader_text();
     fs::write(sandbox.path("text"), &text).unwrap();
     // What stays in the background has 200 MB for the other stream, and notes that it was cut off.
     let flood = "/bin/dd if=/dev/zero bs=4096 count=50000 >&2 2> /dev/null || echo > cut";
