@@ -4,6 +4,7 @@ description = "What each harness sends and understands, and how it is set up and
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

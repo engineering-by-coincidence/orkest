@@ -4,6 +4,7 @@ description = "Runs the CLI of another vendor for a session, and keeps a record 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

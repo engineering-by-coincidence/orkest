@@ -4,6 +4,7 @@ description = "Ignored files that a linked Git worktree needs from its main one"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
