@@ -1,11 +1,13 @@
 //! Concurrent pruning and retry limits of the mail store.
 
+use std::fs::{self, File};
+use std::io;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::time::Duration;
-use std::{fs, io, thread};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::{ATTEMPTS, KEPT, Letter, Mail, MailError, ORK, USER, write_in};
 
@@ -414,4 +416,40 @@ fn check_arriving_handover_round(mail: &Mail, round: u64) {
         .collect();
     texts.sort();
     assert_eq!(texts.len(), 12, "round {round}: {texts:?}");
+}
+
+#[test]
+fn held_mailbox_locks_time_out_after_200ms_instead_of_blocking_forever() {
+    let home = Directory::new();
+    let mail = Mail::new(&home.0);
+    let letter = Letter {
+        from: "sender-a",
+        harness: Some("codex"),
+        text: "locked message",
+        is_quiet: false,
+        to_project: false,
+    };
+    mail.send("locked-box", letter, Duration::from_secs(1))
+        .unwrap();
+
+    let held = File::open(home.0.join("mail/locked-box")).unwrap();
+    held.lock().unwrap();
+
+    let start = Instant::now();
+    let handover_err = mail.hand_over("locked-box", "dest-box").unwrap_err();
+    assert_eq!(handover_err.kind(), io::ErrorKind::WouldBlock);
+    assert!(start.elapsed() >= Duration::from_millis(180));
+    assert!(start.elapsed() < Duration::from_millis(900));
+
+    let report_start = Instant::now();
+    let report_err = mail
+        .report_unreported("locked-box", |_| true, |_, _| true)
+        .unwrap_err();
+    assert_eq!(report_err.kind(), io::ErrorKind::WouldBlock);
+    assert!(report_start.elapsed() >= Duration::from_millis(180));
+    assert!(report_start.elapsed() < Duration::from_millis(900));
+
+    drop(held);
+    mail.hand_over("locked-box", "dest-box").unwrap();
+    assert_eq!(mail.unread("dest-box").unwrap().len(), 1);
 }

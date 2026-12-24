@@ -136,7 +136,9 @@ impl Server<'_> {
         };
         let content = json!([{ "type": "text", "text": text }]);
         answer(id, Ok(json!({ "content": content, "isError": is_error })))?;
-        let _ = taken.map(Taken::commit);
+        if !self.cancelled().remove(id) {
+            let _ = taken.map(Taken::commit);
+        }
         Ok(())
     }
 

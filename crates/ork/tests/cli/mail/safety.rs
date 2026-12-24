@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -236,7 +237,7 @@ fn forwarding_follows_only_a_recorded_succession_relation_and_not_an_equal_name(
     let (ready, go) = (sandbox.path("ready"), sandbox.path("go"));
     let ork = env!("CARGO_BIN_EXE_ork");
     let turn = prompt("codex", &early, "/");
-    sandbox.script(
+    let stand_in = sandbox.script(
         "bin/codex",
         &format!(
             "if [ \"$3\" = '{early}' ]; then\n  \
@@ -248,6 +249,7 @@ fn forwarding_follows_only_a_recorded_succession_relation_and_not_an_equal_name(
             go.display(),
         ),
     );
+    let _ = Command::new(&stand_in).status().unwrap();
 
     let broadcast = agent(
         &sandbox,

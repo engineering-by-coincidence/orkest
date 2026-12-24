@@ -2,10 +2,11 @@
 //! duplicating, or overwriting messages.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io;
+use std::fs::{self, File, TryLockError};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
+use std::{io, thread};
 
 use crate::{
     MOVED, Mail, Message, READ, REPORTED, UNTOLD, claim_file, entries, file, files, place, write_in,
@@ -68,18 +69,26 @@ fn hand_over_mailbox(
     Ok(renumbered)
 }
 
-/// Locks a directory if it exists, re-opening if it was unlinked and recreated while waiting.
+const LOCK_WAIT: Duration = Duration::from_millis(200);
+const LOCK_PAUSE: Duration = Duration::from_millis(5);
+
+/// Locks a directory if it exists, waiting at most 200 ms so a stopped holder cannot stall hooks.
 pub(crate) fn lock_directory(path: &Path) -> io::Result<Option<File>> {
+    let deadline = Instant::now() + LOCK_WAIT;
     loop {
         let directory = match File::open(path) {
             Ok(directory) => directory,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(ork_home::at(path, &error)),
         };
-        directory
-            .lock()
-            .map_err(|error| ork_home::at(path, &error))?;
+        acquire_lock(&directory, path, deadline)?;
         let Ok(current) = fs::metadata(path) else {
+            if Instant::now() >= deadline {
+                return Err(ork_home::at(
+                    path,
+                    &io::Error::from(io::ErrorKind::WouldBlock),
+                ));
+            }
             continue;
         };
         let locked = directory
@@ -87,6 +96,29 @@ pub(crate) fn lock_directory(path: &Path) -> io::Result<Option<File>> {
             .map_err(|error| ork_home::at(path, &error))?;
         if (locked.dev(), locked.ino()) == (current.dev(), current.ino()) {
             return Ok(Some(directory));
+        }
+        if Instant::now() >= deadline {
+            return Err(ork_home::at(
+                path,
+                &io::Error::from(io::ErrorKind::WouldBlock),
+            ));
+        }
+    }
+}
+
+fn acquire_lock(directory: &File, path: &Path, deadline: Instant) -> io::Result<()> {
+    loop {
+        match directory.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    let busy = io::Error::from(io::ErrorKind::WouldBlock);
+                    return Err(ork_home::at(path, &busy));
+                }
+                thread::sleep(LOCK_PAUSE.min(deadline.saturating_duration_since(now)));
+            }
+            Err(TryLockError::Error(error)) => return Err(ork_home::at(path, &error)),
         }
     }
 }

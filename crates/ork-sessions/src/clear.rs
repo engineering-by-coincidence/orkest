@@ -101,8 +101,10 @@ impl Sessions {
         now: u64,
     ) -> io::Result<Option<Session>> {
         let mut candidates: Vec<_> = open
-            .filter(|it| {
-                it.state != State::Working && same_directory(&it.directory, &seen.directory)
+            .filter(|it| same_directory(&it.directory, &seen.directory))
+            .map(|it| {
+                let working = it.state == State::Working;
+                (it, working)
             })
             .collect();
         for file in self.files(ENDED)? {
@@ -116,12 +118,27 @@ impl Sessions {
                 && old.id != seen.id
                 && life::exists(old.process)
                 && same_directory(&old.directory, &seen.directory)
-                && !candidates.iter().any(|it| it.id == old.id)
+                && !candidates.iter().any(|(it, _)| it.id == old.id)
             {
-                candidates.push(old);
+                candidates.push((old, false));
             }
         }
-        Ok(only_one(candidates))
+        Ok((candidates.len() == 1)
+            .then(|| candidates.pop())
+            .flatten()
+            .and_then(|(session, working)| (!working).then_some(session)))
+    }
+
+    /// Recovers a takeover whose `.next` marker was written before the new session file itself.
+    pub(crate) fn claimed_take_over(&self, harness: &str, id: &str, now: u64) -> Option<Session> {
+        self.files(NEXT)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|file| read(&file))
+            .filter(|next| {
+                next.harness == harness && next.id == id && now.saturating_sub(next.since) < KEPT
+            })
+            .max_by_key(|next| next.since)
     }
 
     /// Records the takeover and copies route and note to `new`, keeping `old`'s files until mail moves.

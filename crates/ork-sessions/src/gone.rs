@@ -82,6 +82,25 @@ fn kept_ended_codex(session: &Session, at: Option<u64>, now: u64) -> bool {
         && life::exists(session.process)
 }
 
+fn remove_seen_ended(path: &Path, seen_at: u64) -> io::Result<()> {
+    let aside = beside(path);
+    match fs::rename(path, &aside) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(at(path, &error)),
+    }
+    if path.with_extension(NEXT).exists() || ended_at(path) != Some(seen_at) {
+        let _ = fs::hard_link(&aside, path);
+        let _ = remove(&aside);
+        return Ok(());
+    }
+    remove(&aside)?;
+    for kind in [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED] {
+        remove(&path.with_extension(kind))?;
+    }
+    Ok(())
+}
+
 impl Sessions {
     /// Marks a session as ended while keeping its record until unread-mail notices and labels are
     /// handled.
@@ -112,19 +131,28 @@ impl Sessions {
     }
 
     /// Finishes retiring an ended session after any unread-mail notices and Herdr labels have been
-    /// handled.
-    pub fn finish_ended(&self, harness: &str, id: &str, now: u64) -> io::Result<()> {
+    /// handled, only if its `.ended` marker still matches `seen_at`.
+    pub fn finish_ended(&self, harness: &str, id: &str, seen_at: u64, now: u64) -> io::Result<()> {
         let path = self.path(harness, id);
-        if !path.with_extension(NEXT).exists()
-            && let Some(at) = ended_at(&path)
-            && read(&path).is_some_and(|it| kept_ended_codex(&it, Some(at), now))
-        {
+        if path.with_extension(NEXT).exists() {
+            return Ok(());
+        }
+        let Some((at, tag)) = ended_state(&path) else {
+            return Ok(());
+        };
+        if at != seen_at || tag == "done" {
+            return Ok(());
+        }
+        if read(&path).is_some_and(|it| kept_ended_codex(&it, Some(at), now)) {
             for kind in [FOCUS, ROUTE, NOTE, CLEAR] {
                 remove(&path.with_extension(kind))?;
             }
+            if path.with_extension(NEXT).exists() || ended_at(&path) != Some(seen_at) {
+                return Ok(());
+            }
             return replace(&path.with_extension(ENDED), format!("{at} done").as_bytes());
         }
-        self.finish_handover(&crate::key(harness, id))
+        remove_seen_ended(&path, seen_at)
     }
 
     /// The sessions on file that are no longer open and still have notices or labels to retire.
@@ -309,6 +337,57 @@ mod tests {
             .unwrap();
         assert!(dead.unlabel);
         assert_eq!(fs::read_dir(root.join("sessions")).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finish_ended_removes_nothing_when_ended_marker_is_missing_or_has_another_time() {
+        let root = std::env::temp_dir().join(format!(
+            "ork-gone-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let sessions = Sessions::new(&root);
+
+        let recorded = sessions.record(sighting("resumed", None), 100).unwrap();
+        sessions
+            .set_focus(&recorded.session, "in progress")
+            .unwrap();
+        sessions
+            .mark_ended("antigravity", "resumed", 100, false)
+            .unwrap();
+        assert_eq!(sessions.gone(100).len(), 1);
+
+        // Resumed between `gone` and `finish_ended`: `.ended` is gone, so `finish_ended` keeps it.
+        let again = sessions.record(sighting("resumed", None), 101).unwrap();
+        sessions.set_focus(&again.session, "back at work").unwrap();
+        sessions
+            .finish_ended("antigravity", "resumed", 100, 101)
+            .unwrap();
+        let kept = sessions.get("antigravity", "resumed", 101).unwrap();
+        assert_eq!(kept.focus.as_deref(), Some("back at work"));
+
+        // Ended again at a newer timestamp: stale `seen_at` leaves the new `.ended` untouched.
+        sessions
+            .mark_ended("antigravity", "resumed", 105, true)
+            .unwrap();
+        sessions
+            .finish_ended("antigravity", "resumed", 100, 105)
+            .unwrap();
+        let pending = sessions.gone(105);
+        assert_eq!(pending.len(), 1);
+        assert_eq!((pending[0].1, pending[0].2), (Some(105), true));
+
+        // Matching `seen_at` removes the ended record.
+        sessions
+            .finish_ended("antigravity", "resumed", 105, 105)
+            .unwrap();
+        assert_eq!(
+            sessions.gone(105),
+            [] as [(crate::Session, Option<u64>, bool); 0]
+        );
+        assert!(sessions.get("antigravity", "resumed", 105).is_none());
         let _ = fs::remove_dir_all(&root);
     }
 }

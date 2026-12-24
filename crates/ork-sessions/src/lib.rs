@@ -208,13 +208,17 @@ impl Sessions {
             dropped_clear = self.mark_cleared_in_process(seen.harness, seen.id, seen.process, now);
             None
         };
-        let prior = before.as_ref().or(predecessor.as_ref());
+        let claimed = (before.is_none() && predecessor.is_none())
+            .then(|| self.claimed_take_over(seen.harness, seen.id, now))
+            .flatten();
+        let inherited = predecessor.as_ref().or(claimed.as_ref());
+        let prior = before.as_ref().or(inherited);
         let is_new = prior.is_none();
         let place = Place::of(&seen.directory);
         // It keeps its name when it moves to another project, and when it is cleared.
         let name = match &before {
             Some(before) => before.name.clone(),
-            None => self.choose_name(&seen, &place.name(), predecessor.as_ref(), now)?,
+            None => self.choose_name(&seen, &place.name(), inherited, now)?,
         };
         let stops = before.as_ref().map_or(0, |before| before.stops);
         let started = before.as_ref().and_then(|before| before.started);
@@ -254,15 +258,14 @@ impl Sessions {
             // A harness that stops using its lock must not make its sessions look closed.
             lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
         };
-        clear_markers(&path, before.is_none());
         let changed = before.as_ref() != Some(&session);
-        if changed {
-            create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
-            replace(&path, &serde_json::to_vec(&session)?)?;
-        }
-        if let Some(old) = &predecessor {
-            self.begin_take_over(old, &session)?;
-        }
+        self.write_recorded(
+            &path,
+            &session,
+            predecessor.as_ref(),
+            before.is_none(),
+            changed,
+        )?;
         let mut gone = if (changed && before.is_none()) || dropped_clear {
             self.prune(now, &mut can_forget)
         } else {
@@ -402,6 +405,27 @@ impl Sessions {
     pub(crate) fn path(&self, harness: &str, id: &str) -> PathBuf {
         let path = self.directory.join(key(harness, id));
         path.with_extension(SESSION)
+    }
+
+    fn write_recorded(
+        &self,
+        path: &Path,
+        session: &Session,
+        predecessor: Option<&Session>,
+        reset_markers: bool,
+        changed: bool,
+    ) -> io::Result<()> {
+        clear_markers(path, reset_markers);
+        if changed || predecessor.is_some() {
+            create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
+        }
+        if let Some(old) = predecessor {
+            self.begin_take_over(old, session)?;
+        }
+        if changed {
+            replace(path, &serde_json::to_vec(session)?)?;
+        }
+        Ok(())
     }
 }
 

@@ -172,10 +172,11 @@ sandbox: with that mode set, one could write to a directory that a command could
   `SessionEnd` stays remembered as ended for a day without being listed or getting new mail. An update
   of Codex takes every session off the list until its next prompt, while earlier mail waits for it.
 - **After a failed request a session looks as if it were working,** until its next event.
-- **At `SessionStart` with `source` `clear`,** `ork` looks at open non-working sessions and untaken-over
-  ended ones in that process and directory: when there is a single one it takes over its name, model,
-  effort and unread mail (unless the event names another model); otherwise it gets a name of its own.
-  After `/new`, or before `SessionEnd`, the old session stays listed for a minute and the welcome says so.
+- **At `SessionStart` with `source` `clear`,** `ork` looks at open sessions and untaken-over ended ones
+  in that process and directory: when there is a single one and it is not working, it takes over its
+  name, model, effort and unread mail (unless the event names another model); otherwise it gets a name
+  of its own. After `/new`, or before `SessionEnd`, the old session stays listed for a minute and the
+  welcome says so.
 - **A question shows until the next event of the agent that asked.** One of a sub-agent does not show,
   because nothing would end it when the user refuses.
 - **Only an idle session is woken.** One that works gets its mail from a hook, and a text in its queue

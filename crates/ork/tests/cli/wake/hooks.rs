@@ -5,6 +5,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -43,22 +44,32 @@ fn a_hook_wakes_whom_a_command_in_a_sandbox_cannot() {
 #[test]
 fn hooks_try_for_a_minute_to_wake_a_session() {
     let sandbox = two("codex");
+    let (calls, result) = (sandbox.path("calls"), sandbox.path("codex-result"));
+    fs::write(&calls, "").unwrap();
+    fs::write(&result, "skip\n").unwrap();
+    let stand_in = sandbox.script(
+        "bin/codex",
+        &format!(
+            "read -r code < '{}'\n[ \"$code\" = skip ] && exit 1\necho >> '{}'\nexit \"$code\"",
+            result.display(),
+            calls.display(),
+        ),
+    );
+    // Warm the script once so macOS's first-execution check cannot eat a hook's 500 ms budget.
+    let _ = Command::new(&stand_in).status().unwrap();
+    let set_codex = |mode: &str| fs::write(&result, format!("{mode}\n")).unwrap();
+
     outcome(&sandbox, mail(&sandbox, &[]));
-    let calls = sandbox.path("calls");
-    let codex = |result: u8| {
-        let script = format!("echo >> '{}'\nexit {result}", calls.display());
-        sandbox.script("bin/codex", &script);
-    };
     let calls_after_a_hook = || {
         send(&sandbox, "codex", &command("codex", FROM, "ls"));
         fs::read_to_string(&calls).unwrap().lines().count()
     };
-    codex(1);
+    set_codex("1");
     assert_eq!([(); 2].map(|()| calls_after_a_hook()), [1, 2]);
-    codex(0);
+    set_codex("0");
     assert_eq!([(); 2].map(|()| calls_after_a_hook()), [3, 3]);
 
-    fs::remove_file(sandbox.path("bin/codex")).unwrap();
+    set_codex("skip");
     outcome(&sandbox, mail(&sandbox, &[]));
     // The message looks older than it is.
     let mailboxes = fs::read_dir(sandbox.ork_home().join("mail")).unwrap();
@@ -69,7 +80,7 @@ fn hooks_try_for_a_minute_to_wake_a_session() {
         message["sent"] = json!(message["sent"].as_u64().unwrap() - 60);
         fs::write(path, message.to_string()).unwrap();
     }
-    codex(1);
+    set_codex("1");
     assert_eq!([(); 2].map(|()| calls_after_a_hook()), [4, 4]);
 }
 
@@ -84,8 +95,12 @@ fn a_hook_does_not_keep_its_own_agent_waiting_for_long() {
         assert!(said.contains("Hooks try again"), "{said}");
     }
     let calls = sandbox.path("calls");
-    let slow = format!("echo \"$3\" >> '{}'\n/bin/sleep 0.6", calls.display());
-    sandbox.script("bin/codex", &slow);
+    let slow = format!(
+        "[ -n \"$3\" ] || exit 0\necho \"$3\" >> '{}'\n/bin/sleep 0.6",
+        calls.display()
+    );
+    let stand_in = sandbox.script("bin/codex", &slow);
+    let _ = Command::new(&stand_in).status().unwrap();
     let mut woken = [1, 2].map(|count| {
         send(&sandbox, "codex", &command("codex", FROM, "ls"));
         let calls = fs::read_to_string(&calls).unwrap();

@@ -1,6 +1,7 @@
 //! Mail and pending wakes across /clear.
 
 use std::fs;
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -77,10 +78,14 @@ fn unread_mail_and_pending_wakes_move_to_the_new_session_in_codex() {
     // Before NEW's prompt takes the message, install `codex` and trigger catch_up from FROM's hook:
     // the pending wake in `untold` must now target NEW, not the old id TO.
     let woken = sandbox.path("woken");
-    sandbox.script(
+    let stand_in = sandbox.script(
         "bin/codex",
-        &format!("printf '%s\\n' \"$3\" > '{}'", woken.display()),
+        &format!(
+            "[ -n \"$3\" ] || exit 0\nprintf '%s\\n' \"$3\" > '{}'",
+            woken.display()
+        ),
     );
+    let _ = Command::new(&stand_in).status().unwrap();
     send(&sandbox, "codex", &command("codex", FROM, "ls"));
     assert_eq!(fs::read_to_string(&woken).unwrap().trim(), NEW);
 
@@ -128,7 +133,7 @@ fn a_message_written_to_an_old_session_just_after_clear_moves_to_the_new_one_onc
     let (ready, cleared) = (sandbox.path("ready"), sandbox.path("cleared"));
     let ork = env!("CARGO_BIN_EXE_ork");
     let early_turn = prompt("codex", &early_id, "/");
-    sandbox.script(
+    let stand_in = sandbox.script(
         "bin/codex",
         &format!(
             "if [ \"$3\" = '{early_id}' ]; then\n  \
@@ -140,6 +145,7 @@ fn a_message_written_to_an_old_session_just_after_clear_moves_to_the_new_one_onc
             cleared.display(),
         ),
     );
+    let _ = Command::new(&stand_in).status().unwrap();
 
     let sending = agent(
         &sandbox,
@@ -257,7 +263,7 @@ fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
     let (main, _) = sandbox.repository();
     let sub = main.join("src");
     let (main_dir, sub_dir) = (main.to_str().unwrap(), sub.to_str().unwrap());
-    send(&sandbox, "codex", &prompt("codex", FROM, main_dir));
+    send(&sandbox, "codex", &prompt("codex", FROM, sub_dir));
     send(&sandbox, "codex", &prompt("codex", TO, main_dir));
     send(
         &sandbox,
@@ -274,10 +280,11 @@ fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
     );
     let ork = env!("CARGO_BIN_EXE_ork");
     let early_turn = prompt("codex", &early_id, sub_dir);
-    sandbox.script(
+    let stand_in = sandbox.script(
         "bin/codex",
         &format!(
-            "if [ \"$3\" = '{early_id}' ]; then\n  \
+            "[ -n \"$3\" ] || exit 0\n\
+             if [ \"$3\" = '{early_id}' ]; then\n  \
                echo > '{}'\n  \
                until [ -e '{}' ]; do /bin/sleep 0.01; done\n  \
                echo '{early_turn}' | '{ork}' hook codex > /dev/null\n\
@@ -290,6 +297,7 @@ fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
             wake_note.display(),
         ),
     );
+    let _ = Command::new(&stand_in).status().unwrap();
 
     let sending = agent(
         &sandbox,
@@ -365,7 +373,7 @@ fn a_recipient_that_ends_during_delivery_reports_ended_in_json_and_text_and_wait
         let (ready, ended_flag) = (sandbox.path("ready"), sandbox.path("ended"));
         let ork = env!("CARGO_BIN_EXE_ork");
         let early_turn = prompt("codex", &early_id, "/");
-        sandbox.script(
+        let stand_in = sandbox.script(
             "bin/codex",
             &format!(
                 "if [ \"$3\" = '{early_id}' ]; then\n  \
@@ -377,6 +385,7 @@ fn a_recipient_that_ends_during_delivery_reports_ended_in_json_and_text_and_wait
                 ended_flag.display(),
             ),
         );
+        let _ = Command::new(&stand_in).status().unwrap();
 
         let args: &[&str] = if as_json {
             &["mail", "send", "--json", "project", "while ending"]

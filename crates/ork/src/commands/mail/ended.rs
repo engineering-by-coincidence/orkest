@@ -104,8 +104,11 @@ pub(super) fn reconcile_ids(
         } else {
             false
         };
-        if stored && ended_at.is_some() && labels_ready {
-            let _ = sessions.finish_ended(&ended.harness, &ended.id, now);
+        if stored
+            && labels_ready
+            && let Some(at) = *ended_at
+        {
+            let _ = sessions.finish_ended(&ended.harness, &ended.id, at, now);
         }
     }
     ids
