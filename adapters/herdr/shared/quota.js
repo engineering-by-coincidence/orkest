@@ -23,11 +23,12 @@ export function clampPercent(value) {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
+// Written out because the engine of Herdr has no Intl: `toLocaleString` neither rounds nor groups there.
 function formatDecimal(amount, minDecimals, maxDecimals) {
-  return amount.toLocaleString("en-US", {
-    minimumFractionDigits: minDecimals,
-    maximumFractionDigits: maxDecimals,
-  });
+  const [whole, fraction = ""] = Math.abs(amount).toFixed(maxDecimals).split(".");
+  const decimals = fraction.replace(/0+$/u, "").padEnd(minDecimals, "0");
+  const grouped = whole.replaceAll(/\B(?=(?:\d{3})+$)/gu, ",");
+  return (amount < 0 ? "-" : "") + grouped + (decimals && `.${decimals}`);
 }
 
 export function creditLabels(credits) {

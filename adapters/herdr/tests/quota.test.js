@@ -24,6 +24,17 @@ import {
   terminalUsage,
 } from "../shared/quota-live.js";
 
+it("writes amounts the same in an engine without Intl, such as the one of Herdr", (t) => {
+  t.mock.method(Number.prototype, "toLocaleString", function plain() {
+    return String(this);
+  });
+  assert.equal(creditLabels({ left: 30_759.432_903_25 }).text, "30,759.43 cr");
+  assert.equal(creditLabels({ left: 1_250_000 }).text, "1,250,000 cr");
+  assert.equal(creditLabels({ left: 18_617.6 }).text, "18,617.6 cr");
+  assert.equal(creditLabels({ left: 44.353_971, currency: "USD" }).text, "USD 44.35");
+  assert.equal(creditLabels({ left: -1200, currency: "USD" }).text, "USD -1,200.00");
+});
+
 describe("ork quota normalization, passed resets, and credits", () => {
   const nowSec = 1_700_010_000;
   const nowMs = nowSec * 1000;
