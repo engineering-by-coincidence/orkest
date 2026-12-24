@@ -65,16 +65,6 @@ fn the_exit_code_is_the_commands_own() {
 }
 
 #[test]
-fn the_option_of_the_previous_tool_changes_nothing() {
-    let sandbox = Sandbox::new();
-    fs::write(sandbox.path("check.sh"), "exit 3").unwrap();
-    let run = sandbox.ork(&["gate", "--heavy", "--", SHELL, "check.sh"]);
-    assert_eq!(run.code, Some(3), "{}", run.stderr);
-    let help = sandbox.ork(&["gate", "--help"]);
-    assert!(!help.stdout.contains("--heavy"));
-}
-
-#[test]
 fn a_command_can_have_assignments_in_front() {
     let sandbox = Sandbox::new();
     fs::write(sandbox.path("check.sh"), "echo \"$CI, $NAME\"").unwrap();

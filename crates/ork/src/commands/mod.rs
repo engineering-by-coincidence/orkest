@@ -36,7 +36,7 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             output::emit(&focus::run(text, environment)?, format)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Gate { command, .. } => gate::run(command, environment),
+        Command::Gate { command } => gate::run(command, environment),
         Command::Hook { harness } => {
             let (answer, taken) = hook::run(*harness, environment)?;
             answer.as_ref().map(output::json).transpose()?;

@@ -56,9 +56,7 @@ one is a commit of its own that says why.
 - **One owner for each kind of state.** Everything `ork` stores lives under the home that
   `ork-home` resolves, and only one crate opens each store. Other code asks that crate.
 - **No compatibility code.** There is no earlier version to migrate from. Do not add fallbacks,
-  aliases or format converters for one. The one exception is `crates/xtask/src/previous`, which
-  takes the previous tool off a machine during `cargo xtask install` and goes once the last machine
-  has switched.
+  aliases or format converters for one.
 - **A dependency is a decision.** Before adding one, check its latest stable version and its
   licence, declare it once in `[workspace.dependencies]`, and make `cargo xtask check --full` pass.
   Allowing a new licence in `deny.toml` is a separate decision.

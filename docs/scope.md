@@ -133,39 +133,6 @@ against the real CLI:
 - which account a child process runs under. `ork run` and `ork consult` say which one they used
   and never switch it on their own.
 
-## Replacing the previous tool
-
-The previous tool is also called `ork`. `cargo xtask install` replaces it on a machine in one go,
-because two gates cannot see each other's queue and two mailboxes split the mail.
-
-- **Everything of it goes:** its command, hooks and servers in every harness, status lines, skills,
-  slash commands, login items, shell functions, desktop display and Herdr plugin. What the shell
-  functions added for the user, such as a permission mode, stays as plain aliases.
-- **It can be undone.** Whatever is moved or changed is copied to `~/.local/state/ork-install/`
-  first, and the command ends with the lines that bring it back.
-- **Nothing is imported.** The two keep their state in different directories. The previous tool's data
-  stays where it is, to be deleted by hand.
-- **Files that people write are only named,** such as instruction files that mention old commands.
-
-Some things have another name now:
-
-| Before                                            | Now                                            |
-| ------------------------------------------------- | ---------------------------------------------- |
-| `peers`, `ork chief status`                       | `ork status`                                   |
-| `peer-mailbox`, `ork chief send`                  | `ork mail`                                     |
-| `ork progress` with its goal, task and stage      | `ork focus`; the state is derived              |
-| `ork chief spawn`, `ork claude`, `ork codex`, ... | the harness itself, or the plugin              |
-| `run_agent.py`, its jobs and events               | `ork run`                                      |
-| `run_agent.py consult`, `--diff`, `--attach`      | `ork consult ... -` (`-` reads standard input) |
-| `monitor`, `get_usage`                            | `ork quota`                                    |
-| `ork policy`                                      | `~/.config/ork/policy.json`                    |
-| `gpt:sol`, routes, families                       | an exact name from `ork models`                |
-| `ork gate --heavy`, `--label`                     | `ork gate -- <command>`                        |
-| `ork update`                                      | `git pull && cargo xtask install`              |
-
-Once the last machine has switched, `crates/xtask/src/previous` and this section are deleted
-together.
-
 ## Later
 
 Wanted, but not started. The pull request that builds a part moves it up to the lists above.

@@ -41,10 +41,6 @@ pub(crate) enum Command {
     },
     /// Run a heavy command when no other one is running.
     Gate {
-        /// An option of the previous tool that skills still name. It changes nothing: every command
-        /// waits here. Goes together with `crates/xtask/src/previous`.
-        #[arg(long, hide = true)]
-        heavy: bool,
         /// The command and its arguments.
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
