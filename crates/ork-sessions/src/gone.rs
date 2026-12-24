@@ -82,23 +82,10 @@ fn kept_ended_codex(session: &Session, at: Option<u64>, now: u64) -> bool {
         && life::exists(session.process)
 }
 
-fn remove_seen_ended(path: &Path, seen_at: u64) -> io::Result<()> {
-    let aside = beside(path);
-    match fs::rename(path, &aside) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(at(path, &error)),
-    }
-    if path.with_extension(NEXT).exists() || ended_at(path) != Some(seen_at) {
-        let _ = fs::hard_link(&aside, path);
-        let _ = remove(&aside);
-        return Ok(());
-    }
-    remove(&aside)?;
-    for kind in [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED] {
-        remove(&path.with_extension(kind))?;
-    }
-    Ok(())
+/// True while a session is marked as ended at this time, and neither done with nor taken over.
+fn is_still_ended(path: &Path, at: u64) -> bool {
+    !path.with_extension(NEXT).exists()
+        && ended_state(path).is_some_and(|(it, tag)| it == at && tag != "done")
 }
 
 impl Sessions {
@@ -134,25 +121,27 @@ impl Sessions {
     /// handled, only if its `.ended` marker still matches `seen_at`.
     pub fn finish_ended(&self, harness: &str, id: &str, seen_at: u64, now: u64) -> io::Result<()> {
         let path = self.path(harness, id);
-        if path.with_extension(NEXT).exists() {
+        if !is_still_ended(&path, seen_at) {
             return Ok(());
         }
-        let Some((at, tag)) = ended_state(&path) else {
-            return Ok(());
-        };
-        if at != seen_at || tag == "done" {
-            return Ok(());
-        }
-        if read(&path).is_some_and(|it| kept_ended_codex(&it, Some(at), now)) {
+        if read(&path).is_some_and(|it| kept_ended_codex(&it, Some(seen_at), now)) {
             for kind in [FOCUS, ROUTE, NOTE, CLEAR] {
                 remove(&path.with_extension(kind))?;
             }
-            if path.with_extension(NEXT).exists() || ended_at(&path) != Some(seen_at) {
-                return Ok(());
+            if is_still_ended(&path, seen_at) {
+                let done = format!("{seen_at} done");
+                replace(&path.with_extension(ENDED), done.as_bytes())?;
             }
-            return replace(&path.with_extension(ENDED), format!("{at} done").as_bytes());
+            return Ok(());
         }
-        remove_seen_ended(&path, seen_at)
+        // It can be resumed in this moment. Under a name of its own nobody else replaces the file.
+        let aside = beside(&path);
+        if fs::rename(&path, &aside).is_ok() && !is_still_ended(&path, seen_at) {
+            let _ = fs::hard_link(&aside, &path);
+            return remove(&aside);
+        }
+        remove(&aside)?;
+        self.finish_handover(&crate::key(harness, id))
     }
 
     /// The sessions on file that are no longer open and still have notices or labels to retire.

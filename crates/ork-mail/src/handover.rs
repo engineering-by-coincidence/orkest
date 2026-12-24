@@ -75,52 +75,28 @@ const LOCK_PAUSE: Duration = Duration::from_millis(5);
 /// Locks a directory if it exists, waiting at most 200 ms so a stopped holder cannot stall hooks.
 pub(crate) fn lock_directory(path: &Path) -> io::Result<Option<File>> {
     let deadline = Instant::now() + LOCK_WAIT;
-    loop {
+    while Instant::now() < deadline {
         let directory = match File::open(path) {
             Ok(directory) => directory,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(ork_home::at(path, &error)),
         };
-        acquire_lock(&directory, path, deadline)?;
-        let Ok(current) = fs::metadata(path) else {
-            if Instant::now() >= deadline {
-                return Err(ork_home::at(
-                    path,
-                    &io::Error::from(io::ErrorKind::WouldBlock),
-                ));
-            }
-            continue;
-        };
-        let locked = directory
-            .metadata()
-            .map_err(|error| ork_home::at(path, &error))?;
-        if (locked.dev(), locked.ino()) == (current.dev(), current.ino()) {
-            return Ok(Some(directory));
-        }
-        if Instant::now() >= deadline {
-            return Err(ork_home::at(
-                path,
-                &io::Error::from(io::ErrorKind::WouldBlock),
-            ));
-        }
-    }
-}
-
-fn acquire_lock(directory: &File, path: &Path, deadline: Instant) -> io::Result<()> {
-    loop {
         match directory.try_lock() {
-            Ok(()) => return Ok(()),
-            Err(TryLockError::WouldBlock) => {
-                let now = Instant::now();
-                if now >= deadline {
-                    let busy = io::Error::from(io::ErrorKind::WouldBlock);
-                    return Err(ork_home::at(path, &busy));
-                }
-                thread::sleep(LOCK_PAUSE.min(deadline.saturating_duration_since(now)));
-            }
+            Ok(()) if is_file_at(&directory, path) => return Ok(Some(directory)),
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => thread::sleep(LOCK_PAUSE),
             Err(TryLockError::Error(error)) => return Err(ork_home::at(path, &error)),
         }
     }
+    let busy = io::Error::from(io::ErrorKind::WouldBlock);
+    Err(ork_home::at(path, &busy))
+}
+
+/// False when another file or directory has taken its place.
+fn is_file_at(file: &File, path: &Path) -> bool {
+    let ids = |it: fs::Metadata| (it.dev(), it.ino());
+    let there = fs::metadata(path).ok().map(ids);
+    there.is_some() && file.metadata().ok().map(ids) == there
 }
 
 fn move_one_unread(

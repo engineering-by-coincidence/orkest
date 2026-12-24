@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -139,26 +139,13 @@ fn socket_error(error: io::Error) -> WakeError {
 
 /// True when `address` names a TCP port on this machine (`localhost`, `127.0.0.0/8` or `[::1]`).
 fn is_loopback(address: &str) -> bool {
-    let authority = address
-        .strip_prefix("http://")
-        .or_else(|| address.strip_prefix("https://"))
-        .unwrap_or(address);
-    let Some((host, port)) = authority.rsplit_once(':') else {
-        return false;
-    };
-    if port.is_empty()
-        || !port.bytes().all(|b| b.is_ascii_digit())
-        || !port.parse::<u16>().is_ok_and(|n| n > 0)
-    {
-        return false;
-    }
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .and_then(|s| s.parse::<Ipv6Addr>().ok())
-            .is_some_and(|ip| ip.is_loopback())
-        || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+    let schemes = ["http://", "https://"];
+    let found = schemes.iter().find_map(|it| address.strip_prefix(it));
+    let address = found
+        .unwrap_or(address)
+        .replacen("localhost:", "127.0.0.1:", 1);
+    let address = address.parse::<SocketAddr>();
+    address.is_ok_and(|it| it.ip().is_loopback() && it.port() > 0)
 }
 
 /// Writes a line to the socket of a Claude Code session, which does not answer.

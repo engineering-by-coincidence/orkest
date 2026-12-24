@@ -1,16 +1,13 @@
 //! Inspecting source files and copying them into a linked worktree without overwriting anything.
 
 use std::ffi::OsStr;
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rustix::fd::AsFd;
-use rustix::fs::{
-    AtFlags, CWD, Mode, OFlags, RenameFlags, fchmod, linkat, mkdirat, openat, renameat_with, statat,
-};
+use rustix::fs::{AtFlags, CWD, RenameFlags, linkat, renameat_with, statat};
 use rustix::io::Errno;
 
 static TEMP_CALLS: AtomicU64 = AtomicU64::new(0);
@@ -143,110 +140,42 @@ fn open_regular_source(main: &Path, relative: &str) -> io::Result<Option<File>> 
     Ok((opened.file_type().is_file() && same_inode).then_some(file))
 }
 
+/// Opens the directory for a file in the worktree and creates what is missing of it. Nothing if it is
+/// outside. Whatever takes the place of this directory later, the open one is the one checked here.
 pub(crate) fn ensure_parent(
     worktree: &Path,
     relative: &str,
     stage_dev: u64,
 ) -> io::Result<Option<File>> {
-    let checked = fs::symlink_metadata(worktree)?;
-    if !checked.file_type().is_dir() {
-        return Ok(None);
-    }
-    let Some(mut dir) = open_same_dir(CWD, worktree, &checked, stage_dev)? else {
-        return Ok(None);
-    };
     let mut current = worktree.to_path_buf();
-    for part in Path::new(relative)
-        .parent()
-        .into_iter()
-        .flat_map(Path::components)
-    {
+    let parent = Path::new(relative).parent();
+    for part in parent.into_iter().flat_map(Path::components) {
         current.push(part);
-        let name = Path::new(part.as_os_str());
-        let Some(next) = step_dir(&dir, worktree, &current, name, stage_dev)? else {
-            return Ok(None);
-        };
-        dir = next;
-    }
-    Ok(Some(dir))
-}
-
-fn step_dir(
-    parent: &File,
-    worktree: &Path,
-    current: &Path,
-    name: &Path,
-    stage_dev: u64,
-) -> io::Result<Option<File>> {
-    match fs::symlink_metadata(current) {
-        Ok(meta) if meta.file_type().is_dir() => open_same_dir(parent, name, &meta, stage_dev),
-        Ok(meta) if meta.file_type().is_symlink() => open_symlink_dir(worktree, current, stage_dev),
-        Ok(_) => Ok(None),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            create_dir_in(parent, worktree, current, name, stage_dev)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-fn open_symlink_dir(worktree: &Path, current: &Path, stage_dev: u64) -> io::Result<Option<File>> {
-    let Ok(real) = fs::canonicalize(current) else {
-        return Ok(None);
-    };
-    if !real.starts_with(worktree) {
-        return Ok(None);
-    }
-    let meta = fs::symlink_metadata(&real)?;
-    if !meta.file_type().is_dir() {
-        return Ok(None);
-    }
-    open_same_dir(CWD, &real, &meta, stage_dev)
-}
-
-fn create_dir_in(
-    parent: &File,
-    worktree: &Path,
-    current: &Path,
-    name: &Path,
-    stage_dev: u64,
-) -> io::Result<Option<File>> {
-    let private = Mode::RUSR | Mode::WUSR | Mode::XUSR;
-    match mkdirat(parent, name, private) {
-        Ok(()) => {
-            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW;
-            let file = File::from(openat(parent, name, flags, Mode::empty())?);
-            fchmod(&file, private)?;
-            if file.metadata()?.dev() != stage_dev {
-                return Err(other_filesystem());
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if stays_in_worktree(worktree, &current, &metadata) => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                match DirBuilder::new().mode(0o700).create(&current) {
+                    Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                        return Err(error);
+                    }
+                    _ => {}
+                }
             }
-            Ok(Some(file))
+            Err(error) => return Err(error),
         }
-        Err(Errno::EXIST) => step_dir(parent, worktree, current, name, stage_dev),
-        Err(errno) => Err(io::Error::from(errno)),
     }
-}
-
-fn open_same_dir(
-    base: impl AsFd,
-    entry: &Path,
-    checked: &fs::Metadata,
-    stage_dev: u64,
-) -> io::Result<Option<File>> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW;
-    let file = match openat(base, entry, flags, Mode::empty()) {
-        Ok(fd) => File::from(fd),
-        Err(Errno::LOOP | Errno::NOTDIR | Errno::NOENT) => return Ok(None),
-        Err(errno) => return Err(io::Error::from(errno)),
-    };
-    let opened = file.metadata()?;
-    let same = (opened.dev(), opened.ino()) == (checked.dev(), checked.ino());
-    if !opened.file_type().is_dir() || !same {
+    let directory = File::open(&current)?;
+    let real = fs::canonicalize(&current)?;
+    let (opened, there) = (directory.metadata()?, fs::metadata(&real)?);
+    let is_same = (opened.dev(), opened.ino()) == (there.dev(), there.ino());
+    if !real.starts_with(worktree) || !opened.is_dir() || !is_same {
         return Ok(None);
     }
     if opened.dev() != stage_dev {
         return Err(other_filesystem());
     }
-    Ok(Some(file))
+    Ok(Some(directory))
 }
 
 fn stays_in_worktree(worktree: &Path, directory: &Path, metadata: &fs::Metadata) -> bool {

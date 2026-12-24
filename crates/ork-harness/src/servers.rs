@@ -134,11 +134,7 @@ fn is_previous_server(entry: &Value) -> bool {
 fn is_previous_url(url: &str) -> bool {
     url.strip_prefix("http://127.0.0.1:")
         .and_then(|rest| rest.strip_suffix("/mcp"))
-        .is_some_and(|port| {
-            !port.is_empty()
-                && port.bytes().all(|b| b.is_ascii_digit())
-                && port.parse::<u16>().is_ok_and(|n| n > 0)
-        })
+        .is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
 fn conflict(foreign_ork: bool, foreign_previous: bool) -> Option<Obstacle> {
