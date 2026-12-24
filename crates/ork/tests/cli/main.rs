@@ -18,6 +18,7 @@ mod hook;
 mod mail;
 mod mcp;
 mod models;
+mod opencode;
 mod paths;
 mod policy;
 mod quota;

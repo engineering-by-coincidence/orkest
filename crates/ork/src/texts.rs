@@ -51,7 +51,7 @@ impl<'a> Access<'a> {
     pub(crate) fn of(harness: Harness, program: &'a str) -> Self {
         match harness {
             Harness::ClaudeCode | Harness::Codex => Self::Tool(program),
-            Harness::Antigravity => Self::Command(program),
+            Harness::Antigravity | Harness::OpenCode => Self::Command(program),
         }
     }
 

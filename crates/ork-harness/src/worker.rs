@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// What starts the variables that a harness sets for the processes of one session.
-const OF_A_SESSION: [&str; 5] = [
-    "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CODEX_", "ANTIGRAVITY_",
+const OF_A_SESSION: [&str; 8] = [
+    "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CODEX_", "ANTIGRAVITY_", "OPENCODE_SESSION_",
+    "OPENCODE_TERMINAL", "ORK_OPENCODE_",
 ];
 
 /// A CLI that takes a task or a question.
@@ -94,7 +95,7 @@ pub fn is_of_a_session(variable: &str) -> bool {
     let is_of_an_account = |worker: Worker| {
         worker.home_variable() == Some(variable) || worker.account_variables().contains(&variable)
     };
-    OF_A_SESSION.iter().any(|start| variable.starts_with(start))
+    (variable == "OPENCODE" || OF_A_SESSION.iter().any(|start| variable.starts_with(start)))
         && !Worker::ALL.into_iter().any(is_of_an_account)
 }
 

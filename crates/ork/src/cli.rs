@@ -47,7 +47,7 @@ pub(crate) enum Command {
     },
     /// Answer a harness hook. Harnesses call this; people do not.
     Hook {
-        /// The harness that calls: claude-code, codex or antigravity.
+        /// The harness that calls: claude-code, codex, antigravity or opencode.
         #[arg(value_parser = harness)]
         harness: Harness,
     },
@@ -59,7 +59,7 @@ pub(crate) enum Command {
     /// Serve presence and mail as MCP tools. Harnesses start this; people do not.
     Mcp {
         /// The harness that starts it: claude-code, codex or antigravity.
-        #[arg(value_parser = harness)]
+        #[arg(value_parser = mcp_harness)]
         harness: Harness,
     },
     /// List the models that each CLI on this machine offers, by their exact names.
@@ -185,6 +185,17 @@ pub(crate) enum MailAction {
 fn harness(name: &str) -> Result<Harness, String> {
     let names = Harness::ALL.map(Harness::name);
     Harness::from_name(name).ok_or_else(|| format!("the harnesses are {}", names.join(", ")))
+}
+
+fn mcp_harness(name: &str) -> Result<Harness, String> {
+    let allowed = [Harness::ClaudeCode, Harness::Codex, Harness::Antigravity];
+    allowed
+        .into_iter()
+        .find(|it| it.name() == name)
+        .ok_or_else(|| {
+            let names = allowed.map(Harness::name);
+            format!("the harnesses are {}", names.join(", "))
+        })
 }
 
 fn worker(name: &str) -> Result<Worker, String> {

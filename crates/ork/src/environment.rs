@@ -22,6 +22,8 @@ pub(crate) struct Environment {
     pub(crate) user_home: Option<PathBuf>,
     claude_home: Option<PathBuf>,
     codex_home: Option<PathBuf>,
+    xdg_config_home: Option<PathBuf>,
+    opencode_config_dir: Option<PathBuf>,
     opencode_home: Option<PathBuf>,
     openrouter_key: Option<String>,
     path: OsString,
@@ -117,6 +119,8 @@ impl Environment {
             user_home: directory("HOME").filter(|home| home.is_absolute()),
             claude_home: directory("CLAUDE_CONFIG_DIR"),
             codex_home: directory("CODEX_HOME"),
+            xdg_config_home: directory("XDG_CONFIG_HOME").filter(|path| path.is_absolute()),
+            opencode_config_dir: directory("OPENCODE_CONFIG_DIR"),
             opencode_home: directory("XDG_DATA_HOME")
                 .filter(|path| path.is_absolute())
                 .map(|base| base.join("opencode")),
@@ -138,6 +142,8 @@ impl Environment {
             user_home: self.user_home.as_deref(),
             claude_home: self.claude_home.as_deref(),
             codex_home: self.codex_home.as_deref(),
+            xdg_config: self.xdg_config_home.as_deref(),
+            opencode_config: self.opencode_config_dir.as_deref(),
         }
     }
 

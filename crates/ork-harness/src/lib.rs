@@ -11,6 +11,7 @@ mod hooks;
 mod installation;
 mod json;
 mod models;
+mod opencode;
 mod process;
 mod servers;
 mod stream;
@@ -43,10 +44,16 @@ pub enum Harness {
     ClaudeCode,
     Codex,
     Antigravity,
+    OpenCode,
 }
 
 impl Harness {
-    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];
+    pub const ALL: [Self; 4] = [
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::Antigravity,
+        Self::OpenCode,
+    ];
 
     /// Its worker counterpart.
     pub const fn worker(self) -> Worker {
@@ -54,6 +61,7 @@ impl Harness {
             Self::ClaudeCode => Worker::ClaudeCode,
             Self::Codex => Worker::Codex,
             Self::Antigravity => Worker::Antigravity,
+            Self::OpenCode => Worker::OpenCode,
         }
     }
 
@@ -63,11 +71,20 @@ impl Harness {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
+            Self::OpenCode => "opencode",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|harness| harness.name() == name)
+    }
+
+    /// What ork installs into a home of this harness.
+    pub fn parts(self) -> &'static [Part] {
+        match self {
+            Self::OpenCode => &[Part::Hooks],
+            Self::ClaudeCode | Self::Codex | Self::Antigravity => &Part::ALL,
+        }
     }
 
     /// The variable that holds the id of a session, for the shell commands of its agent. A sub-agent
@@ -77,6 +94,7 @@ impl Harness {
             Self::ClaudeCode => "CLAUDE_CODE_SESSION_ID",
             Self::Codex => "CODEX_SESSION_ID",
             Self::Antigravity => "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+            Self::OpenCode => "OPENCODE_SESSION_ID",
         }
     }
 
@@ -85,7 +103,7 @@ impl Harness {
     /// each of its processes.
     pub fn caller(self, added: &Value) -> Option<&str> {
         let id = match self {
-            Self::ClaudeCode => return None,
+            Self::ClaudeCode | Self::OpenCode => return None,
             Self::Codex => "sessionId",
             Self::Antigravity => "antigravity.google/root_conversation_id",
         };

@@ -2,7 +2,8 @@
 
 use std::io;
 use std::path::Path;
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use ork_gate::Gate;
 use ork_harness::{Command, Effort as EventEffort, Event, Harness, Moment, Phase, SessionEvent};
@@ -36,14 +37,14 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Outcome
         Event::Command(command) => return on_command(harness, &command, deadline, environment),
         // The agent that has it work is the one to deal with. Nobody else has to know it.
         Event::Session(_) if environment.is_worker => return Ok((None, None)),
-        Event::Session(event) if event.phase == Phase::Compacted => {
-            let access = Access::of(harness, &environment.program);
-            let text = (event.agent == event.id).then(|| texts::guide(access));
-            (Moment::Start, text, None, None)
-        }
         Event::Session(event) => {
             let ctx = Hook::new(harness, deadline, environment)?;
-            if event.agent == event.id {
+            if event.phase == Phase::Compacted {
+                let is_open = event.from_window || ctx.has_open(&event.id);
+                let is_told = is_open && event.agent == event.id;
+                let text = is_told.then(|| texts::guide(ctx.access()));
+                (Moment::Start, text, None, None)
+            } else if event.agent == event.id {
                 ctx.handle_own(&event)?
             } else {
                 ctx.sync_sub_agent(&event)?;
@@ -115,6 +116,31 @@ impl<'a> Hook<'a> {
         Access::of(self.harness, &self.environment.program)
     }
 
+    fn has_open(&self, id: &str) -> bool {
+        self.sessions
+            .get(self.harness.name(), id, environment::now().as_secs())
+            .is_some()
+    }
+
+    /// The open session that an event of a shared server belongs to. Only its window opens it.
+    fn window_session(&self, event: &SessionEvent) -> Option<Session> {
+        if event.from_window {
+            return None;
+        }
+        let limit = Instant::now() + Duration::from_millis(500);
+        let wait = event.phase == Phase::Prompt && event.wait_for_window;
+        loop {
+            let now = environment::now().as_secs();
+            if let Some(open) = self.sessions.get(self.harness.name(), &event.id, now) {
+                return Some(open);
+            }
+            if !wait || Instant::now() >= limit {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn after_step(&self, id: &str, changed: bool, gone: &[String]) {
         herdr::after_step(
             &self.home,
@@ -166,6 +192,9 @@ impl<'a> Hook<'a> {
         id: &str,
         command: &Command,
     ) -> Result<(Option<String>, Option<Taken>), Error> {
+        if command.session.as_ref().is_some_and(|it| !it.from_window) && !self.has_open(id) {
+            return Ok((None, None));
+        }
         let mailbox = ork_sessions::key(self.harness.name(), id);
         let changed = self.goes_on_event(id, command.session.as_ref())?;
         let gone = mail::catch_up(&self.home, &mailbox, self.deadline, self.environment);
@@ -189,6 +218,7 @@ impl<'a> Hook<'a> {
         let nothing = (Moment::Stop, None, None, None);
         let lev = effort(&event.effort);
         match &event.phase {
+            Phase::Opened { .. } | Phase::Ended { .. } if !event.from_window => Ok(nothing),
             // The user has the same session open in another window, and goes on there.
             Phase::Opened { .. } | Phase::Ended { .. }
                 if self
@@ -212,25 +242,29 @@ impl<'a> Hook<'a> {
                 self.after_step(id, self.goes_on_event(id, Some(event))?, &[]);
                 Ok(nothing)
             }
-            Phase::Prompt => self.on_prompt(&self.record(event, State::Working)?),
+            Phase::Prompt => match self.record(event, State::Working)? {
+                Some(recorded) => self.on_prompt(&recorded),
+                None => Ok(nothing),
+            },
             Phase::Stop { sub_agents } => {
                 let busy = sub_agents.as_ref().is_some_and(|it| !it.is_empty());
                 let state = if busy { State::Working } else { State::Idle };
-                self.on_stop(&self.record(event, state)?)
+                match self.record(event, state)? {
+                    Some(recorded) => self.on_stop(&recorded),
+                    None => Ok(nothing),
+                }
             }
             Phase::Opened { needs_title, .. } => {
-                let recorded = self.record(event, State::Idle)?;
+                let Some(recorded) = self.record(event, State::Idle)? else {
+                    return Ok(nothing);
+                };
                 self.sync_recorded(&recorded, false, &[]);
                 if recorded.is_new {
                     let files = populate(&recorded.session.directory, self.environment);
                     let _ = self.sessions.set_note(&recorded.session, files.as_deref());
                 }
-                Ok((
-                    Moment::Start,
-                    None,
-                    needs_title.then_some(recorded.session.name),
-                    None,
-                ))
+                let title = needs_title.then_some(recorded.session.name);
+                Ok((Moment::Start, None, title, None))
             }
             Phase::Failed | Phase::Interrupted => {
                 let state = if event.phase == Phase::Failed {
@@ -238,7 +272,9 @@ impl<'a> Hook<'a> {
                 } else {
                     State::Interrupted
                 };
-                self.sync_recorded(&self.record(event, state)?, false, &[]);
+                if let Some(recorded) = self.record(event, state)? {
+                    self.sync_recorded(&recorded, false, &[]);
+                }
                 Ok(nothing)
             }
             Phase::Ended { is_clear: true } => {
@@ -257,20 +293,32 @@ impl<'a> Hook<'a> {
         }
     }
 
-    fn record(&self, event: &SessionEvent, state: State) -> Result<Recorded, Error> {
+    fn record(&self, event: &SessionEvent, state: State) -> Result<Option<Recorded>, Error> {
+        let prior = self.window_session(event);
+        if prior.is_none() && !event.from_window {
+            return Ok(None);
+        }
         let sub_agents = match &event.phase {
             Phase::Opened { .. } => SubAgents::Clear,
-            Phase::Prompt if self.harness != Harness::ClaudeCode => SubAgents::NewTurn,
+            Phase::Prompt if !matches!(self.harness, Harness::ClaudeCode | Harness::OpenCode) => {
+                SubAgents::NewTurn
+            }
             Phase::Stop {
                 sub_agents: Some(running),
             } => SubAgents::Retain(running),
             _ => SubAgents::Keep,
         };
-        let home_dir = self
-            .environment
-            .places()
-            .other(self.harness)
-            .map(Path::to_path_buf);
+        let of_window = |it: Session| (it.home, it.account, it.process);
+        let here = || {
+            let home = self.environment.places().other(self.harness);
+            let account = self.environment.harness_account(self.harness);
+            (
+                home.map(Path::to_path_buf),
+                account,
+                self.environment.parent,
+            )
+        };
+        let (home_dir, account, process) = prior.map_or_else(here, of_window);
         let lock = self
             .environment
             .user_home
@@ -280,7 +328,7 @@ impl<'a> Hook<'a> {
             harness: self.harness.name(),
             id: &event.id,
             home: home_dir,
-            account: self.environment.harness_account(self.harness),
+            account,
             model: event.model.clone(),
             effort: effort(&event.effort),
             directory: event.directory.clone(),
@@ -288,7 +336,7 @@ impl<'a> Hook<'a> {
             sub_agents,
             is_done: matches!(event.phase, Phase::Stop { .. }),
             is_clear: matches!(event.phase, Phase::Opened { is_clear: true, .. }),
-            process: self.environment.parent,
+            process,
             lock,
         };
         mail::finish_handovers(&self.home, Some(self.deadline));
@@ -314,8 +362,10 @@ impl<'a> Hook<'a> {
             })
             .map_err(Error::Record)?;
         mail::finish_handovers(&self.home, Some(self.deadline));
-        note_route(&recorded.session, &self.sessions, self.environment);
-        Ok(recorded)
+        if event.from_window {
+            note_route(&recorded.session, &self.sessions, self.environment);
+        }
+        Ok(Some(recorded))
     }
 
     fn sync_sub_agent(&self, event: &SessionEvent) -> Result<(), Error> {
@@ -332,7 +382,8 @@ impl<'a> Hook<'a> {
             self.sessions
                 .sub_agent_stops(name, &event.id, &event.agent, now)
         } else {
-            let is_asking = self.harness == Harness::ClaudeCode && event.phase == Phase::Question;
+            let is_asking = matches!(self.harness, Harness::ClaudeCode | Harness::OpenCode)
+                && event.phase == Phase::Question;
             let agent = SubAgent {
                 id: &event.agent,
                 kind: event.agent_kind.as_deref(),

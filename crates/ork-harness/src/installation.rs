@@ -17,14 +17,26 @@ pub struct Places<'a> {
     pub claude_home: Option<&'a Path>,
     /// The home that `CODEX_HOME` names.
     pub codex_home: Option<&'a Path>,
+    /// The directory that `XDG_CONFIG_HOME` names.
+    pub xdg_config: Option<&'a Path>,
+    /// The directory that `OPENCODE_CONFIG_DIR` names.
+    pub opencode_config: Option<&'a Path>,
 }
 
 impl<'a> Places<'a> {
     fn usual(&self, harness: Harness) -> Option<PathBuf> {
+        if harness == Harness::OpenCode {
+            return self
+                .opencode_config
+                .map(Path::to_path_buf)
+                .or_else(|| self.xdg_config.map(|dir| dir.join("opencode")))
+                .or_else(|| self.user_home.map(|home| home.join(".config/opencode")));
+        }
         let name = match harness {
             Harness::ClaudeCode => ".claude",
             Harness::Codex => ".codex",
             Harness::Antigravity => ".gemini/config",
+            Harness::OpenCode => return None,
         };
         self.user_home.map(|home| home.join(name))
     }
@@ -34,7 +46,7 @@ impl<'a> Places<'a> {
         let named = match harness {
             Harness::ClaudeCode => self.claude_home,
             Harness::Codex => self.codex_home,
-            Harness::Antigravity => None,
+            Harness::Antigravity | Harness::OpenCode => None,
         };
         named.filter(|home| self.usual(harness).as_deref() != Some(home))
     }
@@ -48,7 +60,7 @@ impl<'a> Places<'a> {
             (Harness::ClaudeCode, Some(user_home)) if is_beside => user_home.join(".claude.json"),
             (Harness::ClaudeCode, _) => home.join(".claude.json"),
             (Harness::Codex, _) => home.join("config.toml"),
-            (Harness::Antigravity, _) => home.join("mcp_config.json"),
+            (Harness::Antigravity | Harness::OpenCode, _) => home.join("mcp_config.json"),
         }
     }
 }
@@ -118,6 +130,8 @@ pub enum Obstacle {
     Unknown,
     /// Another server already uses the name `ork`.
     ForeignServer,
+    /// Another plugin already uses the folder `ork`.
+    ForeignPlugin,
 }
 
 /// Why a part could not be handled. It is as it was.
@@ -158,6 +172,9 @@ impl Installation {
         part: Part,
         programs: Programs<'_>,
     ) -> Result<Outcome, SetupError> {
+        if self.harness == Harness::OpenCode {
+            return crate::opencode::handle(&self.home, task, programs.ork);
+        }
         if (self.harness, part) == (Harness::Codex, Part::Server) {
             let codex = programs.codex.ok_or(SetupError::NoCodex)?;
             let Programs { ork, variables, .. } = programs;

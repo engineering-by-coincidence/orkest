@@ -79,6 +79,14 @@ impl Sessions {
             session.asking.remove(agent);
         })
     }
+
+    /// The open session whose active sub-agents include one of `(harness, id)`.
+    pub(crate) fn by_sub_agent(&self, ids: &[(&str, &str)], now: u64) -> Option<Session> {
+        self.open(now).ok()?.into_iter().find(|s| {
+            ids.iter()
+                .any(|(h, id)| s.harness == *h && s.agents.iter().any(|a| a.id == *id))
+        })
+    }
 }
 
 /// The sub-agents and questions that stay after a sighting of the session itself.

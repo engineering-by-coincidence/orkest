@@ -72,7 +72,7 @@ impl Sessions {
             it.harness == seen.harness && it.process == seen.process && it.id != seen.id
         });
         match seen.harness {
-            "claude-code" => {
+            "claude-code" | "opencode" => {
                 let candidates: Vec<_> = candidates.collect();
                 let is_cleared = |it: &&Session| {
                     self.path(&it.harness, &it.id)
@@ -209,7 +209,7 @@ impl Sessions {
         process: u32,
         now: u64,
     ) -> bool {
-        if harness != "claude-code" {
+        if !matches!(harness, "claude-code" | "opencode") {
             return false;
         }
         let mut marked = false;
