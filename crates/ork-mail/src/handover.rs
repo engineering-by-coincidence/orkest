@@ -15,29 +15,33 @@ use crate::{
 impl Mail {
     /// Hands over a mailbox, and what waits to wake its owner, to a new session that takes its
     /// place. Returns any message ids that had to be renumbered (`old_id -> new_id`).
-    pub fn hand_over(&self, from: &str, to: &str) -> io::Result<BTreeMap<String, String>> {
+    pub fn hand_over(
+        &self,
+        from: &str,
+        to: &str,
+        deadline: Option<Instant>,
+    ) -> io::Result<BTreeMap<String, String>> {
         if from == to {
             return Ok(BTreeMap::new());
         }
         let (from_dir, to_dir) = (self.directory.join(from), self.directory.join(to));
         let untold = self.directory.join(UNTOLD);
-        let mut renumbered = hand_over_mailbox(&from_dir, &to_dir, &untold, from, to)?;
+        let mut renumbered =
+            hand_over_mailbox((&from_dir, &to_dir, &untold), (from, to), deadline)?;
         for (old_id, new_id) in read_moved(&to_dir.join(MOVED), from)? {
             renumbered.entry(old_id).or_insert(new_id);
         }
-        hand_over_untold(&untold, from, to, &renumbered)?;
+        hand_over_untold(&untold, (from, to), &renumbered, deadline)?;
         Ok(renumbered)
     }
 }
 
 fn hand_over_mailbox(
-    from_dir: &Path,
-    to_dir: &Path,
-    untold: &Path,
-    from: &str,
-    to: &str,
+    (from_dir, to_dir, untold): (&Path, &Path, &Path),
+    (from, to): (&str, &str),
+    deadline: Option<Instant>,
 ) -> io::Result<BTreeMap<String, String>> {
-    let Some(_guard) = lock_directory(from_dir)? else {
+    let Some(_guard) = lock_directory(from_dir, deadline)? else {
         return Ok(BTreeMap::new());
     };
     let mut renumbered = read_moved(&to_dir.join(MOVED), from)?;
@@ -59,12 +63,8 @@ fn hand_over_mailbox(
             renumbered.insert(old_id, new_id);
         }
     }
-    move_reported(
-        &from_dir.join(REPORTED),
-        &to_dir.join(REPORTED),
-        &renumbered,
-    )?;
-    move_history(&from_dir.join(MOVED), &to_dir.join(MOVED), &renumbered)?;
+    move_reported(from_dir, to_dir, &renumbered)?;
+    move_history(from_dir, to_dir, &renumbered)?;
     let _ = fs::remove_dir(from_dir);
     Ok(renumbered)
 }
@@ -72,24 +72,35 @@ fn hand_over_mailbox(
 const LOCK_WAIT: Duration = Duration::from_millis(200);
 const LOCK_PAUSE: Duration = Duration::from_millis(5);
 
-/// Locks a directory if it exists, waiting at most 200 ms so a stopped holder cannot stall hooks.
-pub(crate) fn lock_directory(path: &Path) -> io::Result<Option<File>> {
-    let deadline = Instant::now() + LOCK_WAIT;
-    while Instant::now() < deadline {
-        let directory = match File::open(path) {
-            Ok(directory) => directory,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(ork_home::at(path, &error)),
+/// Locks a directory if it exists, waiting until the earlier of 200 ms from now and `deadline`.
+pub(crate) fn lock_directory(path: &Path, deadline: Option<Instant>) -> io::Result<Option<File>> {
+    let limit = Instant::now() + LOCK_WAIT;
+    let until = deadline.map_or(limit, |d| d.min(limit));
+    loop {
+        let dir = match File::open(path) {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(ork_home::at(path, &e)),
         };
-        match directory.try_lock() {
-            Ok(()) if is_file_at(&directory, path) => return Ok(Some(directory)),
+        match dir.try_lock() {
+            Ok(()) if is_file_at(&dir, path) => return Ok(Some(dir)),
             Ok(()) => {}
-            Err(TryLockError::WouldBlock) => thread::sleep(LOCK_PAUSE),
-            Err(TryLockError::Error(error)) => return Err(ork_home::at(path, &error)),
+            Err(TryLockError::WouldBlock) => {
+                thread::sleep(
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .min(LOCK_PAUSE),
+                );
+            }
+            Err(TryLockError::Error(e)) => return Err(ork_home::at(path, &e)),
+        }
+        if Instant::now() >= until {
+            return Err(ork_home::at(
+                path,
+                &io::Error::from(io::ErrorKind::WouldBlock),
+            ));
         }
     }
-    let busy = io::Error::from(io::ErrorKind::WouldBlock);
-    Err(ork_home::at(path, &busy))
 }
 
 /// False when another file or directory has taken its place.
@@ -253,34 +264,36 @@ fn place_raw(directory: &Path, name: &str, message: &Message) -> io::Result<bool
 }
 
 fn move_reported(
-    from_reported: &Path,
-    to_reported: &Path,
+    from_dir: &Path,
+    to_dir: &Path,
     renumbered: &BTreeMap<String, String>,
 ) -> io::Result<()> {
-    let list = files(from_reported)?;
+    let (from_reported, to_reported) = (from_dir.join(REPORTED), to_dir.join(REPORTED));
+    let list = files(&from_reported)?;
     if list.is_empty() {
-        let _ = fs::remove_dir(from_reported);
+        let _ = fs::remove_dir(&from_reported);
         return Ok(());
     }
     for (_, path) in list {
         if let Some((old_id, _)) = id_and_name(&path) {
             let id = renumbered.get(&old_id).unwrap_or(&old_id);
-            write_in(to_reported, || claim_file(&to_reported.join(file(id))))?;
+            write_in(&to_reported, || claim_file(&to_reported.join(file(id))))?;
             let _ = fs::remove_file(&path);
         }
     }
-    let _ = fs::remove_dir(from_reported);
+    let _ = fs::remove_dir(&from_reported);
     Ok(())
 }
 
 fn move_history(
-    from_moved: &Path,
-    to_moved: &Path,
+    from_dir: &Path,
+    to_dir: &Path,
     renumbered: &BTreeMap<String, String>,
 ) -> io::Result<()> {
-    let list = entries(from_moved)?;
+    let (from_moved, to_moved) = (from_dir.join(MOVED), to_dir.join(MOVED));
+    let list = entries(&from_moved)?;
     if list.is_empty() {
-        let _ = fs::remove_dir(from_moved);
+        let _ = fs::remove_dir(&from_moved);
         return Ok(());
     }
     for path in list {
@@ -291,21 +304,23 @@ fn move_history(
             let mid = mid.trim();
             let final_id = renumbered.get(mid).map_or(mid, String::as_str);
             let target = to_moved.join(name);
-            write_in(to_moved, || ork_home::replace(&target, final_id.as_bytes()))?;
+            write_in(&to_moved, || {
+                ork_home::replace(&target, final_id.as_bytes())
+            })?;
         }
         let _ = fs::remove_file(&path);
     }
-    let _ = fs::remove_dir(from_moved);
+    let _ = fs::remove_dir(&from_moved);
     Ok(())
 }
 
 fn hand_over_untold(
     untold: &Path,
-    from: &str,
-    to: &str,
+    (from, to): (&str, &str),
     renumbered: &BTreeMap<String, String>,
+    deadline: Option<Instant>,
 ) -> io::Result<()> {
-    let Some(_guard) = lock_directory(untold)? else {
+    let Some(_guard) = lock_directory(untold, deadline)? else {
         return Ok(());
     };
     let prefix = format!("{from}.");

@@ -414,3 +414,81 @@ fn seed_extra_rules_home(home: &Path) {
         "<plist/>",
     );
 }
+
+#[test]
+fn foreign_localhost_peer_mailbox_stays_and_each_previous_form_goes() {
+    let area = TempArea::new("peer-mailbox-exact");
+    let home = area.root.join("home");
+    fs::create_dir_all(home.join(".local/bin")).unwrap();
+    let noop = |_: RunMode, _: &str, args: &[&str]| -> Result<String, CmdError> {
+        if args == ["--version"] {
+            return Ok("ork 0.1.0\n".to_owned());
+        }
+        Ok(String::new())
+    };
+
+    let ag_foreign =
+        r#"{"mcpServers": {"peer-mailbox": {"serverUrl": "http://127.0.0.1:8765/sse"}}}"#;
+    let kiro_foreign = r#"{"mcpServers": {"peer-mailbox": {"url": "http://127.0.0.1:8765/api", "args": ["--host", "127.0.0.1", "/opt/my_mailbox_mcp.py"]}}}"#;
+    let opencode_tls = r#"{"mcp": {"peer-mailbox": {"url": "https://127.0.0.1:8765/mcp"}}}"#;
+    let opencode_cmd = r#"{"mcp": {"peer-mailbox": {"command": ["node", "/opt/my_mailbox_mcp.py", "127.0.0.1"]}}}"#;
+    write(&home, ".gemini/config/mcp_config.json", ag_foreign);
+    write(&home, ".kiro/settings/mcp.json", kiro_foreign);
+    write(&home, ".config/opencode/opencode.jsonc", opencode_tls);
+    write(&home, ".config/opencode/opencode.json", opencode_cmd);
+
+    let rep = run(&super::tests_copies::base_machine(&area, &home, &noop));
+    assert!(rep.ok, "{:?}", rep.problems);
+    for (rel, expected) in [
+        (".gemini/config/mcp_config.json", ag_foreign),
+        (".kiro/settings/mcp.json", kiro_foreign),
+        (".config/opencode/opencode.jsonc", opencode_tls),
+        (".config/opencode/opencode.json", opencode_cmd),
+    ] {
+        assert_eq!(
+            fs::read_to_string(home.join(rel)).unwrap(),
+            expected,
+            "{rel}"
+        );
+    }
+
+    write(
+        &home,
+        ".gemini/config/mcp_config.json",
+        r#"{"mcpServers": {"peer-mailbox": {"serverUrl": "http://127.0.0.1:8765/mcp"}}}"#,
+    );
+    write(
+        &home,
+        ".gemini/settings.json",
+        r#"{"mcpServers": {"peer-mailbox": {"httpUrl": "http://127.0.0.1:9100/mcp"}}}"#,
+    );
+    write(
+        &home,
+        ".kiro/settings/mcp.json",
+        r#"{"mcpServers": {"peer-mailbox": {"command": "python3", "args": ["-u", "/opt/prev/mailbox_mcp.py"]}}}"#,
+    );
+    write(
+        &home,
+        ".config/opencode/opencode.jsonc",
+        r#"{"mcp": {"peer-mailbox": {"url": "http://127.0.0.1:8765/mcp"}}}"#,
+    );
+    write(
+        &home,
+        ".config/opencode/opencode.json",
+        r#"{"mcp": {"peer-mailbox": {"command": ["python3", "/opt/prev/mailbox_mcp.py"]}}}"#,
+    );
+
+    let mut m2 = super::tests_copies::base_machine(&area, &home, &noop);
+    m2.copies = home.join(".local/state/ork-install/2026-12-24T04-00-00Z");
+    let rep2 = run(&m2);
+    assert!(rep2.ok, "{:?}", rep2.problems);
+    for (rel, empty) in [
+        (".gemini/config/mcp_config.json", r#"{"mcpServers": {}}"#),
+        (".gemini/settings.json", r#"{"mcpServers": {}}"#),
+        (".kiro/settings/mcp.json", r#"{"mcpServers": {}}"#),
+        (".config/opencode/opencode.jsonc", r#"{"mcp": {}}"#),
+        (".config/opencode/opencode.json", r#"{"mcp": {}}"#),
+    ] {
+        assert_eq!(fs::read_to_string(home.join(rel)).unwrap(), empty, "{rel}");
+    }
+}

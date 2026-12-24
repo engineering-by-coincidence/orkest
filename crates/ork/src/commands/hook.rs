@@ -291,7 +291,7 @@ impl<'a> Hook<'a> {
             process: self.environment.parent,
             lock,
         };
-        mail::finish_handovers(&self.home);
+        mail::finish_handovers(&self.home, Some(self.deadline));
         let now = environment::now().as_secs();
         let mut open = None;
         let recorded = self
@@ -313,7 +313,7 @@ impl<'a> Hook<'a> {
                 )
             })
             .map_err(Error::Record)?;
-        mail::finish_handovers(&self.home);
+        mail::finish_handovers(&self.home, Some(self.deadline));
         note_route(&recorded.session, &self.sessions, self.environment);
         Ok(recorded)
     }

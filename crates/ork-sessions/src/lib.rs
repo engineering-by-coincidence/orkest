@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::agents::{Agent, SubAgent, SubAgents};
 pub use crate::focus::{FocusError, caption};
 pub use crate::gone::Gone;
-use crate::gone::{clear_markers, is_open, open, read, remove};
+use crate::gone::{clear_markers, is_open, open, read, remove, remove_rest};
 pub use crate::place::LinkedWorktree;
 use crate::place::Place;
 
@@ -41,7 +41,6 @@ pub(crate) const CLEAR: &str = "clear";
 pub(crate) const ENDED: &str = "ended";
 pub(crate) const NEXT: &str = "next";
 pub(crate) const UNLABELED: &str = "unlabeled";
-pub(crate) const KINDS: [&str; 7] = [SESSION, FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED];
 
 /// The root of the worktree around a directory, by its real path. Outside of a repository, the
 /// directory itself.

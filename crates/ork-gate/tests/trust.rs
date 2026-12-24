@@ -160,6 +160,16 @@ fn multi_goal_runners_accept_only_when_every_goal_is_a_check() {
         "turbo run start:test",
         "gradle bootRun -x test",
         "make build docker-push",
+        "turbo run --color deploy test",
+        "turbo run --remote-only deploy test",
+        "turbo run --framework-inference deploy test",
+        "turbo run --env-mode deploy test",
+        "nx --parallel deploy test",
+        "mvn --color deploy test",
+        "deno --lock evil.ts test",
+        "deno task --lock deploy",
+        "caffeinate -s rm pytest",
+        "uv -w evil run pytest",
     ]);
 }
 
@@ -181,6 +191,7 @@ fn rejected_goals_are_named_for_error_reporting() {
         ("xcodebuild build archive", "archive"),
         ("uv run make test install", "install"),
         ("deno task deploy", "deploy"),
+        ("turbo run --color deploy test", "deploy"),
     ] {
         assert_eq!(
             unexpected_task(&words(line)).as_deref(),
@@ -214,10 +225,19 @@ fn summaries_keep_only_the_tool_and_its_action() {
             "pytest",
         ),
         ("./gradlew :secret-app:test -Ptoken=abc", "gradlew test"),
-        ("mvn -s /secret/settings.xml clean package", "mvn clean"),
+        ("mvn -s /secret/settings.xml clean package", "mvn package"),
         ("mvn -s /secret/settings.xml package", "mvn package"),
         ("make -C /secret/dir -j 4 test check", "make test"),
         ("just test secret-check-token", "just test"),
+        ("turbo run --token my-test-value build", "turbo test"),
+        ("turbo run web#build:secret-prod", "turbo build"),
+        (
+            "cargo xtask --token my-test-value check",
+            "cargo xtask test",
+        ),
+        ("cargo --unknown secret-cmd test", "cargo"),
+        ("deno task --token my-test-value lint", "deno task test"),
+        ("deno task lint:secret", "deno task lint"),
         ("go build -ldflags='-X main.key=secret' ./...", "go build"),
         ("/bin/sh scripts/check.sh --token secret", "check.sh"),
         (
@@ -292,6 +312,8 @@ fn the_value_of_an_option_is_no_file() {
         "eslint a.ts --report-unused-disable-directives-severity error",
         "eslint a.ts --report-unused-inline-configs error",
         "eslint a.ts --resolve-plugins-relative-to b",
+        "vitest run --browser src/a.test.ts",
+        "vitest run --coverage.changed src/a.test.ts",
     ]);
 }
 

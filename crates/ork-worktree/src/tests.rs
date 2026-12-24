@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use super::copy::{Targets, copy_into_dir, ensure_parent};
+use super::copy::{CopyOutcome, Targets, copy_into_dir, ensure_parent};
 use super::{Failure, LeftOut, MAX_BYTES, MAX_FILES, Report, execute, populate, populate_within};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -197,34 +197,39 @@ fn skips_another_filesystem_with_a_reason() {
 }
 
 #[test]
-fn swapping_target_directory_for_a_link_mid_copy_never_writes_outside() {
-    let fixture = Fixture::new();
-    let (main, linked) = fixture.repo_with_worktree();
-    let outside = fixture.root.join("outside");
-    fs::create_dir_all(&outside).unwrap();
-    fs::create_dir_all(main.join("config")).unwrap();
-    fs::write(main.join("config/app.local.json"), "{\"secret\":true}\n").unwrap();
+fn swapping_or_renaming_target_directory_outside_mid_copy_never_writes_outside() {
+    for mode in 0..3 {
+        let fixture = Fixture::new();
+        let (main, linked) = fixture.repo_with_worktree();
+        let (outside, rel) = (fixture.root.join("outside"), "config/app.local.json");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(main.join("config")).unwrap();
+        fs::write(main.join(rel), "{\"secret\":true}\n").unwrap();
 
-    let admin = fs::canonicalize(main.join(".git/worktrees/linked")).unwrap();
-    let worktree = fs::canonicalize(&linked).unwrap();
-    let stage_dev = fs::metadata(&admin).unwrap().dev();
-    let parent_dir = ensure_parent(&worktree, "config/app.local.json", stage_dev)
-        .unwrap()
-        .unwrap();
-
-    // Between checking/opening `worktree/config` and placing the staged file, replace `config`
-    // with a symlink leading outside `worktree`.
-    fs::remove_dir(worktree.join("config")).unwrap();
-    symlink(&outside, worktree.join("config")).unwrap();
-
-    let source = File::open(main.join("config/app.local.json")).unwrap();
-    let result = copy_into_dir(
-        source,
-        &admin,
-        &parent_dir,
-        OsStr::new("app.local.json"),
-        MAX_BYTES,
-    );
-    assert!(result.is_err(), "unlinked directory must not accept file");
-    assert!(!outside.join("app.local.json").exists());
+        let admin = fs::canonicalize(main.join(".git/worktrees/linked")).unwrap();
+        let wt = fs::canonicalize(&linked).unwrap();
+        let dev = fs::metadata(&admin).unwrap().dev();
+        let parent = ensure_parent(&wt, rel, dev).unwrap().unwrap();
+        if mode == 0 {
+            fs::remove_dir(wt.join("config")).unwrap();
+            symlink(&outside, wt.join("config")).unwrap();
+        } else {
+            fs::rename(wt.join("config"), outside.join("moved")).unwrap();
+            if mode == 2 {
+                symlink(outside.join("moved"), wt.join("config")).unwrap();
+            }
+        }
+        let t = Targets {
+            main: &main,
+            worktree: &wt,
+            git_dir: &admin,
+        };
+        let (src, name) = (
+            File::open(main.join(rel)).unwrap(),
+            OsStr::new("app.local.json"),
+        );
+        let res = copy_into_dir(src, &t, &parent, name, MAX_BYTES).unwrap();
+        assert_eq!(res, CopyOutcome::Skipped);
+        assert!(!outside.join(name).exists() && !outside.join("moved").join(name).exists());
+    }
 }

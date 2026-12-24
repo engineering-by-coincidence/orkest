@@ -228,3 +228,113 @@ fn a_held_mailbox_lock_times_out_after_200ms_and_the_next_hook_finishes_it() {
         "next hook finishes handover once unlocked"
     );
 }
+
+#[cfg(test)]
+fn seed_five_pending_transfers(
+    sandbox: &Sandbox,
+) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>, File) {
+    let (mut dirs, mut old_records, mut box_locks) = (Vec::new(), Vec::new(), Vec::new());
+    for idx in 0..5 {
+        let dir = sandbox.path(&format!("wt-{idx}"));
+        fs::create_dir_all(&dir).unwrap();
+        let old_id = format!("old-{idx}");
+        send(
+            sandbox,
+            "codex",
+            &prompt("codex", &old_id, dir.to_str().unwrap()),
+        );
+        send(
+            sandbox,
+            "codex",
+            &event("Stop", &old_id, json!({ "cwd": dir })),
+        );
+        let (recipient, msg) = (name(sandbox, &old_id), format!("transfer-{idx}"));
+        let sent = agent(sandbox, "codex", FROM, &["mail", "send", &recipient, &msg]).run();
+        assert!(sent.stdout.contains("Hooks try again"), "{}", sent.stdout);
+
+        let old_key = ork_sessions::key("codex", &old_id);
+        let record = sandbox
+            .ork_home()
+            .join("sessions")
+            .join(format!("{old_key}.json"));
+        old_records.push(record);
+        let box_file = File::open(sandbox.ork_home().join("mail").join(&old_key)).unwrap();
+        box_file.lock().unwrap();
+        box_locks.push(box_file);
+        dirs.push(dir);
+    }
+    let held_untold = File::open(sandbox.ork_home().join("mail/untold")).unwrap();
+    held_untold.lock().unwrap();
+    std::thread::scope(|scope| {
+        for (idx, dir) in dirs.iter().enumerate() {
+            scope.spawn(move || {
+                let clear = json!({ "source": "clear", "cwd": dir });
+                send(
+                    sandbox,
+                    "codex",
+                    &event("SessionStart", &format!("new-{idx}"), clear),
+                );
+            });
+        }
+    });
+    drop(box_locks);
+    (dirs, old_records, held_untold)
+}
+
+#[test]
+fn held_untold_lock_with_five_pending_transfers_respects_one_deadline_and_recovers() {
+    let sandbox = Sandbox::new();
+    send(&sandbox, "codex", &prompt("codex", FROM, "/bin"));
+    let (dirs, old_records, held_untold) = seed_five_pending_transfers(&sandbox);
+
+    // With five transfers pending and `mail/untold` locked, one hook shares a single 500 ms budget
+    // across every handover scan instead of waiting 200 ms per transfer on every scan.
+    let started = Instant::now();
+    send(&sandbox, "codex", &prompt("codex", "observer", "/bin"));
+    assert!(
+        started.elapsed() < Duration::from_millis(1300),
+        "five pending transfers stalled hook for {:?}",
+        started.elapsed()
+    );
+    assert!(
+        old_records.iter().all(|record| record.exists()),
+        "old records stay until untold wakes can be handed over"
+    );
+
+    drop(held_untold);
+    let woken = sandbox.path("woken");
+    let stand_in = sandbox.script(
+        "bin/codex",
+        &format!(
+            "[ -n \"$3\" ] || exit 0\nprintf '%s\\n' \"$3\" >> '{}'",
+            woken.display()
+        ),
+    );
+    let _ = Command::new(&stand_in).status().unwrap();
+
+    // The very next hook after the lock is released completes all five transfers and wakes all five.
+    send(&sandbox, "codex", &command("codex", FROM, "ls"));
+    for record in &old_records {
+        assert!(
+            !record.exists(),
+            "leftover old record: {}",
+            record.display()
+        );
+    }
+    let woken_list = fs::read_to_string(&woken).unwrap_or_default();
+    for (idx, dir) in dirs.iter().enumerate() {
+        let new_id = format!("new-{idx}");
+        assert!(
+            woken_list.lines().any(|line| line == new_id),
+            "missing wake for {new_id} in {woken_list:?}"
+        );
+        let text = send(
+            &sandbox,
+            "codex",
+            &prompt("codex", &new_id, dir.to_str().unwrap()),
+        )
+        .unwrap();
+        let expected = format!("> transfer-{idx}\n");
+        assert!(text.contains(&expected), "missing {expected:?} in {text}");
+    }
+}

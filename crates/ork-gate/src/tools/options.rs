@@ -16,13 +16,13 @@ pub(crate) const NARROWING: &[&str] = &[
 
 /// For the test runners of JavaScript. A package script may be any of them.
 pub(crate) const TEST_VALUES: &[&str] = &[
-    "--add-reporter", "--attachmentsDir", "--browser", "--browser.name", "--browser.provider",
+    "--add-reporter", "--attachmentsDir", "--browser.name", "--browser.provider",
     "--browser.trace", "--cacheDirectory", "--collectCoverageFrom", "--config", "--configLoader",
-    "--coverage.changed", "--coverage.exclude", "--coverage.htmlDir", "--coverage.include",
-    "--coverage.provider", "--coverage.reporter", "--coverage.reportsDirectory",
-    "--coverageDirectory", "--coveragePathIgnorePatterns", "--coverageProvider",
-    "--coverageReporters", "--coverageThreshold", "--diff", "--env", "--environment", "--exclude",
-    "--execArgv", "--extension", "--fgrep", "--fsModuleCachePath", "--global", "--globalSetup",
+    "--coverage.exclude", "--coverage.htmlDir", "--coverage.include", "--coverage.provider",
+    "--coverage.reporter", "--coverage.reportsDirectory", "--coverageDirectory",
+    "--coveragePathIgnorePatterns", "--coverageProvider", "--coverageReporters",
+    "--coverageThreshold", "--diff", "--env", "--environment", "--exclude", "--execArgv",
+    "--extension", "--fgrep", "--fsModuleCachePath", "--global", "--globalSetup",
     "--globalTeardown", "--grep", "--grep-invert", "--haste", "--ignore", "--ignoreProjects",
     "--import", "--last-failed-file", "--loader", "--maxWorkers", "--mode", "--moduleDirectories",
     "--moduleFileExtensions", "--moduleNameMapper", "--modulePathIgnorePatterns", "--modulePaths",
@@ -47,7 +47,6 @@ pub(crate) const MOCHA_VALUES: &[&str] = &[
     "-R", "-f", "-g", "-n", "-r", "-s", "-t", "-u",
 ];
 pub(crate) const ESLINT_VALUES: &[&str] = &[
-    "--cache-file",
     "--cache-location",
     "--cache-strategy",
     "--concurrency",
@@ -120,13 +119,12 @@ pub(crate) fn runner_options(name: &str) -> &'static [&'static str] {
             "--new-file", "--old-file", "--what-if", "-C", "-I", "-W", "-f", "-o",
         ],
         "gradle" | "gradlew" => &[
-            "--build-file", "--console", "--exclude-task", "--gradle-user-home", "--init-script",
-            "--max-workers", "--priority", "--project-cache-dir", "--project-dir",
-            "--project-prop", "--settings-file", "--system-prop", "--warning-mode", "-I", "-b",
-            "-c", "-g", "-p", "-x",
+            "--console", "--exclude-task", "--gradle-user-home", "--init-script", "--max-workers",
+            "--priority", "--project-cache-dir", "--project-dir", "--project-prop",
+            "--system-prop", "--warning-mode", "-I", "-g", "-p", "-x",
         ],
         "mvn" | "mvnw" => &[
-            "--activate-profiles", "--color", "--file", "--global-settings", "--global-toolchains",
+            "--activate-profiles", "--file", "--global-settings", "--global-toolchains",
             "--log-file", "--projects", "--resume-from", "--settings", "--threads", "--toolchains",
             "-P", "-T", "-f", "-gs", "-gt", "-l", "-pl", "-rf", "-s", "-t",
         ],
@@ -139,13 +137,12 @@ pub(crate) fn runner_options(name: &str) -> &'static [&'static str] {
             "-t",
         ],
         "nx" => &[
-            "--configuration", "--exclude", "--output-style", "--parallel", "--projects",
-            "--runner", "--target", "--targets", "-c", "-p", "-t",
+            "--configuration", "--exclude", "--output-style", "--projects", "--runner", "--target",
+            "--targets", "-c", "-p", "-t",
         ],
         "turbo" => &[
-            "--cache", "--cache-dir", "--color", "--concurrency", "--cwd", "--env-mode",
-            "--filter", "--framework-inference", "--global-deps", "--log-order", "--log-prefix",
-            "--output-logs", "--remote-only", "--ui", "-F",
+            "--cache", "--cache-dir", "--concurrency", "--cwd", "--filter", "--global-deps",
+            "--log-order", "--log-prefix", "--output-logs", "--ui", "-F",
         ],
         "lerna" => &[
             "--concurrency", "--ignore", "--loglevel", "--max-buffer", "--npm-client", "--scope",
@@ -162,7 +159,7 @@ pub(crate) fn runner_options(name: &str) -> &'static [&'static str] {
 /// Options of a runner whose separate value is optional and numeric (as in `make -j 4 test`).
 pub(crate) fn runner_numeric_options(name: &str) -> &'static [&'static str] {
     match name {
-        "gmake" | "make" => &["--jobs", "--load-average", "--max-load", "-j", "-l"],
+        "gmake" | "make" => &["-j", "-l"],
         _ => &[],
     }
 }
@@ -170,9 +167,7 @@ pub(crate) fn runner_numeric_options(name: &str) -> &'static [&'static str] {
 /// Options before the subcommand of `deno`, `go` or `swift` that take a separate value.
 pub(crate) fn subcommand_options(name: &str) -> &'static [&'static str] {
     match name {
-        "deno" => &[
-            "--config", "--import-map", "--lock", "--log-level", "-L", "-c",
-        ],
+        "deno" => &["--config", "--log-level", "-L", "-c"],
         "go" => &["-C"],
         "swift" => &["--build-path", "--package-path", "--scratch-path"],
         _ => &[],

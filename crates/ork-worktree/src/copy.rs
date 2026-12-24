@@ -19,6 +19,7 @@ pub(crate) struct Targets<'a> {
     pub(crate) git_dir: &'a Path,
 }
 
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) enum CopyOutcome {
     Copied(u64),
     Skipped,
@@ -92,27 +93,30 @@ pub(crate) fn copy_one(
         return Ok(CopyOutcome::TooLarge);
     }
     let stage_dev = fs::metadata(targets.git_dir)?.dev();
-    let Some(parent_dir) = ensure_parent(targets.worktree, relative, stage_dev)? else {
+    let Some(parent) = ensure_parent(targets.worktree, relative, stage_dev)? else {
         return Ok(CopyOutcome::Skipped);
     };
-    copy_into_dir(source, targets.git_dir, &parent_dir, file_name, max_bytes)
+    copy_into_dir(source, targets, &parent, file_name, max_bytes)
 }
 
 pub(crate) fn copy_into_dir(
     source: File,
-    git_dir: &Path,
-    parent_dir: &File,
+    targets: &Targets<'_>,
+    (parent_dir, parent_path): &(File, PathBuf),
     file_name: &OsStr,
     max_bytes: u64,
 ) -> io::Result<CopyOutcome> {
     if statat(parent_dir, file_name, AtFlags::SYMLINK_NOFOLLOW).is_ok() {
         return Ok(CopyOutcome::Skipped);
     }
-    let (mut temp_file, temp_path) = create_temp(git_dir)?;
+    let (mut temp_file, temp_path) = create_temp(targets.git_dir)?;
     let written = write_bounded(source, &mut temp_file, max_bytes);
     drop(temp_file);
     let outcome = match written {
-        Ok(Some(bytes)) => place_in_dir(&temp_path, parent_dir, file_name, bytes),
+        Ok(Some(bytes)) if same_in_worktree(targets.worktree, parent_path, parent_dir)? => {
+            place_in_dir(&temp_path, parent_dir, file_name, bytes)
+        }
+        Ok(Some(_)) => Ok(CopyOutcome::Skipped),
         Ok(None) => Ok(CopyOutcome::TooLarge),
         Err(error) => Err(error),
     };
@@ -141,12 +145,12 @@ fn open_regular_source(main: &Path, relative: &str) -> io::Result<Option<File>> 
 }
 
 /// Opens the directory for a file in the worktree and creates what is missing of it. Nothing if it is
-/// outside. Whatever takes the place of this directory later, the open one is the one checked here.
+/// outside. Checked here and once more right before the staged file is put in place.
 pub(crate) fn ensure_parent(
     worktree: &Path,
     relative: &str,
     stage_dev: u64,
-) -> io::Result<Option<File>> {
+) -> io::Result<Option<(File, PathBuf)>> {
     if fs::metadata(worktree)?.dev() != stage_dev {
         return Err(other_filesystem());
     }
@@ -168,17 +172,27 @@ pub(crate) fn ensure_parent(
             Err(error) => return Err(error),
         }
     }
-    let directory = File::open(&current)?;
-    let real = fs::canonicalize(&current)?;
-    let (opened, there) = (directory.metadata()?, fs::metadata(&real)?);
-    let is_same = (opened.dev(), opened.ino()) == (there.dev(), there.ino());
-    if !real.starts_with(worktree) || !opened.is_dir() || !is_same {
+    let directory = match File::open(&current) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    if !same_in_worktree(worktree, &current, &directory)? {
         return Ok(None);
     }
-    if opened.dev() != stage_dev {
+    if directory.metadata()?.dev() != stage_dev {
         return Err(other_filesystem());
     }
-    Ok(Some(directory))
+    Ok(Some((directory, current)))
+}
+
+fn same_in_worktree(worktree: &Path, path: &Path, directory: &File) -> io::Result<bool> {
+    let opened = directory.metadata()?;
+    let there = fs::canonicalize(path)
+        .and_then(|real| Ok((real.starts_with(worktree), fs::metadata(real)?)));
+    let same = |(inside, m): (bool, fs::Metadata)| {
+        inside && (opened.dev(), opened.ino()) == (m.dev(), m.ino())
+    };
+    Ok(opened.is_dir() && there.is_ok_and(same))
 }
 
 fn stays_in_worktree(worktree: &Path, directory: &Path, metadata: &fs::Metadata) -> bool {

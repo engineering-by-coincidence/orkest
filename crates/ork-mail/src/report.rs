@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::Path;
+use std::time::Instant;
 
 use crate::handover::lock_directory;
 use crate::{Mail, Message, ORK, REPORTED, USER, claim_file, file, write_in};
@@ -13,6 +14,7 @@ impl Mail {
     pub fn report_unreported(
         &self,
         mailbox: &str,
+        deadline: Option<Instant>,
         is_open_sender: impl Fn(&str) -> bool,
         mut deliver: impl FnMut(&str, &[Message]) -> bool,
     ) -> io::Result<bool> {
@@ -30,7 +32,7 @@ impl Mail {
         {
             return Ok(true);
         }
-        report_locked(self, mailbox, &reported, &eligible, &mut deliver)
+        report_locked(self, mailbox, &reported, deadline, &eligible, &mut deliver)
     }
 }
 
@@ -38,13 +40,14 @@ fn report_locked(
     mail: &Mail,
     mailbox: &str,
     reported: &Path,
+    deadline: Option<Instant>,
     eligible: &impl Fn(&Message) -> bool,
     deliver: &mut impl FnMut(&str, &[Message]) -> bool,
 ) -> io::Result<bool> {
     // Lock the mailbox itself: it holds the unread messages, so pruning inside `deliver` cannot
     // remove it while a notice is being stored.
     let mailbox_dir = mail.directory.join(mailbox);
-    let Some(_guard) = lock_directory(&mailbox_dir)? else {
+    let Some(_guard) = lock_directory(&mailbox_dir, deadline)? else {
         return Ok(true);
     };
     let pending: Vec<Message> = mail

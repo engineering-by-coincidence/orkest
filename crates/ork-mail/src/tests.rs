@@ -1,13 +1,13 @@
 //! Concurrent pruning and retry limits of the mail store.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::{ATTEMPTS, KEPT, Letter, Mail, MailError, ORK, USER, write_in};
 
@@ -216,6 +216,7 @@ fn unreported_direct_messages_commit_only_once_stored_and_deliver_once_across_th
     let mut failed_calls = 0;
     mail.report_unreported(
         "ended",
+        None,
         |from| from == "sender-a",
         |_, _| {
             failed_calls += 1;
@@ -233,6 +234,7 @@ fn unreported_direct_messages_commit_only_once_stored_and_deliver_once_across_th
         barrier.wait();
         mail.report_unreported(
             "ended",
+            None,
             |from| from == "sender-a",
             |_, messages| {
                 thread::sleep(Duration::from_millis(10));
@@ -288,11 +290,11 @@ fn hand_over_preserves_both_messages_and_renumbers_wake_markers() {
     mail.leave("old", &in_old.id).unwrap();
     mail.acknowledge("new", &in_new.id).unwrap();
 
-    let map = mail.hand_over("old", "new").unwrap();
+    let map = mail.hand_over("old", "new", None).unwrap();
     let new_id = map.get(&in_old.id).cloned().unwrap();
     assert_ne!(new_id, in_old.id);
     // A second process checking `hand_over` after `old` is already gone still learns the new id.
-    assert_eq!(mail.hand_over("old", "new").unwrap(), map);
+    assert_eq!(mail.hand_over("old", "new", None).unwrap(), map);
 
     let pending: Vec<_> = mail.take_over().collect();
     assert_eq!(pending.len(), 1);
@@ -336,7 +338,7 @@ fn concurrent_handovers_with_colliding_ids_deliver_once_and_recover_interrupted_
         home.0.join(format!("mail/crash-new/{}.json", kept.id)),
     )
     .unwrap();
-    mail.hand_over("crash-old", "crash-new").unwrap();
+    mail.hand_over("crash-old", "crash-new", None).unwrap();
     assert_eq!(mail.unread("crash-new").unwrap().len(), 1);
     assert!(!home.0.join("mail/crash-old").exists());
 }
@@ -359,7 +361,7 @@ fn check_concurrent_handover_round(mail: &Mail, round: u64) {
         for _ in 0..6 {
             scope.spawn(|| {
                 barrier.wait();
-                mail.hand_over(&old_box, &new_box).unwrap();
+                mail.hand_over(&old_box, &new_box, None).unwrap();
             });
         }
     });
@@ -401,7 +403,7 @@ fn check_arriving_handover_round(mail: &Mail, round: u64) {
     thread::scope(|scope| {
         scope.spawn(|| {
             barrier.wait();
-            mail.hand_over(&old_box, &new_box).unwrap();
+            mail.hand_over(&old_box, &new_box, None).unwrap();
         });
         scope.spawn(|| {
             barrier.wait();
@@ -416,40 +418,4 @@ fn check_arriving_handover_round(mail: &Mail, round: u64) {
         .collect();
     texts.sort();
     assert_eq!(texts.len(), 12, "round {round}: {texts:?}");
-}
-
-#[test]
-fn held_mailbox_locks_time_out_after_200ms_instead_of_blocking_forever() {
-    let home = Directory::new();
-    let mail = Mail::new(&home.0);
-    let letter = Letter {
-        from: "sender-a",
-        harness: Some("codex"),
-        text: "locked message",
-        is_quiet: false,
-        to_project: false,
-    };
-    mail.send("locked-box", letter, Duration::from_secs(1))
-        .unwrap();
-
-    let held = File::open(home.0.join("mail/locked-box")).unwrap();
-    held.lock().unwrap();
-
-    let start = Instant::now();
-    let handover_err = mail.hand_over("locked-box", "dest-box").unwrap_err();
-    assert_eq!(handover_err.kind(), io::ErrorKind::WouldBlock);
-    assert!(start.elapsed() >= Duration::from_millis(180));
-    assert!(start.elapsed() < Duration::from_millis(900));
-
-    let report_start = Instant::now();
-    let report_err = mail
-        .report_unreported("locked-box", |_| true, |_, _| true)
-        .unwrap_err();
-    assert_eq!(report_err.kind(), io::ErrorKind::WouldBlock);
-    assert!(report_start.elapsed() >= Duration::from_millis(180));
-    assert!(report_start.elapsed() < Duration::from_millis(900));
-
-    drop(held);
-    mail.hand_over("locked-box", "dest-box").unwrap();
-    assert_eq!(mail.unread("dest-box").unwrap().len(), 1);
 }
