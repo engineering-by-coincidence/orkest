@@ -39,11 +39,11 @@ describe("identity and direct harness launch arguments", () => {
   it("builds direct CLI argv for each harness only with flags its CLI accepts", () => {
     assert.deepEqual(
       buildLaunchArgv("claude-code", { model: "claude-sonnet-4-6", effort: "high", prompt: "Fix bug" }),
-      ["claude", "--model", "claude-sonnet-4-6", "--effort", "high", "Fix bug"],
+      ["claude", "--settings", "{}", "--model", "claude-sonnet-4-6", "--effort", "high", "Fix bug"],
     );
     assert.deepEqual(
       buildLaunchArgv("claude", { prompt: "-check flags" }),
-      ["claude", "--", "-check flags"],
+      ["claude", "--settings", "{}", "--", "-check flags"],
     );
     assert.deepEqual(
       buildLaunchArgv("codex", { model: "gpt-6-sol", effort: "xhigh", prompt: "Audit tests" }),

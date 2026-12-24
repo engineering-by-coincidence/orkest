@@ -3,7 +3,7 @@ import { Button } from "gpui-base";
 import { div } from "gpui-kit";
 import { focused, hc, notify, panes, run, terminals } from "herdr";
 
-import { canonicalHarness } from "./identity.js";
+import { buildLaunchArgv, canonicalHarness } from "./identity.js";
 
 // When a launch began, by terminal. A pane that is closed meanwhile never gets to its end, so an entry
 // only counts for a while.
@@ -26,7 +26,7 @@ export function resumeArgs(harness, session) {
       return ["codex", "--no-daemon", "resume", session];
     }
     case "claude-code": {
-      return ["claude", "--resume", session];
+      return [...buildLaunchArgv(key), "--resume", session];
     }
     case "antigravity": {
       return ["agy", "--conversation", session];

@@ -53,7 +53,8 @@ export const LAUNCH_HARNESSES = Object.freeze([
   Object.freeze({
     id: "claude-code",
     label: "Claude Code",
-    argv: Object.freeze(["claude"]),
+    // With any `--settings`, it reports its status to Herdr even if its own settings turn titles off.
+    argv: Object.freeze(["claude", "--settings", "{}"]),
     takesModel: true,
     takesEffort: true,
     takesPrompt: true,
