@@ -114,16 +114,17 @@ has changed.
 
 ## Harnesses
 
-The gate, presence and mail cover Claude Code, Codex and Antigravity, the ones that people work in.
-`ork run` and `ork consult` target these three, OpenCode and Kiro. OpenCode takes only models with
-open weights there. Claude, GPT and Gemini are refused, because they have a CLI of their own.
-Another harness is added to a job when someone uses it there.
+`ork` supports Claude Code, Codex, Antigravity, OpenCode and Kiro, and gives each of them
+everything: presence, mail that wakes an idle session, the gate, `ork run` and `ork consult`.
+OpenCode and Kiro have only the last two so far; the rest comes next. What a CLI cannot do, its page
+under `docs/` says. OpenCode runs only models with open weights, because Claude, GPT and Gemini have
+a CLI of their own. A further harness is added when someone uses it.
 
 A harness's contract is a page under `docs/`, written before its code. It states, from a test
 against the real CLI:
 
 - which hook events it sends, and which it skips when a session is interrupted or killed;
-- how an idle session is woken. The three above each take a message from another process into the
+- how an idle session is woken. The first three each take a message from another process into the
   session's own queue: Claude Code through a local socket, Codex through its app server, Antigravity
   through a local server that it runs. None of them needs a terminal multiplexer;
 - what a command in its sandbox can read, write and lock, because agents call `ork` from there;
