@@ -11,23 +11,28 @@ use serde_json::Value;
 /// How often new rollout lines are checked.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
 
-/// Longest a Codex run without a recent quota reading may go without a readable session log.
+/// Longest a Codex run that needs the log may go without a readable rollout file.
 const LOG_GRACE: Duration = Duration::from_secs(120);
+
+/// Longest a Codex run that needs the log may go without seeing a `rate_limits` line.
+const LIMITS_GRACE: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CreditStop {
     Spent,
     NoLog,
+    NoLimits,
 }
 
 pub(crate) struct CreditsWatch {
     sessions: PathBuf,
-    path: Option<PathBuf>,
-    offset: u64,
+    file: Option<(PathBuf, u64)>,
     previous_balance: Option<f64>,
+    saw_limits: bool,
     next_check: Instant,
-    require_log: bool,
-    last_readable: Instant,
+    begun: Instant,
+    needed_at: Instant,
+    last_readable: Option<Instant>,
 }
 
 /// Checks before starting a run without a recent quota reading that Codex's session directory
@@ -64,28 +69,33 @@ fn check_readable_dir_or_missing(path: &Path) -> io::Result<bool> {
 }
 
 impl CreditsWatch {
-    pub(crate) fn new(home: &Path, session: Option<&str>, require_log: bool) -> Self {
-        Self::new_at(home, session, require_log, Instant::now())
+    pub(crate) fn new(home: &Path, session: Option<&str>, allowance_for: Option<Duration>) -> Self {
+        Self::new_at(home, session, allowance_for, Instant::now())
     }
 
-    fn new_at(home: &Path, session: Option<&str>, require_log: bool, now: Instant) -> Self {
+    fn new_at(
+        home: &Path,
+        session: Option<&str>,
+        allowance_for: Option<Duration>,
+        now: Instant,
+    ) -> Self {
         let sessions = home.join("sessions");
-        let initial = session
+        let file = session
             .and_then(|id| latest_rollout(&sessions, id))
             .and_then(|path| read_chunk(&path, 0).map(|(_, next)| (path, next)));
-        let (path, offset) = initial.map_or((None, 0), |(path, next)| (Some(path), next));
         Self {
             sessions,
-            path,
-            offset,
+            file,
             previous_balance: None,
+            saw_limits: false,
             next_check: now,
-            require_log,
-            last_readable: now,
+            begun: now,
+            needed_at: allowance_for.map_or(now, |left| now + left),
+            last_readable: None,
         }
     }
 
-    /// Checks new lines when two seconds have passed, and enforces the two-minute log requirement.
+    /// Checks new lines every two seconds, and requires a readable log with limits once needed.
     pub(crate) fn poll(&mut self, session: Option<&str>) -> Option<CreditStop> {
         self.poll_at(session, Instant::now())
     }
@@ -100,8 +110,15 @@ impl CreditsWatch {
         {
             return Some(CreditStop::Spent);
         }
-        (self.require_log && now.saturating_duration_since(self.last_readable) >= LOG_GRACE)
-            .then_some(CreditStop::NoLog)
+        if now < self.needed_at {
+            return None;
+        }
+        let since_read = self.last_readable.unwrap_or(self.begun);
+        if now.saturating_duration_since(since_read) >= LOG_GRACE {
+            return Some(CreditStop::NoLog);
+        }
+        (!self.saw_limits && now.saturating_duration_since(self.begun) >= LIMITS_GRACE)
+            .then_some(CreditStop::NoLimits)
     }
 
     /// Checks remaining lines once more without throttling after the worker has ended.
@@ -112,25 +129,37 @@ impl CreditsWatch {
     }
 
     fn read_session(&mut self, session: &str, now: Instant) -> Option<bool> {
-        if self.path.is_none() {
-            self.path = latest_rollout(&self.sessions, session);
-        }
-        let Some((chunk, next)) = read_chunk(self.path.as_deref()?, self.offset) else {
-            self.path = None;
-            return None;
+        let latest = latest_rollout(&self.sessions, session)?;
+        let offset = match &self.file {
+            Some((prev, off)) if *prev == latest => *off,
+            Some((prev, off)) => {
+                if let Some((tail, _)) = read_chunk(prev, *off)
+                    && self.scan(&tail)
+                {
+                    self.file = Some((latest, 0));
+                    return Some(true);
+                }
+                0
+            }
+            None => 0,
         };
-        (self.last_readable, self.offset) = (now, next);
-        Some(
-            String::from_utf8_lossy(&chunk)
-                .lines()
-                .any(|l| self.spends_credits(l)),
-        )
+        let (chunk, next) = read_chunk(&latest, offset)?;
+        self.file = Some((latest, next));
+        self.last_readable = Some(now);
+        Some(self.scan(&chunk))
+    }
+
+    fn scan(&mut self, chunk: &[u8]) -> bool {
+        String::from_utf8_lossy(chunk)
+            .lines()
+            .any(|l| self.spends_credits(l))
     }
 
     fn spends_credits(&mut self, line: &str) -> bool {
         let Some(limits) = rate_limits(line) else {
             return false;
         };
+        self.saw_limits = true;
         let credits = limits.get("credits");
         let balance = credits.and_then(|it| it.get("balance")).and_then(number);
         if let Some(current) = balance.filter(|value| *value >= 0.0) {
@@ -237,7 +266,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
-    use super::CreditStop::NoLog;
+    use super::CreditStop::{NoLimits, NoLog, Spent};
     use super::CreditsWatch;
 
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -249,52 +278,47 @@ mod tests {
     }
 
     #[test]
-    fn full_window_falling_balance_and_missing_log_grace_trigger_as_expected() {
+    fn aging_quota_ten_minute_limit_check_and_per_file_offsets_work() {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let home = std::env::temp_dir().join(format!("ork-credits-{}-{id}", std::process::id()));
         let day = home.join("sessions/2026/12/23");
         fs::create_dir_all(&day).unwrap();
-        let f1 = day.join("rollout-1-s-1.jsonl");
-        let f2 = day.join("rollout-2-s-2.jsonl");
+        let (f1, f2, f3) = (
+            day.join("rollout-1-s-1.jsonl"),
+            day.join("rollout-2-s-1.jsonl"),
+            day.join("rollout-1-s-2.jsonl"),
+        );
         let (t0, sec) = (Instant::now(), Duration::from_secs);
 
-        let mut missing = CreditsWatch::new_at(&home, None, true, t0);
-        assert_eq!(missing.poll_at(Some("s-1"), t0), None);
-        assert_eq!(missing.poll_at(Some("s-1"), t0 + sec(119)), None);
-        assert_eq!(missing.poll_at(Some("s-1"), t0 + sec(122)), Some(NoLog));
-        assert_eq!(
-            CreditsWatch::new_at(&home, None, false, t0).poll_at(Some("s-1"), t0 + sec(130)),
-            None
-        );
+        // (a) Quota reading valid at start ages out at t0 + 1800s; log becomes required then.
+        let mut aging = CreditsWatch::new_at(&home, None, Some(sec(1800)), t0);
+        assert_eq!(aging.poll_at(Some("s-1"), t0 + sec(1799)), None);
+        assert_eq!(aging.poll_at(Some("s-1"), t0 + sec(1802)), Some(NoLog));
 
+        // (b) Readable log without rate_limits passes 2m but stops at 10m (600s).
+        fs::write(&f3, "{\"type\":\"session_meta\"}\n").unwrap();
+        let mut nolimits = CreditsWatch::new_at(&home, None, None, t0);
+        assert_eq!(nolimits.poll_at(Some("s-2"), t0 + sec(200)), None);
+        assert_eq!(nolimits.poll_at(Some("s-2"), t0 + sec(599)), None);
+        assert_eq!(nolimits.poll_at(Some("s-2"), t0 + sec(601)), Some(NoLimits));
+
+        // (c) Resumed file skips old lines, while a newer file for the same session starts at 0.
         let history = format!(
             "{}\n{}\n",
             line(20.0, true, "15.0"),
             line(30.0, true, "12.5")
         );
         fs::write(&f1, &history).unwrap();
-        let mut resumed = CreditsWatch::new(&home, Some("s-1"), true);
-        assert!(!resumed.check_final(Some("s-1")));
-        let partial = format!("{history}bad\n{}\n{{\"half\":", line(100.0, false, "0.0"));
-        fs::write(&f1, partial).unwrap();
-        assert!(!resumed.check_final(Some("s-1")));
-        let spend = format!(
-            "{history}bad\n{}\n{}\n{}\n",
-            line(100.0, false, "0.0"),
-            line(40.0, true, "12.5"),
-            line(45.0, true, "12.4")
-        );
-        fs::write(&f1, spend).unwrap();
-        assert!(resumed.check_final(Some("s-1")));
+        let mut resumed = CreditsWatch::new_at(&home, Some("s-1"), None, t0);
+        assert_eq!(resumed.poll_at(Some("s-1"), t0), None);
         fs::write(&f2, format!("{}\n", line(100.0, true, "5.0"))).unwrap();
-        assert!(CreditsWatch::new(&home, None, true).check_final(Some("s-2")));
+        assert_eq!(resumed.poll_at(Some("s-1"), t0 + sec(3)), Some(Spent));
 
-        let mut lost = CreditsWatch::new_at(&home, Some("s-2"), true, t0);
-        fs::write(&f2, format!("{}\n", line(10.0, true, "5.0"))).unwrap();
-        assert_eq!(lost.poll_at(Some("s-2"), t0 + sec(10)), None);
-        fs::remove_file(&f2).unwrap();
-        assert_eq!(lost.poll_at(Some("s-2"), t0 + sec(129)), None);
-        assert_eq!(lost.poll_at(Some("s-2"), t0 + sec(131)), Some(NoLog));
+        fs::remove_file(&f3).unwrap();
+        assert_eq!(
+            CreditsWatch::new_at(&home, None, None, t0).poll_at(Some("s-2"), t0 + sec(121)),
+            Some(NoLog)
+        );
         let _ = fs::remove_dir_all(&home);
     }
 }

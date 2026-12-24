@@ -249,17 +249,20 @@ describe("running Herdr window findings", () => {
     }
 
     const withoutListCalls = [];
-    await deliverAgentMessage(
+    const withoutListOrk = [];
+    const withoutListRes = await deliverAgentMessage(
       view,
       {
         hcFn: async (args) => (withoutListCalls.push(args), { code: 0, stdout: "", stderr: "" }),
-        execFn: async () => ({ code: 0, stdout: "", stderr: "" }),
+        execFn: async (_b, args) => (withoutListOrk.push(args), { code: 0, stdout: "", stderr: "" }),
         homeDir: "/home/u",
       },
-      { shortName: "phobos", session: "", terminal: "t12", status: "done" },
+      { shortName: "phobos", session: "sess-1", terminal: "t12", status: "done" },
       "Fallback check",
     );
-    assert.deepEqual(withoutListCalls, [["send", "--json", "--", "t12", "Fallback check"]]);
+    assert.equal(withoutListRes.ok, false);
+    assert.deepEqual(withoutListCalls, []);
+    assert.deepEqual(withoutListOrk, []);
 
     const program = { key: "claude", name: "Claude Code", agent: true };
     const labels = { "ork.session": "s-12", "ork.name": "phobos-a1", "ork.harness": "claude-code" };

@@ -1,6 +1,7 @@
 //! ork run and ork consult: hand a task or a question to another model, through its own CLI.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{fmt, io};
 
 use ork_delegation::{
@@ -124,11 +125,11 @@ fn prepare(
     {
         return Err(fail(RunError::SameWorktree(id, root)));
     }
-    let (credit_note, has_recent_allowance) = check_allowance(
+    let (credit_note, allowance_for) = check_allowance(
         &launcher, &order, allows_credits, &policy_file, home, environment,
     )?;
     let codex_watch = watched_codex_home(&launcher, &order, allows_credits, environment);
-    if !has_recent_allowance
+    if allowance_for.is_none()
         && let Some(ref codex_home) = codex_watch
         && let Err(error) = verify_codex_log(codex_home, order.session.as_deref())
     {
@@ -160,7 +161,7 @@ fn prepare(
         .map_err(RunError::Start)
         .map_err(fail)?;
     if let Some(codex_home) = codex_watch {
-        run.stop_on_credits(&codex_home, !has_recent_allowance);
+        run.stop_on_credits(&codex_home, allowance_for);
     }
     Ok(Prepared {
         launcher,
@@ -214,11 +215,13 @@ pub(crate) fn steer(id: u32, words: &[String], environment: &Environment) -> Res
     let steered = runs
         .steer(id, &texts::addition(&text))
         .map_err(|error| failure(error, &runs, &environment.program))?;
-    let what = match steered {
-        Steered::Arrived => "was interrupted, and goes on with that",
-        Steered::Waiting => "has not taken it yet; it is still waiting and will be delivered",
+    let note = match steered {
+        Steered::Arrived => format!("run {id} was interrupted, and goes on with that"),
+        Steered::Interrupting => {
+            format!("run {id}: the agent is being interrupted, and gets this when it goes on")
+        }
     };
-    output::note(&format!("run {id} {what}"));
+    output::note(&note);
     Ok(())
 }
 
@@ -253,16 +256,18 @@ fn check_allowance(
     policy_file: &Path,
     home: &Home,
     environment: &Environment,
-) -> Result<(Option<String>, bool), Error> {
+) -> Result<(Option<String>, Option<Duration>), Error> {
     let Some(reading) =
         quota::reading_for(launcher.worker, launcher, &order.account, home, environment)
     else {
-        return Ok((None, false));
+        return Ok((None, None));
     };
     let now = environment::now().as_secs();
-    let recent_allowance = reading.has_allowance_for(&order.model, now, 3600);
+    let allowance_for = reading
+        .allowance_left_for(&order.model, now, 3600)
+        .map(Duration::from_secs);
     let Some(exhausted) = reading.used_up(&order.model, now) else {
-        return Ok((None, recent_allowance));
+        return Ok((None, allowance_for));
     };
     if exhausted.has_credits && allows_credits {
         let note = format!(
@@ -270,7 +275,7 @@ fn check_allowance(
              by policy",
             exhausted.window, order.account
         );
-        return Ok((Some(note), false));
+        return Ok((Some(note), None));
     }
     let reset = exhausted
         .resets

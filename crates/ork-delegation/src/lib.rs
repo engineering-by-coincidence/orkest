@@ -37,8 +37,9 @@ const LOG: &str = "log.txt";
 const COMPLAINTS: &str = "stderr.txt";
 const ANSWER: &str = "answer.md";
 
-/// What someone wants to tell the worker while it works. Whoever runs it takes this away.
+/// What someone wants to tell the worker while it works, and its name once the supervisor claims it.
 const ADDITION: &str = "addition.md";
+const TAKEN: &str = "addition.taken";
 
 /// Whoever runs it holds this one. There is another one beside the runs, for whoever begins one.
 const LOCK: &str = "lock";
@@ -105,6 +106,7 @@ pub struct Run {
     begun: Instant,
     log: File,
     credits_watch: Option<credits::CreditsWatch>,
+    rename_failed: bool,
     lock: File,
 }
 
@@ -123,6 +125,8 @@ pub enum RunError {
     OtherAccount(u32, String, String),
     /// It is too late to tell the worker something.
     HasEnded(u32),
+    /// The worker never took the addition, or ended before resuming with it.
+    NotDelivered(u32),
     /// It failed before the worker could go on with what it was told.
     Failed(u32, String),
     Look(io::Error),
@@ -151,6 +155,9 @@ impl fmt::Display for RunError {
                 "run {id} was on the account of {before}, and would go on with that of {now}"
             ),
             Self::HasEnded(id) => write!(formatter, "run {id} has ended"),
+            Self::NotDelivered(id) => {
+                write!(formatter, "run {id} did not take it; it was not delivered")
+            }
             Self::Failed(id, reason) => write!(formatter, "run {id} failed: {reason}"),
             Self::Look(error) => write!(formatter, "could not look it up: {error}"),
             Self::Start(error) => write!(formatter, "could not start it: {error}"),
@@ -235,6 +242,7 @@ impl Runs {
             directory,
             begun: Instant::now(),
             credits_watch: None,
+            rename_failed: false,
             lock,
         };
         run.save()?;
@@ -290,11 +298,11 @@ impl Runs {
 }
 
 impl Run {
-    /// Stops this run as soon as Codex's session rollout log shows that the account spends bought
-    /// credits, or after two minutes without a readable log when `require_log` is true.
-    pub fn stop_on_credits(&mut self, codex_home: &Path, require_log: bool) {
+    /// Stops this run when Codex's session rollout log shows credit spending, or when the quota
+    /// reading lacks recent coverage and the log is unreadable or carries no `rate_limits` lines.
+    pub fn stop_on_credits(&mut self, codex_home: &Path, allowance_for: Option<Duration>) {
         let session = self.record.order.session.as_deref();
-        let watch = credits::CreditsWatch::new(codex_home, session, require_log);
+        let watch = credits::CreditsWatch::new(codex_home, session, allowance_for);
         self.credits_watch = Some(watch);
     }
 

@@ -4,10 +4,10 @@ import { closeOverlay, exec, hc, home, run, shared, spaces, terminals } from "he
 
 import { isAmpUsageOpen } from "./amp-actions.js";
 import { AMP_USAGE_DOCK_KEY, AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palette.js";
-import { deliverAgentMessage, launchHarnessTab } from "./shared/controller.js";
+import { deliverAgentMessage, launchHarnessTab, resolveSelectedRow } from "./shared/controller.js";
 
 export function sendAmpAgentMessage(view, cx) {
-  const row = view.inboxSelection(view.inbox()) || view.selectedRow;
+  const row = resolveSelectedRow(view, view.inbox());
   const text = view.inboxInput.value().trim();
   if (text.length > 2000) {
     view.setBanner("Message exceeds 2,000 characters", "blocked");

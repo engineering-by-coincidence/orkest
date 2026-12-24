@@ -25,6 +25,7 @@ import {
   quotaRefreshPlan,
   readCachedQuotaFor,
   refreshBalancesFor,
+  resolveSelectedRow,
   runCoalescedOrkJson,
   saveBalanceFor,
   spawnQuotaRefreshFor,
@@ -203,7 +204,7 @@ export async function refreshSelectedScreenForView(view, cx) {
 }
 
 export function sendAgentMessageForView(view, cx) {
-  const row = view.inboxSelection(view.inbox()) || view.selectedRow;
+  const row = resolveSelectedRow(view, view.inbox());
   const text = view.inboxInput.value().trim();
   if (text.length > 2000) {
     view.setBanner("Message exceeds 2,000 characters", "blocked");

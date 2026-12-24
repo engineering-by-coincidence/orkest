@@ -352,6 +352,21 @@ function safeTrailingTextArg(text) {
   return safe.startsWith("-") ? ["--", safe] : [safe];
 }
 
+export function sameSessionRow(a, b) {
+  const sa = cleanText(a?.session || "", 128);
+  const sb = cleanText(b?.session || "", 128);
+  return Boolean(sa && sb && sa === sb);
+}
+
+export function resolveSelectedRow(view, inbox) {
+  const direct = view.inboxSelection(inbox);
+  if (direct) return direct;
+  const saved = view.selectedRow;
+  return Array.isArray(inbox?.rows) && inbox.rows.some((row) => sameSessionRow(row, saved))
+    ? saved
+    : null;
+}
+
 function terminalMatchesSession(term, chosenSession) {
   if (!term) return false;
   return cleanText(term.labels?.["ork.session"] || "", 128) === chosenSession;
@@ -376,28 +391,16 @@ export async function deliverAgentMessage(
   const isRemote = isRemoteTerminal(row);
 
   if (row.kind === "run" || (row.runId != null && !row.session)) {
-    if (isRemote) {
-      return { ok: false, message: "Cannot steer a run on another machine." };
-    }
+    if (isRemote) return { ok: false, message: "Cannot steer a run on another machine." };
+    const args = ["run", "steer", String(row.runId), ...safeTrailingTextArg(text)];
     let res;
     try {
-      res = await execOrkFor(
-        view,
-        execFn,
-        homeDir,
-        ["run", "steer", String(row.runId), ...safeTrailingTextArg(text)],
-        15_000,
-      );
+      res = await execOrkFor(view, execFn, homeDir, args, 15_000);
     } catch {
-      return {
-        ok: false,
-        message: "No answer from ork; it may or may not arrive. Draft kept.",
-      };
+      return { ok: false, message: "No answer from ork; it may or may not arrive. Draft kept." };
     }
     const note = cleanText(res?.stdout || res?.stderr || "", 240);
-    if (res?.code !== 0) {
-      return { ok: false, message: note || "Could not steer worker. Draft kept." };
-    }
+    if (res?.code !== 0) return { ok: false, message: note || "Could not steer worker. Draft kept." };
     return { ok: true, message: note || `Steered ${row.shortName}` };
   }
 
@@ -405,54 +408,35 @@ export async function deliverAgentMessage(
   let sessionMismatch = false;
   let useMail = !isRemote && Boolean(mailOnly || !row.terminal);
   if (!useMail) {
-    if (!row.terminal) {
-      return { ok: false, message: "Agent busy. Open the session to respond." };
-    }
+    if (!row.terminal) return { ok: false, message: "Agent busy. Open the session to respond." };
     const termList = typeof terminalsFn === "function" ? terminalsFn() : null;
-    const hasList = Array.isArray(termList);
-    const term = hasList ? termList.find((item) => item?.address === row.terminal) : null;
-    const matches = chosenSession
-      ? terminalMatchesSession(term, chosenSession)
-      : !hasList || terminalMatchesSession(term, "");
-    if (!matches) {
+    if (!Array.isArray(termList)) return { ok: false, message: "Terminal list unavailable. Draft kept." };
+    const term = termList.find((item) => item?.address === row.terminal) || null;
+    if (!terminalMatchesSession(term, chosenSession)) {
       sessionMismatch = true;
       useMail = true;
-    } else if (term && !terminalMayBeIdle(term)) {
+    } else if (!terminalMayBeIdle(term)) {
       useMail = true;
     } else {
-      const status = cleanText(String((term ?? row)?.status || ""), 32).toLowerCase();
-      const sendArgs =
-        status === "done"
-          ? ["send", "--json", "--", row.terminal, text]
-          : ["send", "--if", "idle", "--json", "--", row.terminal, text];
-      const res = await hcFn(sendArgs);
-      useMail = res?.code !== 0;
+      const isDone = cleanText(String(term.status || ""), 32).toLowerCase() === "done";
+      const sendArgs = isDone
+        ? ["send", "--json", "--", row.terminal, text]
+        : ["send", "--if", "idle", "--json", "--", row.terminal, text];
+      useMail = (await hcFn(sendArgs))?.code !== 0;
     }
   }
 
-  if (!useMail) {
-    return { ok: true, message: `Sent to ${row.shortName}` };
-  }
-
+  if (!useMail) return { ok: true, message: `Sent to ${row.shortName}` };
   if (isRemote) {
     const message = sessionMismatch
       ? "Session changed in that terminal. Open the session to respond."
       : "Agent busy. Open the session to respond.";
     return { ok: false, message };
   }
-
   const recipient = row.session || row.name || row.fullName;
-  if (!recipient) {
-    return { ok: false, message: "Agent busy. Open the session to respond." };
-  }
-
-  const res = await execOrkFor(
-    view,
-    execFn,
-    homeDir,
-    ["mail", "send", "--to", recipient, ...safeTrailingTextArg(text)],
-    8000,
-  );
+  if (!recipient) return { ok: false, message: "Agent busy. Open the session to respond." };
+  const mailArgs = ["mail", "send", "--to", recipient, ...safeTrailingTextArg(text)];
+  const res = await execOrkFor(view, execFn, homeDir, mailArgs, 8000);
   const receipt = cleanText(res?.stdout || "", 240);
   if (res?.code !== 0) {
     const fallback = "Mail delivery failed. Draft kept.";

@@ -115,11 +115,11 @@ impl Pool {
 impl Reading {
     /// Which allowance is used up for `model` at `now`, if a reading on file says so before reset.
     pub fn used_up(&self, model: &str, now: u64) -> Option<Exhausted> {
-        self.read?;
+        let read = self.read?;
+        let unreset = |resets: Option<u64>| !resets.is_some_and(|r| r > read && r <= now);
         if self.account.harness == "kiro" {
             let credits = self.credits.as_ref().filter(|it| !it.unlimited)?;
-            let unreset = credits.resets.is_none_or(|reset| reset > now);
-            return (credits.left? <= 0.0 && unreset).then(|| Exhausted {
+            return (credits.left? <= 0.0 && unreset(credits.resets)).then(|| Exhausted {
                 window: "credits".to_owned(),
                 resets: credits.resets,
                 has_credits: false,
@@ -130,10 +130,7 @@ impl Reading {
             .iter()
             .filter(|pool| pool.counts_for(model))
             .flat_map(|pool| pool.windows.iter().map(move |window| (pool, window)))
-            .filter(|(_, window)| {
-                window.allowance.left < 0.5
-                    && window.allowance.resets.is_none_or(|reset| reset > now)
-            })
+            .filter(|(_, window)| window.allowance.left < 0.5 && unreset(window.allowance.resets))
             .max_by_key(|(_, window)| window.allowance.resets.unwrap_or(0));
         let (pool, window) = exhausted?;
         let name = pool.name.as_deref().filter(|name| !name.trim().is_empty());
@@ -153,16 +150,20 @@ impl Reading {
         })
     }
 
-    /// True when read within `max_age` at `now` and every matching limit still has allowance left.
-    pub fn has_allowance_for(&self, model: &str, now: u64, max_age: u64) -> bool {
-        let recent = self.read.is_some_and(|r| r <= now && now - r <= max_age);
+    /// Seconds within `max_age` at `now` for which every matching limit still has allowance left.
+    pub fn allowance_left_for(&self, model: &str, now: u64, max_age: u64) -> Option<u64> {
+        let age = now.checked_sub(self.read?)?;
+        if age >= max_age {
+            return None;
+        }
         let mut windows = self
             .pools
             .iter()
             .filter(|pool| pool.counts_for(model))
             .flat_map(|pool| &pool.windows)
             .peekable();
-        recent && windows.peek().is_some() && windows.all(|w| w.allowance.left >= 0.5)
+        (windows.peek().is_some() && windows.all(|w| w.allowance.left >= 0.5))
+            .then_some(max_age - age)
     }
 
     /// Cuts this reading down to the pools that count for `model`, shortest window first.

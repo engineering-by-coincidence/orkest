@@ -9,7 +9,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { deliverAgentMessage } from "../shared/controller.js";
+import { deliverAgentMessage, resolveSelectedRow, sameSessionRow } from "../shared/controller.js";
 import { createMockCx, getHerdrCalls, resetHerdrStubs, setChecking } from "./helpers/herdr-stubs.js";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -87,11 +87,11 @@ describe("Herdr session delivery and worker steering safety", () => {
     assert.deepEqual(clearedFail.hcCalls, []);
     assert.deepEqual(clearedFail.orkCalls, [["mail", "send", "--to", "sess-1", "Sensitive follow-up"]]);
 
-    // Missing terminal list when a session was chosen -> cannot verify session, uses mail.
+    // Without a list of terminals -> nothing is sent and ok is false so the draft stays.
     const unverified = await callWith(null, 0);
-    assert.equal(unverified.res.ok, true);
+    assert.equal(unverified.res.ok, false);
     assert.deepEqual(unverified.hcCalls, []);
-    assert.deepEqual(unverified.orkCalls, [["mail", "send", "--to", "sess-1", "Sensitive follow-up"]]);
+    assert.deepEqual(unverified.orkCalls, []);
 
     // Done terminal whose ork.state label says working -> not idle, sends mail instead.
     const doneButWorking = await callWith([
@@ -112,8 +112,33 @@ describe("Herdr session delivery and worker steering safety", () => {
     assert.deepEqual(remoteSwapped.hcCalls, []);
   });
 
-  it("keeps the draft in both mods when terminal session changed and fallback mail fails", async () => {
+  it("uses a saved selection only when both rows share a non-empty ork.session, and keeps draft on mail failure", async () => {
+    assert.equal(sameSessionRow({ session: "sess-1" }, { session: "sess-1" }), true);
+    assert.equal(sameSessionRow({ session: "sess-1" }, { session: "sess-2" }), false);
+    assert.equal(sameSessionRow({ session: "" }, { session: "" }), false);
+    assert.equal(sameSessionRow({}, {}), false);
+    assert.equal(
+      resolveSelectedRow(
+        { inboxSelection: () => undefined, selectedRow: { key: "k1", session: "" } },
+        { rows: [{ key: "k2", session: "" }] },
+      ),
+      null,
+    );
+
     const program = { key: "claude", name: "Claude Code", agent: true };
+    const statusJson = {
+      sessions: [
+        {
+          id: "sess-1",
+          name: "phobos-a1",
+          harness: "claude-code",
+          directory: "/work/app",
+          state: "idle",
+          since: 1000,
+        },
+      ],
+      runs: [],
+    };
     for (const ModClass of [OrkMod, OrkAmpMod]) {
       const terminals = [
         {
@@ -133,20 +158,21 @@ describe("Herdr session delivery and worker steering safety", () => {
         agents: [{ address: "t12", pane: "p1", space: "sp-1", space_name: "app", status: "idle" }],
         exec: async (_bin, args) => {
           if (args[0] === "mail") return { code: 1, stdout: "", stderr: "no recipient sess-1" };
-          return { code: 0, stdout: "{}", stderr: "" };
+          return { code: 0, stdout: JSON.stringify(statusJson), stderr: "" };
         },
       });
       const cx = createMockCx();
       const mod = new ModClass();
       mod.init({ bare: true }, cx);
       setChecking(false);
-      const row = mod.inbox().visible[0];
+      await mod.refreshAll(cx);
+      const row = mod.inbox().visible.find((r) => r.session === "sess-1");
       mod.selectAgent(row);
       mod.composing = true;
       mod.inboxInput.set_value("Keep this draft");
       mod.drafts?.set(row.key, { text: "Keep this draft" });
 
-      // Simulate another conversation taking over t12 right before Send.
+      // Another conversation takes over t12 while sess-1 remains an open session in status.
       terminals[0].labels = { "ork.session": "sess-other", "ork.name": "deimos-b2" };
       mod.sendAgentMessage(cx);
       await Promise.all(cx.spawned);
@@ -174,7 +200,7 @@ describe("Herdr session delivery and worker steering safety", () => {
           return {
             code: 0,
             stdout: "",
-            stderr: "run 4 has not taken it yet; it is still waiting and will be delivered\n",
+            stderr: "run 4: the agent is being interrupted, and gets this when it goes on\n",
           };
         },
         homeDir: "/home/u",
@@ -184,7 +210,7 @@ describe("Herdr session delivery and worker steering safety", () => {
     );
     assert.equal(cliWaiting.ok, true);
     assert.deepEqual(seenTimeouts, [15_000]);
-    assert.match(cliWaiting.message, /still waiting and will be delivered/u);
+    assert.match(cliWaiting.message, /the agent is being interrupted, and gets this when it goes on/u);
 
     const execThrew = await deliverAgentMessage(
       view,

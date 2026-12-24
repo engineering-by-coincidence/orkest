@@ -69,19 +69,22 @@ The account is spending bought credits when:
 ## What follows for ork
 
 - When quota cannot be read afresh, the last saved reading still counts: if it says a limit is used
-  up and that limit has not reset since, the run is refused as with a fresh reading.
+  up and no reset has occurred between that reading and now, the run is refused as with a fresh
+  reading.
 - Unless a covering entry in `~/.config/ork/policy.json` has `"credits": true`, a Codex run on a
   login account needs either a reading from the last hour with something left in every matching
-  limit, or a rollout log of the run that the watch can read. With neither, it does not start when
-  the log directory or file cannot be read, or is stopped as soon as the watch has not found a
-  readable log for two minutes.
-- While Codex works, `ork` checks the new complete lines of the session's rollout file every two
-  seconds, and checks the log once more after the child exits so short runs report spending too.
-- On a resumed session (`--after`), lines already in that rollout file before the new run starts are
-  skipped so earlier spending does not stop a run after a reset.
+  limit, or a rollout log of the run that the watch can read and that carries `rate_limits` lines.
+  Whenever the reading is already older than an hour at the start — or turns an hour old during the
+  run — the log is required from that moment on: without one at the start the run is refused, and
+  during the run it is stopped after two minutes without a readable rollout file or ten minutes
+  without a `rate_limits` line.
+- While Codex works, `ork` checks the new complete lines of the session's latest rollout file every
+  two seconds, and checks the log once more after the child exits so short runs report spending too.
+- Each file carries its own read offset: on a resumed session (`--after`), lines already in the
+  rollout file that the run goes on with are skipped, while any newer rollout file is read from its
+  beginning.
 - When credit spending is seen, `ork` interrupts the worker (`SIGINT`, then `SIGTERM` and `SIGKILL`
   if needed), leaves any files the worker changed in place, reports why on standard error, and
   records the reason in `record.json`.
-- Partial lines and lines without `rate_limits` in a readable rollout file stop nothing. Because
-  Codex logs `rate_limits` after a request, the watch notices spending after it has begun and cannot
-  prevent the first request.
+- Partial lines in a readable rollout file stop nothing. Because Codex logs `rate_limits` after a
+  request, the watch notices spending after it has begun and cannot prevent the first request.

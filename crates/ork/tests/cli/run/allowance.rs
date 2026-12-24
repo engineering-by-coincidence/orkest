@@ -98,7 +98,8 @@ fn only_the_used_account_is_refreshed_when_due_and_saved_exhaustion_still_counts
     ]);
     assert_eq!((opus.code, opus.stdout.as_str()), (Some(0), "ANSWER\n"));
     change_saved(&sandbox, |s| {
-        s[0]["usage"]["pools"][1]["windows"][0]["resets"] = json!(1);
+        s[0]["read"] = json!(10);
+        s[0]["usage"]["pools"][1]["windows"][0]["resets"] = json!(20);
     });
     let after_reset = sandbox.ork(&fable);
     assert_eq!(
@@ -230,8 +231,9 @@ fn exhausted_matching_pools_and_kiro_zero_credits_refuse_while_other_pools_and_p
         (Some(0), "ANSWER\n")
     );
 
-    // Reset in the past does not refuse.
+    // Reset between the reading and now does not refuse.
     change_saved(&sandbox, |saved| {
+        saved[0]["read"] = json!(now - 20);
         saved[0]["usage"]["pools"][0]["windows"][0]["resets"] = json!(now - 5);
     });
     let past_reset = sandbox.ork(&[
@@ -242,9 +244,9 @@ fn exhausted_matching_pools_and_kiro_zero_credits_refuse_while_other_pools_and_p
         (Some(0), "ANSWER\n")
     );
 
-    // Kiro with zero credits left is refused.
+    // Kiro with zero credits left is refused, even when billingCycleReset was earlier today.
     let zero_kiro = json!({"jsonrpc":"2.0","id":2,"result":{"success":true,"data":{
-        "planName":"Starter", "billingCycleReset":"2028-04-01",
+        "planName":"Starter", "billingCycleReset":"2026-12-24",
         "usageBreakdowns":[{"resourceType":"CREDIT","hasLimit":true,"limit":50,"used":50}]
     }}});
     sandbox.script(
@@ -266,11 +268,6 @@ fn exhausted_matching_pools_and_kiro_zero_credits_refuse_while_other_pools_and_p
     );
     assert!(
         kiro_refused.stderr.contains("credits"),
-        "{}",
-        kiro_refused.stderr
-    );
-    assert!(
-        kiro_refused.stderr.contains("resets in "),
         "{}",
         kiro_refused.stderr
     );
