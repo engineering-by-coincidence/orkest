@@ -10,8 +10,13 @@ use crate::process::CallError;
 use crate::{Harness, Obstacle};
 
 /// What keeps the hooks with this command from running, according to Codex.
-pub(crate) fn obstacle(codex: &Path, home: &Path, command: &str) -> Option<Obstacle> {
-    let Ok(hooks) = hooks(codex, home) else {
+pub(crate) fn obstacle(
+    codex: &Path,
+    home: &Path,
+    explicit_home: bool,
+    command: &str,
+) -> Option<Obstacle> {
+    let Ok(hooks) = hooks(codex, home, explicit_home) else {
         return Some(Obstacle::Unknown);
     };
     let is_ours = |hook: &&Value| hook["command"] == command;
@@ -32,8 +37,16 @@ fn obstacle_of(hook: &Value) -> Option<Obstacle> {
 }
 
 /// Every hook that Codex has loaded.
-fn hooks(codex: &Path, home: &Path) -> Result<Vec<Value>, CallError> {
-    let mut server = AppServer::start(Command::new(codex).env("CODEX_HOME", home))?;
+fn hooks(codex: &Path, home: &Path, explicit_home: bool) -> Result<Vec<Value>, CallError> {
+    // Codex keys trust by source path. Explicitly naming the default home can
+    // resolve symlinks differently, and an alternate account must not leak into it.
+    let mut process = Command::new(codex);
+    if explicit_home {
+        process.env("CODEX_HOME", home);
+    } else {
+        process.env_remove("CODEX_HOME");
+    }
+    let mut server = AppServer::start(&mut process)?;
     let answer = server.ask("hooks/list", &json!({ "cwds": [home] }))?;
     let directories = answer.get("data").and_then(Value::as_array);
     let hooks = directories

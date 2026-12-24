@@ -60,6 +60,7 @@ pub struct Installation {
     pub home: PathBuf,
     /// The file that holds its MCP servers.
     servers: PathBuf,
+    explicit_codex_home: bool,
 }
 
 /// What a harness gets from ork.
@@ -148,6 +149,7 @@ impl Installation {
         let installation = |(harness, home): (Harness, PathBuf)| Self {
             harness,
             servers: places.servers(harness, &home),
+            explicit_codex_home: places.codex_home == Some(home.as_path()),
             home,
         };
         homes.into_iter().map(installation).collect()
@@ -224,7 +226,7 @@ impl Installation {
         if self.harness == Harness::Codex {
             let command = hooks::command(self.harness, programs.ork);
             return programs.codex.map_or(Some(Obstacle::Unknown), |codex| {
-                trust::obstacle(codex, &self.home, &command)
+                trust::obstacle(codex, &self.home, self.explicit_codex_home, &command)
             });
         }
         let text = file::read(&self.file(part)).unwrap_or_default();
