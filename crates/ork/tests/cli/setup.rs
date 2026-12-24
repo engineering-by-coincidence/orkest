@@ -1,6 +1,7 @@
 //! ork setup, with homes as the harnesses leave them.
 
 mod servers;
+mod trust;
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -28,12 +29,15 @@ const SETTINGS: &str = r#"{
 }"#;
 
 /// A Codex that lists hooks of ork and has the servers in a file. It notes how it should change them.
-const CODEX: &str = r#"[ "$CODEX_HOME $*" = 'HOME app-server --stdio' ] || exit 1
+const CODEX: &str = r#"[ "$*" = 'app-server --stdio' ] || exit 1
 while read -r line; do
     case "$line" in
     *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
-    *'"hooks/list"'*) echo 'HOOKS' ;;
+    *'"hooks/list"'*)
+        echo "${CODEX_HOME-unset}" >> "$HOME/probes"
+        echo 'HOOKS' ;;
     *'"config/read"'*)
+        [ -f "$CODEX_HOME/servers.json" ] || exit 1
         servers=$(/bin/cat "$CODEX_HOME/servers.json")
         echo "{\"id\":2,\"result\":{\"config\":{\"mcp_servers\":$servers}}}" ;;
     *'"config/batchWrite"'*)
@@ -81,9 +85,7 @@ impl Machine {
         };
         let hooks: Vec<_> = trust.iter().map(hook).collect();
         let answer = json!({ "id": 2, "result": { "data": [{ "hooks": hooks }] } });
-        let home = self.path(".codex").display().to_string();
-        let script = CODEX.replace("'HOME ", &format!("'{home} "));
-        let script = script.replace("HOOKS", &answer.to_string());
+        let script = CODEX.replace("HOOKS", &answer.to_string());
         self.sandbox.script("bin/codex", &script);
     }
 
@@ -350,28 +352,6 @@ fn a_check_changes_nothing_and_fails_until_every_part_is_there() {
     assert_eq!(check.code, Some(1), "{}", check.stderr);
     let outdated = check.stdout.matches("out of date").count();
     assert_eq!(outdated, 1, "{}", check.stdout);
-}
-
-#[test]
-fn a_hook_that_codex_does_not_trust_is_reported() {
-    let machine = Machine::new();
-    let good = "trusted";
-    for (status, problem) in [
-        (&["untrusted"; 5][..], "until you trust it"),
-        (&[good, good, good, good, "modified"], "until you trust it"),
-        (&[good, good, good, good], "switched off"),
-        (&["something new"; 5], "could not be asked"),
-    ] {
-        machine.codex(true, status);
-        let (setup, check) = (machine.setup(&[]), machine.setup(&["--check"]));
-        assert_eq!((setup.code, check.code), (Some(0), Some(1)), "{status:?}");
-        for run in [setup, check] {
-            assert!(run.stdout.contains(problem), "{status:?}: {}", run.stdout);
-        }
-    }
-    fs::write(machine.sandbox.path("bin/codex"), "#!/bin/sh\nexit 1\n").unwrap();
-    let check = machine.setup(&["--check"]).stdout;
-    assert!(check.contains("could not be asked"), "{check}");
 }
 
 #[test]
