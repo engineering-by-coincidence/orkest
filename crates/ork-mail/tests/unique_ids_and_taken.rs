@@ -270,3 +270,51 @@ fn observe_unread_repeatedly(mail: &Mail) {
         let _ = mail.unread("box").expect("unread ok");
     }
 }
+
+#[test]
+fn held_mailbox_locks_time_out_after_200ms_or_an_earlier_deadline() {
+    let home = Home::new();
+    let mail = Mail::new(&home.0);
+    let direct = Letter {
+        is_quiet: false,
+        ..letter("locked message")
+    };
+    mail.send("locked", direct, Duration::from_secs(1)).unwrap();
+    let held = fs::File::open(home.0.join("mail/locked")).unwrap();
+    held.lock().unwrap();
+
+    let start = std::time::Instant::now();
+    assert_eq!(
+        mail.hand_over("locked", "next", None).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(start.elapsed() >= Duration::from_millis(180));
+    assert!(start.elapsed() < Duration::from_millis(900));
+
+    let start = std::time::Instant::now();
+    assert_eq!(
+        mail.report_unreported("locked", None, |_| true, |_, _| true)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(start.elapsed() >= Duration::from_millis(180));
+    assert!(start.elapsed() < Duration::from_millis(900));
+
+    for check_handover in [true, false] {
+        let start = std::time::Instant::now();
+        let until = Some(start + Duration::from_millis(30));
+        let err = if check_handover {
+            mail.hand_over("locked", "next", until).unwrap_err()
+        } else {
+            mail.report_unreported("locked", until, |_| true, |_, _| true)
+                .unwrap_err()
+        };
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(start.elapsed() < Duration::from_millis(150));
+    }
+
+    drop(held);
+    mail.hand_over("locked", "next", None).unwrap();
+    assert_eq!(mail.unread("next").unwrap().len(), 1);
+}

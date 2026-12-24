@@ -102,7 +102,7 @@ impl Postman<'_> {
             let next_key = next.key();
             let renumbered = self
                 .mail
-                .hand_over(&mailbox, &next_key)
+                .hand_over(&mailbox, &next_key, None)
                 .map_err(Error::Mailbox)?;
             let _ = self.sessions.finish_handover(&mailbox);
             if let Some(new_id) = renumbered.get(&message.id) {

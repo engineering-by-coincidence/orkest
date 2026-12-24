@@ -7,8 +7,8 @@ use ork_home::replace;
 
 use crate::gone::ended_at;
 use crate::{
-    CLEAR, ENDED, FOCUS, KEPT, KINDS, NEXT, NOTE, SESSION, Session, Sessions, Sighting, State,
-    is_open, life, name, read, remove,
+    CLEAR, ENDED, FOCUS, KEPT, NEXT, NOTE, SESSION, Session, Sessions, Sighting, State, is_open,
+    life, name, read, remove, remove_rest,
 };
 
 /// Seconds after /clear during which a session that has ended still waits for the one that takes
@@ -196,10 +196,9 @@ impl Sessions {
     }
 
     pub fn finish_handover(&self, old_key: &str) -> io::Result<()> {
-        let base = self.directory.join(old_key);
-        KINDS
-            .iter()
-            .try_for_each(|kind| remove(&base.with_extension(kind)))
+        let path = self.directory.join(old_key).with_extension(SESSION);
+        remove(&path)?;
+        remove_rest(&path)
     }
 
     /// Forgets any cleared session of a Claude Code process that has moved on without taking it over.

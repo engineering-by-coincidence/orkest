@@ -15,13 +15,7 @@ const MAX_SCRIPTS: usize = 3;
 const KEYWORDS: &[&str] = &[
     "!", "do", "elif", "else", "if", "then", "until", "while", "{",
 ];
-/// Programs that run the command behind them, and their options that are followed by a value.
-/// `sudo` is left out: nobody who lets agents use the gate has let them do that.
-const WRAPPERS: &[&str] = &[
-    "caffeinate", "corepack", "env", "gtimeout", "nice", "nohup", "time", "timeout",
-];
-const WRAPPER_VALUES: &[&str] = &["-k", "-n", "-o", "-s", "-t", "-u"];
-/// Those that do so behind the word `run` or `exec`.
+/// Programs that run the command behind the word `run` or `exec`.
 const RUNNERS: &[&str] = &["bundle", "coverage", "hatch", "pipenv", "poetry", "uv"];
 const RUNNER_VALUES: &[&str] = &[
     "--allow-insecure-host", "--cache-dir", "--color", "--concurrency", "--config",
@@ -33,7 +27,7 @@ const RUNNER_VALUES: &[&str] = &[
     "--no-group", "--omit", "--only-group", "--package", "--prerelease", "--project",
     "--pypi-mirror", "--python", "--rcfile", "--refresh-package", "--reinstall-package",
     "--resolution", "--save-signal", "--source", "--upgrade-package", "--with", "--with-editable",
-    "--with-requirements", "-C", "-P", "-e", "-f", "-i", "-p", "-w",
+    "--with-requirements", "-C", "-P", "-e", "-f", "-i", "-p",
 ];
 const SHELLS: &[&str] = &["bash", "dash", "sh", "zsh"];
 
@@ -127,10 +121,18 @@ fn unwrapped(words: &[String]) -> &[String] {
     let mut words = start(words);
     while let [first, rest @ ..] = words {
         let name = program(first);
-        if !WRAPPERS.contains(&name) {
-            break;
-        }
-        let command = after_options(rest, WRAPPER_VALUES);
+        // Programs that run the command behind them, with their options that are followed by a value.
+        // `sudo` is left out: nobody who lets agents use the gate has let them do that.
+        let values: &[&str] = match name {
+            "caffeinate" => &["-t", "-w"],
+            "env" => &["-C", "-u"],
+            "gtimeout" | "timeout" => &["-k", "-s"],
+            "nice" => &["-n"],
+            "time" => &["-o"],
+            "corepack" | "nohup" => &[],
+            _ => break,
+        };
+        let command = after_options(rest, values);
         if name == "env" && in_front(rest, command).iter().any(|it| is_split(it)) {
             return &[];
         }

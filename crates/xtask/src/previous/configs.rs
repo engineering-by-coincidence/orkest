@@ -411,8 +411,26 @@ fn is_monitor_or_ai_usage(key: &str, raw_val: &str) -> bool {
 
 fn is_previous_mcp_server(key: &str, raw_val: &str) -> bool {
     is_monitor_or_ai_usage(key, raw_val)
-        || (key == "peer-mailbox"
-            && (raw_val.contains("127.0.0.1") || raw_val.contains("mailbox_mcp.py")))
+        || (key == "peer-mailbox" && is_previous_peer_mailbox(raw_val))
+}
+
+fn is_previous_peer_mailbox(raw_val: &str) -> bool {
+    let is_url = ["url", "serverUrl", "httpUrl"]
+        .into_iter()
+        .filter_map(|key| json::string_at(raw_val, &[key]))
+        .any(|url| is_previous_url(&url));
+    let is_script = ["args", "command"]
+        .into_iter()
+        .filter_map(|key| json::string_array_at(raw_val, &[key]))
+        .flatten()
+        .any(|arg| Path::new(&arg).file_name().and_then(|n| n.to_str()) == Some("mailbox_mcp.py"));
+    is_url || is_script
+}
+
+fn is_previous_url(url: &str) -> bool {
+    url.strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.strip_suffix("/mcp"))
+        .is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
 fn is_previous_status_line(key: &str, raw_val: &str) -> bool {

@@ -108,8 +108,8 @@ pub(crate) fn describe_tool(name: &str, raw: &str, arguments: &[String]) -> Stri
             .map_or_else(|_| name.to_owned(), |action| format!("{name} {action}")),
         name if TASK_RUNNERS.contains(&name) => task_runner_goals(name, arguments)
             .ok()
-            .and_then(|goals| goals.into_iter().next())
-            .map_or_else(|| name.to_owned(), |goal| format!("{name} {goal}")),
+            .and_then(|goals| goals.iter().find_map(|goal| goal_word(goal)))
+            .map_or_else(|| name.to_owned(), |word| format!("{name} {word}")),
         "playwright" => "playwright test".to_owned(),
         "cypress" => "cypress run".to_owned(),
         "next" | "storybook" | "vite" => format!("{name} build"),
@@ -142,7 +142,9 @@ fn subcommand_tool(name: &str, arguments: &[String]) -> Result<String, Option<St
         | ("deno", "bench" | "check" | "lint" | "test") => Ok(sub.clone()),
         ("deno", "fmt") if has(arguments, &["--check"]) => Ok("fmt".to_owned()),
         ("deno", "task") => match after_options(rest, options).first() {
-            Some(task) if is_check_goal(task) => Ok(format!("task {task}")),
+            Some(task) if is_check_goal(task) => {
+                Ok(goal_word(task).map_or_else(|| "task".to_owned(), |w| format!("task {w}")))
+            }
             Some(task) => Err(Some(task.clone())),
             None => Err(None),
         },
@@ -266,11 +268,13 @@ fn describe_cargo(arguments: &[String]) -> String {
         "b" | "build" => "cargo build".to_owned(),
         "c" | "check" => "cargo check".to_owned(),
         "t" | "test" => "cargo test".to_owned(),
+        sub @ ("bench" | "clippy" | "doc" | "fmt" | "nextest") => format!("cargo {sub}"),
         "xtask" => targets(own, CARGO_VALUES)
             .next()
-            .map_or_else(|| "cargo xtask".to_owned(), |t| format!("cargo xtask {t}")),
-        "" => "cargo".to_owned(),
-        other => format!("cargo {other}"),
+            .filter(|t| is_check_goal(t))
+            .and_then(goal_word)
+            .map_or_else(|| "cargo xtask".to_owned(), |w| format!("cargo xtask {w}")),
+        _ => "cargo".to_owned(),
     }
 }
 
@@ -382,10 +386,11 @@ fn describe_own_script(raw: &str, fallback: &str, arguments: &[String]) -> Strin
         .and_then(|n| n.to_str())
         .unwrap_or(fallback);
     let is_named_so = file.split(['-', '.', '_']).any(names_a_check);
-    match arguments.first().map(String::as_str) {
-        Some(action) if !is_named_so && names_a_check(action) => format!("{file} {action}"),
-        _ => file.to_owned(),
-    }
+    let action = arguments
+        .first()
+        .filter(|a| !is_named_so && names_a_check(a))
+        .and_then(|a| goal_word(a));
+    action.map_or_else(|| file.to_owned(), |a| format!("{file} {a}"))
 }
 
 /// True when a single task or goal name says that it tests, builds or checks, and nothing else.
@@ -402,6 +407,11 @@ pub(crate) fn is_check_goal(goal: &str) -> bool {
 /// True for a word that says that something is tested, built or checked.
 fn names_a_check(word: &str) -> bool {
     TESTS.contains(&word) || CHECKS.contains(&word)
+}
+
+fn goal_word(goal: &str) -> Option<&'static str> {
+    let all = [TESTS, CHECKS, STEPS];
+    parts(goal).find_map(|p| all.into_iter().flatten().copied().find(|&w| w == p))
 }
 
 /// True when a part of a name is one of the words.

@@ -269,7 +269,7 @@ fn populate_json_configs(home: &Path) {
     write_mode(
         home,
         ".claude.json",
-        "{\n  \"mcpServers\": {\n    \"monitor\": {\"command\": \"/u/.local/bin/monitor\"},\n    \"ai-usage\": {\"command\": \"/u/.local/bin/ai-usage\"},\n    \"peer-mailbox\": {\"url\": \"http://127.0.0.1:8765\"},\n    \"github\": {\"command\": \"gh-mcp\"}\n  }\n}\n",
+        "{\n  \"mcpServers\": {\n    \"monitor\": {\"command\": \"/u/.local/bin/monitor\"},\n    \"ai-usage\": {\"command\": \"/u/.local/bin/ai-usage\"},\n    \"peer-mailbox\": {\"url\": \"http://127.0.0.1:8765/mcp\"},\n    \"github\": {\"command\": \"gh-mcp\"}\n  }\n}\n",
         0o600,
     );
     write_mode(
@@ -298,14 +298,14 @@ fn populate_json_configs(home: &Path) {
         write_mode(
             home,
             mcp_file,
-            "{\"mcpServers\": {\"monitor\": {\"command\": \"/x/bin/monitor\"}, \"peer-mailbox\": {\"url\": \"http://127.0.0.1:9999\"}, \"keep\": {\"command\": \"ok\"}}}\n",
+            "{\"mcpServers\": {\"monitor\": {\"command\": \"/x/bin/monitor\"}, \"peer-mailbox\": {\"url\": \"http://127.0.0.1:9999/mcp\"}, \"keep\": {\"command\": \"ok\"}}}\n",
             0o600,
         );
     }
     write_mode(
         home,
         ".config/opencode/opencode.jsonc",
-        "{\n  // user comment\n  \"mcp\": {\n    \"ai-usage\": {\"command\": \"/x/bin/ai-usage\"},\n    \"peer-mailbox\": {\"command\": \"python3 mailbox_mcp.py\"},\n    \"docs\": {\"command\": \"docs-mcp\"},\n  },\n  \"permission\": {\n    \"bash\": {\n      \"ork *\": \"allow\",\n      \"git *\": \"allow\",\n    }\n  }\n}\n",
+        "{\n  // user comment\n  \"mcp\": {\n    \"ai-usage\": {\"command\": \"/x/bin/ai-usage\"},\n    \"peer-mailbox\": {\"command\": [\"python3\", \"/opt/mailbox_mcp.py\"]},\n    \"docs\": {\"command\": \"docs-mcp\"},\n  },\n  \"permission\": {\n    \"bash\": {\n      \"ork *\": \"allow\",\n      \"git *\": \"allow\",\n    }\n  }\n}\n",
         0o600,
     );
 }
@@ -326,7 +326,7 @@ fn populate_toml_and_hook_configs(home: &Path, is_mac: bool) {
     write_mode(
         home,
         ".codex/config.toml",
-        "model = \"gpt-5\"\n\n[mcp_servers.\"monitor\"]\ncommand = \"/x/bin/monitor\"\n\n[mcp_servers.orkest-statusline]\ncommand = \"ork-fast\"\n\n[mcp_servers.peer-mailbox]\nurl = \"http://127.0.0.1:8765\"\n\n[tui]\nstatus_line_provider = \"orkest-statusline\"\n\n[features]\ntui_extensions_statusline = true\nkeep_feat = true\n",
+        "model = \"gpt-5\"\n\n[mcp_servers.\"monitor\"]\ncommand = \"/x/bin/monitor\"\n\n[mcp_servers.orkest-statusline]\ncommand = \"ork-fast\"\n\n[mcp_servers.peer-mailbox]\nurl = \"http://127.0.0.1:8765/mcp\"\n\n[tui]\nstatus_line_provider = \"orkest-statusline\"\n\n[features]\ntui_extensions_statusline = true\nkeep_feat = true\n",
         0o600,
     );
     write_mode(

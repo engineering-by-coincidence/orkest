@@ -38,11 +38,14 @@ pub(crate) fn end_session(
 }
 
 /// Finishes any pending `/clear` mailbox handovers before removing old session files.
-pub(crate) fn finish_handovers(home: &Home) {
+pub(crate) fn finish_handovers(home: &Home, deadline: Option<Instant>) {
     let now = environment::now().as_secs();
     let (sessions, mail) = (Sessions::new(home.root()), Mail::new(home.root()));
     for (old_key, new_key) in sessions.pending_handovers(now) {
-        if mail.hand_over(&old_key, &new_key).is_ok() {
+        if deadline.is_some_and(|it| Instant::now() >= it) {
+            break;
+        }
+        if mail.hand_over(&old_key, &new_key, deadline).is_ok() {
             let _ = sessions.finish_handover(&old_key);
         }
     }
@@ -66,7 +69,7 @@ pub(super) fn reconcile_ids(
     deadline: Option<Instant>,
     environment: &Environment,
 ) -> Vec<String> {
-    finish_handovers(home);
+    finish_handovers(home, deadline);
     let now = environment::now().as_secs();
     let sessions = Sessions::new(home.root());
     let gone = sessions.gone(now);
@@ -160,6 +163,7 @@ pub(crate) fn notify_ended_with(
     let mut stored = Vec::new();
     let reported = mail.report_unreported(
         &ended.key(),
+        deadline,
         |from| unique_sender(from).is_some(),
         |sender_name, messages| {
             let Some(sender) = unique_sender(sender_name) else {

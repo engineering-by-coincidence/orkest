@@ -49,6 +49,13 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Removes the side files of a session without touching its `SESSION` record.
+pub(crate) fn remove_rest(path: &Path) -> io::Result<()> {
+    [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED]
+        .into_iter()
+        .try_for_each(|kind| remove(&path.with_extension(kind)))
+}
+
 fn ended_state(path: &Path) -> Option<(u64, &'static str)> {
     let text = fs::read_to_string(path.with_extension(ENDED)).ok()?;
     let mut parts = text.split_whitespace();
@@ -141,7 +148,7 @@ impl Sessions {
             return remove(&aside);
         }
         remove(&aside)?;
-        self.finish_handover(&crate::key(harness, id))
+        remove_rest(&path)
     }
 
     /// The sessions on file that are no longer open and still have notices or labels to retire.
@@ -277,14 +284,16 @@ mod tests {
         }
     }
 
+    fn temp_root() -> PathBuf {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("ork-gone-{}-{n}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
     #[test]
     fn unlabeling_a_gone_session_is_claimed_at_most_once_and_resets_on_resume() {
-        let root = std::env::temp_dir().join(format!(
-            "ork-gone-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&root).unwrap();
+        let root = temp_root();
         let lock_path = root.join("dead.lock");
         let lock = File::create(&lock_path).unwrap();
         lock.lock().unwrap();
@@ -331,52 +340,47 @@ mod tests {
 
     #[test]
     fn finish_ended_removes_nothing_when_ended_marker_is_missing_or_has_another_time() {
-        let root = std::env::temp_dir().join(format!(
-            "ork-gone-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&root).unwrap();
-        let sessions = Sessions::new(&root);
+        let root = temp_root();
+        let s = Sessions::new(&root);
 
-        let recorded = sessions.record(sighting("resumed", None), 100).unwrap();
-        sessions
-            .set_focus(&recorded.session, "in progress")
-            .unwrap();
-        sessions
-            .mark_ended("antigravity", "resumed", 100, false)
-            .unwrap();
-        assert_eq!(sessions.gone(100).len(), 1);
+        let recorded = s.record(sighting("resumed", None), 100).unwrap();
+        s.set_focus(&recorded.session, "in progress").unwrap();
+        s.mark_ended("antigravity", "resumed", 100, false).unwrap();
+        assert_eq!(s.gone(100).len(), 1);
 
         // Resumed between `gone` and `finish_ended`: `.ended` is gone, so `finish_ended` keeps it.
-        let again = sessions.record(sighting("resumed", None), 101).unwrap();
-        sessions.set_focus(&again.session, "back at work").unwrap();
-        sessions
-            .finish_ended("antigravity", "resumed", 100, 101)
-            .unwrap();
-        let kept = sessions.get("antigravity", "resumed", 101).unwrap();
+        let again = s.record(sighting("resumed", None), 101).unwrap();
+        s.set_focus(&again.session, "back at work").unwrap();
+        s.finish_ended("antigravity", "resumed", 100, 101).unwrap();
+        let kept = s.get("antigravity", "resumed", 101).unwrap();
         assert_eq!(kept.focus.as_deref(), Some("back at work"));
 
         // Ended again at a newer timestamp: stale `seen_at` leaves the new `.ended` untouched.
-        sessions
-            .mark_ended("antigravity", "resumed", 105, true)
-            .unwrap();
-        sessions
-            .finish_ended("antigravity", "resumed", 100, 105)
-            .unwrap();
-        let pending = sessions.gone(105);
+        s.mark_ended("antigravity", "resumed", 105, true).unwrap();
+        s.finish_ended("antigravity", "resumed", 100, 105).unwrap();
+        let pending = s.gone(105);
         assert_eq!(pending.len(), 1);
         assert_eq!((pending[0].1, pending[0].2), (Some(105), true));
 
         // Matching `seen_at` removes the ended record.
-        sessions
-            .finish_ended("antigravity", "resumed", 105, 105)
-            .unwrap();
-        assert_eq!(
-            sessions.gone(105),
-            [] as [(crate::Session, Option<u64>, bool); 0]
-        );
-        assert!(sessions.get("antigravity", "resumed", 105).is_none());
+        s.finish_ended("antigravity", "resumed", 105, 105).unwrap();
+        assert_eq!(s.gone(105).len(), 0);
+        assert!(s.get("antigravity", "resumed", 105).is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_rest_clears_every_side_file_and_leaves_a_new_session_record_alone() {
+        let root = temp_root();
+        let sides = ["focus", "route", "note", "clear", "ended", "unlabeled"];
+        let path = root.join("fresh.json");
+        fs::write(&path, "json").unwrap();
+        for ext in sides {
+            fs::write(path.with_extension(ext), ext).unwrap();
+        }
+        super::remove_rest(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "json");
+        assert!(sides.iter().all(|e| !path.with_extension(e).exists()));
         let _ = fs::remove_dir_all(&root);
     }
 }
