@@ -23,8 +23,6 @@ export const QUOTA_TTL_MS = 45_000;
 export const QUOTA_TIMEOUT_MS = 45_000;
 export const POLL_MS = 5000;
 
-const readFlights = new Map();
-
 export function parseJsonSafe(raw) {
   if (typeof raw !== "string" || !raw.trim()) return null;
   try {
@@ -179,6 +177,9 @@ function isCoalescibleRead(args) {
 
 export function runCoalescedOrkJson(view, { execFn, homeDir, appHomeDir }, args, timeout = 7000) {
   if (!isCoalescibleRead(args)) return runOrkJsonFor(view, execFn, homeDir, args, timeout);
+  // Only within one copy of the mod: Herdr cancels the calls of a copy that is closed, and another
+  // copy that waited for one of them would wait forever.
+  const readFlights = (view.readFlights ??= new Map());
   const key = JSON.stringify([view.orkBin || "", homeDir, appHomeDir, args]);
   const existing = readFlights.get(key);
   if (existing) return existing;

@@ -5,7 +5,14 @@ import { focused, hc, notify, panes, run, terminals } from "herdr";
 
 import { canonicalHarness } from "./identity.js";
 
-const launching = new Set();
+// When a launch began, by terminal. A pane that is closed meanwhile never gets to its end, so an entry
+// only counts for a while.
+const LAUNCH_MS = 30_000;
+const launching = new Map();
+
+function isLaunching(terminal) {
+  return Date.now() - (launching.get(terminal) ?? 0) < LAUNCH_MS;
+}
 
 export function resumeArgs(harness, session) {
   if (typeof session !== "string") return null;
@@ -92,7 +99,7 @@ function current(target) {
 }
 
 export async function resumeInPane(target, cx) {
-  if (launching.has(target.terminal)) return;
+  if (isLaunching(target.terminal)) return;
   const next = current(target);
   if (!next) {
     notify({ title: "The terminal has changed", level: "warning" });
@@ -104,7 +111,7 @@ export async function resumeInPane(target, cx) {
     else run("terminal.show", { pane: next.pane, terminal: next.existing });
     return;
   }
-  launching.add(next.terminal);
+  launching.set(next.terminal, Date.now());
   cx.notify();
   try {
     const result = await hc(next.args);
@@ -137,7 +144,7 @@ export async function resumeInPane(target, cx) {
 }
 
 export function resumeButton(target, t) {
-  const isBusy = launching.has(target.terminal);
+  const isBusy = isLaunching(target.terminal);
   const label = isBusy ? "Resuming…" : (target.existing ? "Show " : "Resume ") + target.name;
   return Button.new("resume-" + target.pane)
     .tab_stop(true)
