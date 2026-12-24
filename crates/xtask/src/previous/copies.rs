@@ -1,21 +1,25 @@
-//! Moving files away and editing shared configuration files with rollback copies.
+//! Moving files away and saving atomic rollback copies before changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub(super) use super::copies_edit::normalize_lexical;
+use super::copies_edit::resolve_target_under;
 use crate::install::{Log, Machine};
+use crate::install_report::shell_word;
 
-const ATTEMPTS: usize = 5;
+static TEMP_SEQ: AtomicUsize = AtomicUsize::new(1);
 
 #[derive(Default)]
 pub(super) struct Flags {
     pub(super) had_quota_display: bool,
     pub(super) herdr_unlink_failed: bool,
-    pub(super) setup_skipped: bool,
+    pub(super) zshrc_replaced: bool,
 }
 
 pub(crate) struct MovedOrk {
@@ -24,10 +28,15 @@ pub(crate) struct MovedOrk {
     pub(super) invoke: PathBuf,
 }
 
-struct EditTarget<'a> {
-    display: &'a str,
-    rel: &'a Path,
-    path: &'a Path,
+struct StagedCopy {
+    slot: &'static str,
+    root: PathBuf,
+    rel: PathBuf,
+    key: PathBuf,
+    display: String,
+    bytes: Vec<u8>,
+    perms: fs::Permissions,
+    switches: bool,
 }
 
 pub(super) struct Tracker<'a> {
@@ -36,7 +45,10 @@ pub(super) struct Tracker<'a> {
     pub(super) copied_any: bool,
     pub(super) switched: bool,
     pub(super) flags: Flags,
-    backed_up: BTreeSet<PathBuf>,
+    pub(super) uid: Option<String>,
+    pub(super) backed_up: BTreeSet<PathBuf>,
+    extra_roots: Vec<(&'static str, PathBuf)>,
+    created_copy_dirs: Vec<PathBuf>,
     pub(super) pending_texts: BTreeMap<PathBuf, String>,
 }
 
@@ -49,7 +61,10 @@ impl<'a> Tracker<'a> {
             copied_any: false,
             switched: false,
             flags: Flags::default(),
+            uid: None,
             backed_up: BTreeSet::new(),
+            extra_roots: Vec::new(),
+            created_copy_dirs: Vec::new(),
             pending_texts: BTreeMap::new(),
         }
     }
@@ -71,6 +86,139 @@ impl<'a> Tracker<'a> {
             || abs.display().to_string(),
             |rel| format!("~/{}", rel.display()),
         )
+    }
+
+    pub(super) fn extra_rollback_copies(&self, copies_tilde: &str) -> Vec<String> {
+        self.extra_roots
+            .iter()
+            .map(|(slot, root)| {
+                let dst = format!("{}/", root.display());
+                format!("cp -pPR {copies_tilde}/{slot}/. {}", shell_word(&dst))
+            })
+            .collect()
+    }
+
+    /// Reads and copies every existing target file in `targets` before anything is changed. If any
+    /// file cannot be copied, cleans up any created copy directories and returns the reason.
+    pub(super) fn backup_setup_files(
+        &mut self,
+        targets: &[PathBuf],
+        has_marker: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let mut staged = Vec::new();
+        for abs in targets {
+            if let Some(item) = self.stage_setup_copy(abs, &has_marker)? {
+                staged.push(item);
+            }
+        }
+        if staged.iter().any(|item| item.switches) {
+            self.switched = true;
+        }
+        if staged.is_empty() {
+            return Ok(());
+        }
+        if self.machine.is_check {
+            return check_copies_creatable(&self.machine.copies)
+                .map_err(|err| format!("{}: {err}", self.tilde_of(&self.machine.copies)));
+        }
+        self.commit_staged_copies(staged)
+    }
+
+    fn stage_setup_copy(
+        &self,
+        abs: &Path,
+        has_marker: &impl Fn(&str) -> bool,
+    ) -> Result<Option<StagedCopy>, String> {
+        let Ok(entry_meta) = fs::symlink_metadata(abs) else {
+            return Ok(None);
+        };
+        let (slot, root, display, actual_rel, actual_path, key) =
+            self.resolve_setup_target(abs, &entry_meta)?;
+        let meta = fs::metadata(&actual_path).map_err(|e| format!("{display}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("{display}: not a regular file"));
+        }
+        let bytes = fs::read(&actual_path).map_err(|e| format!("{display}: {e}"))?;
+        let switches = has_marker(&String::from_utf8_lossy(&bytes));
+        Ok(Some(StagedCopy {
+            slot,
+            root,
+            rel: actual_rel,
+            key,
+            display,
+            bytes,
+            perms: meta.permissions(),
+            switches,
+        }))
+    }
+
+    fn resolve_setup_target(
+        &self,
+        abs: &Path,
+        entry_meta: &fs::Metadata,
+    ) -> Result<(&'static str, PathBuf, String, PathBuf, PathBuf, PathBuf), String> {
+        if let Some(rel) = self.rel_of(abs) {
+            let display = format!("~/{}", rel.display());
+            let home_meta = fs::symlink_metadata(self.machine.home.join(&rel));
+            let meta_ref = home_meta.as_ref().unwrap_or(entry_meta);
+            let (actual_rel, actual_path) = self
+                .resolve_target_paths(&rel, meta_ref)
+                .map_err(|msg| format!("{display}: {msg}"))?;
+            let key = actual_rel.clone();
+            return Ok((
+                "home",
+                self.machine.home.clone(),
+                display,
+                actual_rel,
+                actual_path,
+                key,
+            ));
+        }
+        let display = abs.display().to_string();
+        let Some((slot, ext_root)) = self.external_root_of(abs) else {
+            return Err(format!("{display}: outside ~, left unchanged"));
+        };
+        let rel = abs
+            .strip_prefix(&ext_root)
+            .map_err(|_| format!("{display}: outside ~, left unchanged"))?;
+        let (actual_rel, actual_path) = resolve_target_under(&ext_root, rel, entry_meta)
+            .map_err(|msg| format!("{display}: {msg}"))?;
+        let key = Path::new("@ext").join(slot).join(&actual_rel);
+        Ok((slot, ext_root, display, actual_rel, actual_path, key))
+    }
+
+    fn external_root_of(&self, abs: &Path) -> Option<(&'static str, PathBuf)> {
+        let candidates = [
+            ("claude-config-dir", self.machine.claude_home.as_ref()),
+            ("codex-home", self.machine.codex_home.as_ref()),
+        ];
+        for (slot, opt_root) in candidates {
+            if let Some(root) = opt_root
+                && abs.starts_with(root)
+            {
+                return Some((slot, root.clone()));
+            }
+        }
+        None
+    }
+
+    fn commit_staged_copies(&mut self, staged: Vec<StagedCopy>) -> Result<(), String> {
+        self.created_copy_dirs = missing_ancestors(&self.machine.copies);
+        for item in staged {
+            let write_res = self
+                .ensure_slot_parent(item.slot, &item.root, &item.rel)
+                .and_then(|dst| self.write_copy_to(&dst, &item.bytes, &item.perms));
+            if let Err(err) = write_res {
+                self.discard_all_copies();
+                return Err(format!("{}: {err}", item.display));
+            }
+            self.backed_up.insert(item.key);
+            if item.slot != "home" && !self.extra_roots.iter().any(|(slot, _)| *slot == item.slot) {
+                self.extra_roots.push((item.slot, item.root));
+            }
+        }
+        self.copied_any = true;
+        Ok(())
     }
 
     pub(super) fn move_away(&mut self, log: &mut Log, rel: &Path) -> bool {
@@ -107,8 +255,6 @@ impl<'a> Tracker<'a> {
         true
     }
 
-    /// Moves `~/.local/bin/ork` into the copies directory before renaming the new binary into
-    /// place, returning its paths for post-install `update disable` or rollback.
     pub(super) fn stage_move_ork(&mut self, rel: &Path) -> Result<Option<MovedOrk>, String> {
         let display = format!("~/{}", rel.display());
         let (actual_rel, actual_src) = self
@@ -133,8 +279,6 @@ impl<'a> Tracker<'a> {
         }))
     }
 
-    /// Saves a pre-change copy of a file that an external tool (`ork setup`, `herdr`, or the
-    /// previous `ork update disable`) is about to modify. Counts as a switch.
     pub(super) fn backup_before_external(&mut self, rel: &Path) -> Result<(), String> {
         let entry_path = self.machine.home.join(rel);
         let Ok(entry_meta) = fs::symlink_metadata(&entry_path) else {
@@ -150,14 +294,7 @@ impl<'a> Tracker<'a> {
         }
         let meta = fs::metadata(&actual_path).map_err(|e| format!("{display}: {e}"))?;
         let bytes = fs::read(&actual_path).map_err(|e| format!("{display}: {e}"))?;
-        let dst = self.ensure_copy_parent(&actual_rel).map_err(|e| {
-            self.cleanup_unused_copies();
-            format!("{display}: {e}")
-        })?;
-        if let Err(err) =
-            fs::write(&dst, &bytes).and_then(|()| fs::set_permissions(&dst, meta.permissions()))
-        {
-            let _ = fs::remove_file(&dst);
+        if let Err(err) = self.write_backup(&actual_rel, &bytes, &meta.permissions()) {
             self.cleanup_unused_copies();
             return Err(format!("{display}: {err}"));
         }
@@ -166,202 +303,57 @@ impl<'a> Tracker<'a> {
         Ok(())
     }
 
-    pub(super) fn edit_file(
-        &mut self,
-        log: &mut Log,
-        rel: &Path,
-        edit: impl Fn(&str) -> Result<Option<(String, Vec<String>)>, String>,
-    ) -> bool {
-        self.edit_file_hooked(log, rel, edit, |_| {})
-    }
-
-    pub(super) fn edit_file_hooked(
-        &mut self,
-        log: &mut Log,
-        rel: &Path,
-        edit: impl Fn(&str) -> Result<Option<(String, Vec<String>)>, String>,
-        mut before_verify: impl FnMut(usize),
-    ) -> bool {
-        let entry_path = self.machine.home.join(rel);
-        let Ok(entry_meta) = fs::symlink_metadata(&entry_path) else {
-            return true;
-        };
-        let display = format!("~/{}", rel.display());
-        let (actual_rel, actual_path) = match self.resolve_target_paths(rel, &entry_meta) {
-            Ok(pair) => pair,
-            Err(msg) => {
-                log.problem(&format!("{display}: {msg}"));
-                return false;
-            }
-        };
-        if self.machine.is_check {
-            return self.check_edit(log, &display, &actual_path, edit);
-        }
-        let target = EditTarget {
-            display: &display,
-            rel: &actual_rel,
-            path: &actual_path,
-        };
-        self.apply_edit(log, &target, edit, &mut before_verify)
-    }
-
-    fn resolve_move_target(&self, rel: &Path) -> Result<(PathBuf, PathBuf), &'static str> {
-        if !has_symlink_ancestor(&self.machine.home, rel) {
-            return Ok((rel.to_path_buf(), self.machine.home.join(rel)));
-        }
-        let parent = rel.parent().unwrap_or_else(|| Path::new(""));
-        let fname = rel.file_name().ok_or("invalid file name")?;
-        let canon_parent =
-            fs::canonicalize(self.machine.home.join(parent)).map_err(|_| "broken symbolic link")?;
-        let real_parent = canon_parent
-            .strip_prefix(&self.canon_home)
-            .map_err(|_| "links outside ~, left unchanged")?;
-        let actual_rel = real_parent.join(fname);
-        let actual_src = self.machine.home.join(&actual_rel);
-        if fs::symlink_metadata(&actual_src).is_err() {
-            return Err("broken symbolic link");
-        }
-        Ok((actual_rel, actual_src))
-    }
-
-    fn resolve_target_paths(
+    pub(super) fn write_backup(
         &self,
         rel: &Path,
-        entry_meta: &fs::Metadata,
-    ) -> Result<(PathBuf, PathBuf), &'static str> {
-        if !entry_meta.file_type().is_symlink() && !has_symlink_ancestor(&self.machine.home, rel) {
-            return Ok((rel.to_path_buf(), self.machine.home.join(rel)));
-        }
-        let canon =
-            fs::canonicalize(self.machine.home.join(rel)).map_err(|_| "broken symbolic link")?;
-        let target_rel = canon
-            .strip_prefix(&self.canon_home)
-            .map_err(|_| "links outside ~, left unchanged")?
-            .to_path_buf();
-        let target_path = self.machine.home.join(&target_rel);
-        Ok((target_rel, target_path))
-    }
-
-    fn check_edit(
-        &mut self,
-        log: &mut Log,
-        display: &str,
-        actual_path: &Path,
-        edit: impl Fn(&str) -> Result<Option<(String, Vec<String>)>, String>,
-    ) -> bool {
-        let key = fs::canonicalize(actual_path).unwrap_or_else(|_| actual_path.to_path_buf());
-        let before = match self
-            .pending_texts
-            .get(&key)
-            .cloned()
-            .map_or_else(|| fs::read_to_string(actual_path), Ok)
-        {
-            Ok(text) => text,
-            Err(err) => {
-                log.problem(&format!("{display}: {err}"));
-                return false;
-            }
-        };
-        match edit(&before) {
-            Err(reason) => {
-                log.problem(&format!("{display}: {reason}"));
-                false
-            }
-            Ok(None) => true,
-            Ok(Some((after, labels))) => {
-                self.pending_texts.insert(key, after);
-                self.record(log, "change", &format_change(display, &labels));
-                true
-            }
-        }
-    }
-
-    fn apply_edit(
-        &mut self,
-        log: &mut Log,
-        target: &EditTarget<'_>,
-        edit: impl Fn(&str) -> Result<Option<(String, Vec<String>)>, String>,
-        before_verify: &mut impl FnMut(usize),
-    ) -> bool {
-        let mut wrote_provisional = false;
-        for attempt in 0..ATTEMPTS {
-            let outcome = self.try_edit_once(
-                target, &edit, &mut wrote_provisional, attempt, before_verify,
-            );
-            match outcome {
-                EditAttempt::Done => return true,
-                EditAttempt::Changed(labels) => {
-                    self.copied_any = true;
-                    self.backed_up.insert(target.rel.to_path_buf());
-                    self.record(log, "change", &format_change(target.display, &labels));
-                    return true;
-                }
-                EditAttempt::Failed(reason) => {
-                    self.rollback_provisional(target.rel, wrote_provisional);
-                    log.problem(&format!("{}: {reason}", target.display));
-                    return false;
-                }
-                EditAttempt::Retry => {}
-            }
-        }
-        self.rollback_provisional(target.rel, wrote_provisional);
-        log.problem(&format!(
-            "{}: another program keeps changing it",
-            target.display
-        ));
-        false
-    }
-
-    fn try_edit_once(
-        &mut self,
-        target: &EditTarget<'_>,
-        edit: &impl Fn(&str) -> Result<Option<(String, Vec<String>)>, String>,
-        wrote_provisional: &mut bool,
-        attempt: usize,
-        before_verify: &mut impl FnMut(usize),
-    ) -> EditAttempt {
-        let (meta, before) = match fs::metadata(target.path)
-            .and_then(|m| Ok((m, fs::read_to_string(target.path)?)))
-        {
-            Ok(pair) => pair,
-            Err(err) => return EditAttempt::Failed(err.to_string()),
-        };
-        let (after, labels) = match edit(&before) {
-            Err(reason) => return EditAttempt::Failed(reason),
-            Ok(None) => {
-                self.rollback_provisional(target.rel, *wrote_provisional);
-                return EditAttempt::Done;
-            }
-            Ok(Some(res)) => res,
-        };
-        if !self.backed_up.contains(target.rel) {
-            if let Err(err) = self.write_backup(target.rel, &before, &meta.permissions()) {
-                return EditAttempt::Failed(err.to_string());
-            }
-            *wrote_provisional = true;
-        }
-        before_verify(attempt);
-        match swap_if_unchanged(target.path, &before, &after, &meta.permissions(), attempt) {
-            Ok(true) => EditAttempt::Changed(labels),
-            Ok(false) => EditAttempt::Retry,
-            Err(err) => EditAttempt::Failed(err.to_string()),
-        }
-    }
-
-    fn write_backup(&self, rel: &Path, text: &str, perms: &fs::Permissions) -> io::Result<()> {
+        bytes: &[u8],
+        perms: &fs::Permissions,
+    ) -> io::Result<()> {
         let dst = self.ensure_copy_parent(rel)?;
-        fs::write(&dst, text.as_bytes())?;
-        fs::set_permissions(&dst, perms.clone())
+        self.write_copy_to(&dst, bytes, perms)
     }
 
-    fn rollback_provisional(&self, rel: &Path, wrote_provisional: bool) {
-        if wrote_provisional && !self.backed_up.contains(rel) {
-            let _ = fs::remove_file(self.machine.copies.join("home").join(rel));
+    fn write_copy_to(&self, dst: &Path, bytes: &[u8], perms: &fs::Permissions) -> io::Result<()> {
+        self.write_copy_to_hooked(dst, bytes, perms, |from, to| fs::rename(from, to))
+    }
+
+    /// Writes `bytes` to a temporary file directly inside `machine.copies` (outside `home/` and any
+    /// other restorable subtree), syncs it, and renames it into `dst`.
+    pub(super) fn write_copy_to_hooked(
+        &self,
+        dst: &Path,
+        bytes: &[u8],
+        perms: &fs::Permissions,
+        rename_fn: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp = self
+            .machine
+            .copies
+            .join(format!(".tmp-{}-{seq}", process::id()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        let outcome = (|| -> io::Result<()> {
+            file.write_all(bytes)?;
+            file.set_permissions(perms.clone())?;
+            file.sync_all()?;
+            drop(file);
+            rename_fn(&temp, dst)
+        })();
+        if outcome.is_err() {
+            let _ = fs::remove_file(&temp);
         }
-        self.cleanup_unused_copies();
+        outcome
     }
 
-    fn ensure_copy_parent(&self, rel: &Path) -> io::Result<PathBuf> {
+    pub(super) fn ensure_copy_parent(&self, rel: &Path) -> io::Result<PathBuf> {
+        self.ensure_slot_parent("home", &self.machine.home, rel)
+    }
+
+    fn ensure_slot_parent(&self, slot: &str, root: &Path, rel: &Path) -> io::Result<PathBuf> {
         if !self.machine.copies.exists() {
             fs::create_dir_all(&self.machine.copies)?;
             fs::set_permissions(&self.machine.copies, fs::Permissions::from_mode(0o700))?;
@@ -373,16 +365,35 @@ impl<'a> Tracker<'a> {
                 let _ = fs::set_permissions(&copies_home, home_meta.permissions());
             }
         }
-        if let Some(parent) = rel.parent() {
-            create_copy_ancestors(&self.machine.home, &copies_home, parent)?;
+        let slot_root = self.machine.copies.join(slot);
+        if !slot_root.exists() {
+            fs::create_dir(&slot_root)?;
+            if let Ok(root_meta) = fs::metadata(root) {
+                let _ = fs::set_permissions(&slot_root, root_meta.permissions());
+            }
         }
-        Ok(copies_home.join(rel))
+        if let Some(parent) = rel.parent() {
+            create_copy_ancestors(root, &slot_root, parent)?;
+        }
+        Ok(slot_root.join(rel))
     }
 
     pub(super) fn cleanup_unused_copies(&self) {
         if !self.copied_any && self.machine.copies.exists() {
             let _ = fs::remove_dir_all(&self.machine.copies);
         }
+    }
+
+    pub(super) fn discard_all_copies(&mut self) {
+        if self.machine.copies.exists() {
+            let _ = fs::remove_dir_all(&self.machine.copies);
+        }
+        for dir in self.created_copy_dirs.drain(..).rev() {
+            let _ = fs::remove_dir(dir);
+        }
+        self.copied_any = false;
+        self.backed_up.clear();
+        self.extra_roots.clear();
     }
 
     pub(super) fn read_effective(&self, path: &Path) -> Option<String> {
@@ -396,19 +407,31 @@ impl<'a> Tracker<'a> {
     }
 }
 
-enum EditAttempt {
-    Done,
-    Changed(Vec<String>),
-    Retry,
-    Failed(String),
+fn check_copies_creatable(copies: &Path) -> io::Result<()> {
+    for ancestor in copies.ancestors() {
+        if let Ok(meta) = fs::symlink_metadata(ancestor) {
+            return if meta.is_dir() {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "not a directory",
+                ))
+            };
+        }
+    }
+    Ok(())
 }
 
-fn format_change(display: &str, labels: &[String]) -> String {
-    if labels.is_empty() {
-        display.to_owned()
-    } else {
-        format!("{display}: {}", labels.join(", "))
-    }
+fn missing_ancestors(copies: &Path) -> Vec<PathBuf> {
+    let mut missing: Vec<PathBuf> = copies
+        .ancestors()
+        .skip(1)
+        .take_while(|p| !p.as_os_str().is_empty() && fs::symlink_metadata(p).is_err())
+        .map(Path::to_path_buf)
+        .collect();
+    missing.reverse();
+    missing
 }
 
 fn create_copy_ancestors(home: &Path, copies_home: &Path, parent: &Path) -> io::Result<()> {
@@ -435,62 +458,4 @@ fn resolve_invoke_target(actual_src: &Path, backup: &Path) -> PathBuf {
         return normalize_lexical(&parent.join(raw));
     }
     backup.to_path_buf()
-}
-
-fn swap_if_unchanged(
-    path: &Path,
-    before: &str,
-    after: &str,
-    perms: &fs::Permissions,
-    attempt: usize,
-) -> io::Result<bool> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temp = path.with_file_name(format!(".{name}.ork-install-{}-{attempt}", process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
-    let outcome = (|| -> io::Result<bool> {
-        file.write_all(after.as_bytes())?;
-        file.set_permissions(perms.clone())?;
-        file.sync_all()?;
-        if fs::read_to_string(path)? != before {
-            return Ok(false);
-        }
-        fs::rename(&temp, path)?;
-        Ok(true)
-    })();
-    if !matches!(outcome, Ok(true)) {
-        let _ = fs::remove_file(&temp);
-    }
-    outcome
-}
-
-fn has_symlink_ancestor(home: &Path, rel: &Path) -> bool {
-    let Some(parent) = rel.parent() else {
-        return false;
-    };
-    let mut cur = home.to_path_buf();
-    for comp in parent.components() {
-        cur.push(comp);
-        if fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
-            return true;
-        }
-    }
-    false
-}
-
-pub(super) fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                let _ = out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
 }

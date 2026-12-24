@@ -9,7 +9,7 @@ use super::copies::Tracker;
 use super::json::PathState;
 use super::move_away::{claude_homes, codex_homes};
 use super::{json, shell, toml};
-use crate::install::Log;
+use crate::install::{Log, Machine};
 
 const SETUP_MARKERS: [&str; 4] = ["ork-fast", "peer-mailbox", "peer_mailbox.py", "gate.py"];
 
@@ -29,48 +29,78 @@ impl Approvals {
     }
 }
 
-/// Every file that `ork setup` may rewrite on this home.
-pub(super) fn setup_target_files(home: &Path) -> Vec<PathBuf> {
+/// Every file that `ork setup` may rewrite on this machine, including homes named by
+/// `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
+pub(super) fn setup_target_files(machine: &Machine<'_>) -> Vec<PathBuf> {
+    let home = &machine.home;
     let usual_claude = home.join(".claude");
-    let mut files = Vec::new();
+    let claude_var = machine.claude_home.as_deref();
+    let mut claude_dirs = Vec::new();
+    if usual_claude.is_dir() {
+        claude_dirs.push(usual_claude.clone());
+    }
+    if let Some(ch) = claude_var
+        && ch != usual_claude
+        && ch.is_dir()
+    {
+        claude_dirs.push(ch.to_path_buf());
+    }
     for ch in claude_homes(home) {
-        files.push(ch.join("settings.json"));
-        if ch == usual_claude {
-            files.push(home.join(".claude.json"));
-        } else {
-            files.push(ch.join(".claude.json"));
+        let used = ch.join("projects").is_dir() || ch.join(".claude.json").is_file();
+        if ch != usual_claude && used && !claude_dirs.contains(&ch) {
+            claude_dirs.push(ch);
         }
     }
-    for cx in codex_homes(home) {
-        files.push(cx.join("hooks.json"));
-        files.push(cx.join("config.toml"));
+
+    let mut files = Vec::new();
+    for ch in claude_dirs {
+        push_unique_path(&mut files, ch.join("settings.json"));
+        let is_beside = ch == usual_claude && claude_var != Some(usual_claude.as_path());
+        let servers = if is_beside {
+            home.join(".claude.json")
+        } else {
+            ch.join(".claude.json")
+        };
+        push_unique_path(&mut files, servers);
     }
-    files.push(home.join(".gemini/config/hooks.json"));
-    files.push(home.join(".gemini/config/mcp_config.json"));
+
+    let usual_codex = home.join(".codex");
+    let mut codex_dirs = Vec::new();
+    if usual_codex.is_dir() {
+        codex_dirs.push(usual_codex.clone());
+    }
+    if let Some(cx) = machine.codex_home.as_deref()
+        && cx != usual_codex
+        && cx.is_dir()
+    {
+        codex_dirs.push(cx.to_path_buf());
+    }
+    for cx in codex_dirs {
+        push_unique_path(&mut files, cx.join("hooks.json"));
+        push_unique_path(&mut files, cx.join("config.toml"));
+    }
+
+    let usual_ag = home.join(".gemini/config");
+    if usual_ag.is_dir() {
+        push_unique_path(&mut files, usual_ag.join("hooks.json"));
+        push_unique_path(&mut files, usual_ag.join("mcp_config.json"));
+    }
     files
 }
 
-/// Copies any `ork setup` target file that still names the previous tool's hooks or `peer-mailbox`
-/// server before `ork setup` overwrites it. Returns `true` only when every needed copy succeeded.
-pub(super) fn backup_files_before_setup(tracker: &mut Tracker<'_>, log: &mut Log) -> bool {
-    let mut all_copied = true;
-    for abs in setup_target_files(&tracker.machine.home) {
-        let Some(text) = tracker.read_effective(&abs) else {
-            continue;
-        };
-        if !SETUP_MARKERS.iter().any(|marker| text.contains(marker)) {
-            continue;
-        }
-        let Some(rel) = tracker.rel_of(&abs) else {
-            continue;
-        };
-        if let Err(problem) = tracker.backup_before_external(&rel) {
-            log.problem(&problem);
-            all_copied = false;
-        }
+fn push_unique_path(files: &mut Vec<PathBuf>, path: PathBuf) {
+    if !files.contains(&path) {
+        files.push(path);
     }
-    tracker.flags.setup_skipped = !all_copied;
-    all_copied
+}
+
+/// Copies every existing `ork setup` target file before anything is changed. Markers are checked
+/// only to record whether the machine switched away from the previous tool.
+pub(super) fn backup_files_before_setup(tracker: &mut Tracker<'_>) -> Result<(), String> {
+    let targets = setup_target_files(tracker.machine);
+    tracker.backup_setup_files(&targets, |text| {
+        SETUP_MARKERS.iter().any(|marker| text.contains(marker))
+    })
 }
 
 pub(super) fn edit_all_configs(tracker: &mut Tracker<'_>, log: &mut Log) {
@@ -86,14 +116,19 @@ pub(super) fn edit_all_configs(tracker: &mut Tracker<'_>, log: &mut Log) {
 /// Replaces the managed block in `~/.zshrc`, returning `true` when it succeeded or no managed
 /// block was present.
 pub(super) fn edit_zshrc(tracker: &mut Tracker<'_>, log: &mut Log, alias_lines: &[String]) -> bool {
-    tracker.edit_file(log, Path::new(".zshrc"), |text| {
+    let before = log.lines.len();
+    let ok = tracker.edit_file(log, Path::new(".zshrc"), |text| {
         if text.trim().is_empty() {
             return Ok(None);
         }
         shell::replace_zshrc_block(text, alias_lines)
             .map(|opt| opt.map(|after| (after, vec!["managed block".to_owned()])))
             .map_err(str::to_owned)
-    })
+    });
+    if ok && log.lines.len() > before {
+        tracker.flags.zshrc_replaced = true;
+    }
+    ok
 }
 
 fn load_approvals(tracker: &Tracker<'_>, log: &mut Log) -> Approvals {

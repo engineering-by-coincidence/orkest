@@ -5,9 +5,11 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::time::Duration;
 
 use super::tests_copies::TempArea;
 use crate::install::{Machine, RunMode, run};
+use crate::process::CmdError;
 
 fn write(base: &Path, rel: &str, content: &str) {
     let path = base.join(rel);
@@ -30,7 +32,7 @@ fn lookalikes_for_every_row_stay_completely_untouched() {
     seed_changed_lookalikes(&home);
 
     let calls = RefCell::new(Vec::<String>::new());
-    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         calls
             .borrow_mut()
             .push(format!("{prog} {}", args.join(" ")));
@@ -44,6 +46,8 @@ fn lookalikes_for_every_row_stay_completely_untouched() {
     };
     let machine = Machine {
         home: home.clone(),
+        claude_home: None,
+        codex_home: None,
         path: OsString::from(home.join(".local/bin")),
         cargo: "cargo".to_owned(),
         target_dir,
@@ -52,6 +56,8 @@ fn lookalikes_for_every_row_stay_completely_untouched() {
         copies: home.join(".local/state/ork-install/2026-12-24T01-00-00Z"),
         is_check: false,
         desktop: false,
+        stop_timeout: Duration::from_millis(20),
+        stop_poll: Duration::from_millis(2),
         exec: &exec,
     };
 
@@ -229,14 +235,16 @@ fn clean_home_without_previous_tool_and_failed_herdr_unlink_reminder() {
     fs::create_dir_all(built_ork.parent().unwrap()).unwrap();
     fs::write(&built_ork, b"\x7fELF-fresh-ork").unwrap();
 
-    let exec = |_: RunMode, prog: &str, _: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, prog: &str, _: &[&str]| -> Result<String, CmdError> {
         if prog == "herdr" {
-            return Err("herdr not running".to_owned());
+            return Err("herdr not running".into());
         }
         Ok(String::new())
     };
     let machine = Machine {
         home: home.clone(),
+        claude_home: None,
+        codex_home: None,
         path: OsString::from(home.join(".local/bin")),
         cargo: "cargo".to_owned(),
         target_dir,
@@ -245,6 +253,8 @@ fn clean_home_without_previous_tool_and_failed_herdr_unlink_reminder() {
         copies: home.join(".local/state/ork-install/2026-12-24T02-00-00Z"),
         is_check: false,
         desktop: false,
+        stop_timeout: Duration::from_millis(20),
+        stop_poll: Duration::from_millis(2),
         exec: &exec,
     };
 
@@ -268,12 +278,12 @@ fn clean_home_without_previous_tool_and_failed_herdr_unlink_reminder() {
         ".config/herdr/plugins.json",
         r#"{"plugins": ["orkest.swarms"]}"#,
     );
-    let exec_with_ork = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec_with_ork = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["--version"] {
             return Ok("ork 0.1.0\n".to_owned());
         }
         if prog == "herdr" {
-            return Err("unlink failed".to_owned());
+            return Err("unlink failed".into());
         }
         Ok(String::new())
     };
@@ -313,9 +323,11 @@ fn covers_script_ork_dangling_skill_link_existing_quota_app_and_policy_suppressi
     fs::write(&built_ork, b"\x7fELF-ork").unwrap();
     seed_extra_rules_home(&home);
 
-    let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
+    let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, CmdError> { Ok(String::new()) };
     let machine = Machine {
         home: home.clone(),
+        claude_home: None,
+        codex_home: None,
         path: OsString::from(home.join(".local/bin")),
         cargo: "cargo".to_owned(),
         target_dir,
@@ -324,11 +336,18 @@ fn covers_script_ork_dangling_skill_link_existing_quota_app_and_policy_suppressi
         copies: home.join(".local/state/ork-install/2026-12-24T03-00-00Z"),
         is_check: false,
         desktop: false,
+        stop_timeout: Duration::from_millis(20),
+        stop_poll: Duration::from_millis(2),
         exec: &exec,
     };
 
     let rep = run(&machine);
     assert!(rep.ok, "{:?}", rep.problems);
+    assert!(
+        rep.rollback_removes.is_empty(),
+        "{:?}",
+        rep.rollback_removes
+    );
     for expected in [
         "move     ~/.local/bin/ork",
         "move     ~/.claude/skills/side",

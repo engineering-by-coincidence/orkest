@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::tests_copies::{TempArea, base_machine};
 use crate::install::{ExistingOrk, Log, RunMode, place_ork_first, run};
+use crate::process::CmdError;
 
 fn write(base: &Path, rel: &str, content: &str) {
     let path = base.join(rel);
@@ -43,7 +44,7 @@ fn failed_zshrc_keeps_generated_shell_files_and_failed_layout_keeps_old_mods() {
     );
     write(&home, ".config/herdr-app/mods/.orkest-managed.json", "{}");
 
-    let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
+    let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, CmdError> { Ok(String::new()) };
     let machine = base_machine(&area, &home, &exec);
     let rep = run(&machine);
     assert!(!rep.ok);
@@ -63,45 +64,68 @@ fn failed_zshrc_keeps_generated_shell_files_and_failed_layout_keeps_old_mods() {
     );
 }
 
-#[test]
-fn failed_setup_leaves_mail_daemon_alone_and_failed_update_disable_or_quota_reports_properly() {
-    let area = TempArea::new("failures");
-    let home = area.root.join("home");
+fn seed_failure_home(home: &Path) {
     fs::create_dir_all(home.join(".local/bin")).unwrap();
     write(
-        &home,
+        home,
         ".local/bin/ork",
         "#!/bin/sh\nexec node /opt/ork.mjs \"$@\"\n",
     );
     write(
-        &home,
+        home,
         ".config/orchestrate/config.json",
         r#"{"auto_update": true}"#,
     );
     write(
-        &home,
+        home,
         ".cache/orchestrate/mailbox-daemon-v1/state.json",
         r#"{"pid": 9999}"#,
     );
     write(
-        &home,
+        home,
+        "Library/LaunchAgents/dev.loftshed.agent-mailbox.plist",
+        "<plist/>",
+    );
+    write(
+        home,
+        "Library/LaunchAgents/local.monitor.observer.plist",
+        "<plist/>",
+    );
+    write(
+        home,
         ".claude.json",
         r#"{"mcpServers": {"monitor": {"command": "/x/bin/monitor", "env": {"KEY": "sk-secret-value"}}, "ai-usage": {"command": "/x/bin/ai-usage"}}}"#,
     );
+}
+
+#[test]
+fn failed_setup_leaves_mail_daemon_alone_and_failed_update_disable_or_quota_reports_properly() {
+    let area = TempArea::new("failures");
+    let home = area.root.join("home");
+    seed_failure_home(&home);
 
     let calls = RefCell::new(Vec::<String>::new());
-    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         calls
             .borrow_mut()
             .push(format!("{prog} {}", args.join(" ")));
+        if prog == "id" && args == ["-u"] {
+            return Ok("501\n".to_owned());
+        }
+        if prog == "launchctl" && args.first() == Some(&"print") {
+            return Err(CmdError::exited(113, "", "not loaded"));
+        }
+        if args == ["setup", "--check"] {
+            return Err("not installed".into());
+        }
         if args == ["update", "disable", "--quiet"] {
-            return Err("update disable broken".to_owned());
+            return Err("update disable broken".into());
         }
         if args == ["setup"] {
-            return Err("setup failed".to_owned());
+            return Err("setup failed".into());
         }
         if args.first() == Some(&"adapters/macos/install.sh") {
-            return Err("swiftc missing".to_owned());
+            return Err("swiftc missing".into());
         }
         Ok(String::new())
     };
@@ -118,13 +142,25 @@ fn failed_setup_leaves_mail_daemon_alone_and_failed_update_disable_or_quota_repo
             .any(|p| p.contains("update disable --quiet failed"))
     );
 
-    // Point 8: failed `ork setup` leaves mail service untouched (neither `ps` nor `kill` runs).
+    // Failed `ork setup` leaves BOTH `dev.loftshed.agent-mailbox` and `mailbox_daemon.py` untouched,
+    // while `local.monitor.observer` was unloaded and moved earlier.
     assert!(
-        !calls
-            .borrow()
-            .iter()
-            .any(|c| c.starts_with("ps ") || c.starts_with("kill "))
+        !home
+            .join("Library/LaunchAgents/local.monitor.observer.plist")
+            .exists()
     );
+    assert!(
+        home.join("Library/LaunchAgents/dev.loftshed.agent-mailbox.plist")
+            .is_file()
+    );
+    assert!(
+        !rep.lines
+            .iter()
+            .any(|l| l.contains("dev.loftshed.agent-mailbox"))
+    );
+    assert!(!calls.borrow().iter().any(|c| {
+        c.starts_with("ps ") || c.starts_with("kill ") || c.contains("dev.loftshed.agent-mailbox")
+    }));
 
     // Point 13: one line per file joining changed keys, and never printing secret values.
     assert!(
@@ -195,7 +231,7 @@ fn empty_files_and_non_object_subpaths_are_not_errors_and_rest_of_file_is_handle
         r#"{"statusLine": {"command": "ork-fast statusline"}, "permissions": "custom"}"#,
     );
 
-    let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
+    let exec = |_: RunMode, _: &str, _: &[&str]| -> Result<String, CmdError> { Ok(String::new()) };
     let machine = base_machine(&area, &home, &exec);
     let rep = run(&machine);
     assert!(rep.ok, "{:?}", rep.problems);
@@ -234,7 +270,7 @@ fn check_omits_setup_cleaned_words_and_update_omits_codex_trust_noise() {
     );
     write(&home, ".zprofile", "# alias uses ork-fast\n");
 
-    let exec = |_: RunMode, _: &str, args: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, _: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["--version"] {
             return Ok("ork 0.1.0\n".to_owned());
         }
@@ -300,10 +336,13 @@ fn setup_is_not_run_when_a_setup_target_file_cannot_be_copied() {
     );
 
     let calls = RefCell::new(Vec::<String>::new());
-    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         calls
             .borrow_mut()
             .push(format!("{prog} {}", args.join(" ")));
+        if args == ["setup", "--check"] {
+            return Err("not installed".into());
+        }
         Ok(String::new())
     };
 
@@ -311,34 +350,28 @@ fn setup_is_not_run_when_a_setup_target_file_cannot_be_copied() {
     check_machine.is_check = true;
     let check_rep = run(&check_machine);
     assert!(!check_rep.ok);
-    assert!(!check_rep.lines.iter().any(|l| l.starts_with("setup ")));
-    assert!(!check_rep.lines.iter().any(|l| l.contains("mailbox_daemon")));
+    assert_eq!(check_rep.lines, Vec::<String>::new());
     assert!(
         check_rep
-            .lines
-            .contains(&"install  ~/.config/herdr-app".to_owned())
+            .problems
+            .iter()
+            .any(|p| p.contains("~/.claude/settings.json") && p.contains("outside ~"))
     );
-    assert!(check_rep.problems.contains(
-        &"~/.local/bin/ork setup: not run, because a file could not be copied".to_owned()
-    ));
 
     calls.borrow_mut().clear();
-    let real_rep = run(&base_machine(&area, &home, &exec));
+    let real_machine = base_machine(&area, &home, &exec);
+    let real_rep = run(&real_machine);
     assert!(!real_rep.ok);
     assert_eq!(check_rep.lines, real_rep.lines);
     assert_eq!(check_rep.problems, real_rep.problems);
-    assert!(
-        !calls
-            .borrow()
-            .iter()
-            .any(|c| c.ends_with(" setup") || c.starts_with("ps ") || c.starts_with("kill "))
-    );
-    assert!(
-        calls
-            .borrow()
-            .iter()
-            .any(|c| c.starts_with("sh adapters/herdr/install.sh"))
-    );
+    assert!(!home.join(".local/bin/ork").exists());
+    assert!(!real_machine.copies.exists());
+    assert!(!calls.borrow().iter().any(|c| {
+        c.ends_with(" setup")
+            || c.starts_with("ps ")
+            || c.starts_with("kill ")
+            || c.starts_with("sh ")
+    }));
 }
 
 #[test]
@@ -355,7 +388,7 @@ fn self_update_disabled_after_install_via_resolved_relative_link_or_copied_confi
     );
 
     let disable_calls = RefCell::new(Vec::<String>::new());
-    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["update", "disable", "--quiet"] {
             assert_eq!(
                 fs::read(home.join(".local/bin/ork")).unwrap(),
@@ -435,9 +468,9 @@ fn rollback_lists_every_adapter_whose_installer_was_started_even_when_it_failed(
     fs::create_dir_all(home.join(".config/herdr-app")).unwrap();
     write(&home, ".kiro/hooks/orkest-mailbox.json", "{}");
 
-    let exec = |_: RunMode, prog: &str, _: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, prog: &str, _: &[&str]| -> Result<String, CmdError> {
         if prog == "sh" {
-            return Err("failed halfway after writing files".to_owned());
+            return Err("failed halfway after writing files".into());
         }
         Ok(String::new())
     };

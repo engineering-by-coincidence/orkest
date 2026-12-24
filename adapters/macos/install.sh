@@ -55,22 +55,62 @@ info_plist="$app/Contents/Info.plist"
 domain="gui/$(id -u)"
 service="$domain/$label"
 
+plist_has_label() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    tr '\n\r\t' '   ' < "$1" | grep -q '<key>'"$2"'</key> *<string>ork\.quota-bar</string>'
+}
+
+check_app() {
+    [ ! -L "$app" ] || die "$app is a symbolic link; leaving it alone"
+    if [ -e "$app" ]; then
+        if [ ! -d "$app" ] || [ -L "$app/Contents" ] || [ -L "$app/Contents/MacOS" ] \
+            || [ -L "$binary" ] || ! plist_has_label "$info_plist" CFBundleIdentifier; then
+            die "$app does not have bundle identifier $label; leaving it alone"
+        fi
+    fi
+}
+
+check_plist() {
+    [ ! -L "$plist" ] || die "$plist is a symbolic link; leaving it alone"
+    if [ -e "$plist" ] && ! plist_has_label "$plist" Label; then
+        die "$plist does not have label $label; leaving it alone"
+    fi
+}
+
+# launchctl does not wait for the end of a service. It answers 113 once the service is gone.
+unload() {
+    launchctl bootout "$service" >/dev/null 2>&1 || true
+    tries=0
+    while [ "$tries" -lt 200 ]; do
+        code=0
+        launchctl print "$service" >/dev/null 2>&1 || code=$?
+        [ "$code" -ne 113 ] || return 0
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    return 1
+}
+
 if [ "$mode" = "remove" ]; then
-    if [ -e "$app" ] && ! grep -q "<string>$label</string>" "$info_plist" 2>/dev/null; then
-        die "$app is not the app that this script builds; it stays"
-    fi
+    check_app
+    check_plist
     if command -v launchctl >/dev/null 2>&1; then
-        launchctl bootout "$service" >/dev/null 2>&1 || true
+        unload || die "$label does not end; nothing was removed"
     fi
-    if [ -e "$plist" ] || [ -L "$plist" ]; then
+    if [ -e "$plist" ]; then
         rm -f "$plist"
         echo "removed $plist"
     fi
-    if [ -e "$app" ] || [ -L "$app" ]; then
+    if [ -e "$app" ]; then
         rm -rf "$app"
         echo "removed $app"
     fi
     exit 0
+fi
+
+check_app
+if [ "$login" = 1 ]; then
+    check_plist
 fi
 
 resolve_ork() {
@@ -175,12 +215,7 @@ if [ "$login" = 1 ]; then
   <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 EOF
-    launchctl bootout "$service" >/dev/null 2>&1 || true
-    tries=0
-    while launchctl print "$service" >/dev/null 2>&1 && [ "$tries" -lt 50 ]; do
-        sleep 0.1
-        tries=$((tries + 1))
-    done
+    unload || die "the $label that is running does not end; log in again to start the new one"
     launchctl bootstrap "$domain" "$plist"
     echo "started $label ($plist)"
 fi

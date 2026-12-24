@@ -1,11 +1,11 @@
-//! Discovering and moving away files, links, directories and services of the previous tool.
+//! Discovering and moving away files, links and directories of the previous tool.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::copies::{MovedOrk, Tracker, normalize_lexical};
-use super::{json, shell};
+use super::shell;
 use crate::install::Log;
 
 const LINK_SKILLS: [&str; 4] = ["orchestrate", "agent-executor", "monitor", "ai-usage"];
@@ -20,11 +20,6 @@ const SKILL_LINK_PATTERNS: [&str; 5] = [
 const SLASH_COMMANDS: [&str; 7] = [
     "account", "chief", "cleanup", "horde", "side", "swarm", "update",
 ];
-const LAUNCH_AGENTS: [&str; 4] = [
-    "dev.loftshed.agent-mailbox", "local.monitor.observer", "local.monitor.bar",
-    "local.ai-usage.bar",
-];
-const BAR_AGENTS: [&str; 2] = ["local.monitor.bar", "local.ai-usage.bar"];
 const MACOS_APPS: [&str; 2] = ["Applications/Monitor.app", "Applications/AI Usage.app"];
 const PLASMA_WIDGETS: [&str; 2] = [
     ".local/share/plasma/plasmoids/com.loftshed.monitor",
@@ -96,16 +91,12 @@ fn prefixed_homes(home: &Path, exact: &str, prefix: &str) -> Vec<PathBuf> {
     homes
 }
 
-/// Moves the previous `~/.local/bin/ork` into the copies directory before the new binary is
-/// renamed into place.
 pub(super) fn prepare_previous_ork_replacement(
     tracker: &mut Tracker<'_>,
 ) -> Result<Option<MovedOrk>, String> {
     tracker.stage_move_ork(Path::new(".local/bin/ork"))
 }
 
-/// Logs the move of `~/.local/bin/ork` and turns the previous tool's self-update off (copying
-/// `config.json` first) once the new binary has been renamed into place.
 pub(super) fn finish_previous_ork_replacement(
     tracker: &mut Tracker<'_>,
     log: &mut Log,
@@ -152,44 +143,6 @@ pub(super) fn capture_shell_aliases(home: &Path) -> Vec<String> {
         .collect();
     let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     shell::aliases_from_generated(&refs)
-}
-
-pub(super) fn stop_and_move_login_items(tracker: &mut Tracker<'_>, log: &mut Log) {
-    if !tracker.machine.is_mac {
-        return;
-    }
-    let present: Vec<&str> = LAUNCH_AGENTS
-        .into_iter()
-        .filter(|label| {
-            let rel = format!("Library/LaunchAgents/{label}.plist");
-            fs::symlink_metadata(tracker.machine.home.join(rel)).is_ok()
-        })
-        .collect();
-    if present.is_empty() {
-        return;
-    }
-    let uid = if tracker.machine.is_check {
-        None
-    } else {
-        tracker
-            .machine
-            .call("id", &["-u"])
-            .map(|s| s.trim().to_owned())
-    };
-    if !tracker.machine.is_check && uid.is_none() {
-        log.problem("id -u failed; could not unload launch agents");
-    }
-    for label in present {
-        if let Some(uid) = &uid {
-            let target = format!("gui/{uid}/{label}");
-            let _ = tracker.machine.call("launchctl", &["bootout", &target]);
-        }
-        tracker.record(log, "stop", label);
-        let rel = PathBuf::from(format!("Library/LaunchAgents/{label}.plist"));
-        if tracker.move_away(log, &rel) && BAR_AGENTS.contains(&label) {
-            tracker.flags.had_quota_display = true;
-        }
-    }
 }
 
 pub(super) fn move_non_shell_files(tracker: &mut Tracker<'_>, log: &mut Log) {
@@ -410,32 +363,4 @@ fn move_desktop_displays(tracker: &mut Tracker<'_>, log: &mut Log) {
             }
         }
     }
-}
-
-pub(super) fn stop_mail_service(tracker: &mut Tracker<'_>, log: &mut Log) {
-    let state_path = tracker
-        .machine
-        .home
-        .join(".cache/orchestrate/mailbox-daemon-v1/state.json");
-    let Ok(text) = fs::read_to_string(state_path) else {
-        return;
-    };
-    let Some(pid) = json::u32_at(&text, &["pid"]).filter(|&p| p > 0) else {
-        return;
-    };
-    let pid_str = pid.to_string();
-    let Some(cmd) = tracker
-        .machine
-        .call("ps", &["-o", "command=", "-p", &pid_str])
-    else {
-        return;
-    };
-    if !cmd.contains("mailbox_daemon.py") {
-        return;
-    }
-    if !tracker.machine.is_check && tracker.machine.call("kill", &[&pid_str]).is_none() {
-        log.problem(&format!("kill {pid_str} failed for mailbox_daemon.py"));
-        return;
-    }
-    tracker.record(log, "stop", "mailbox_daemon.py");
 }

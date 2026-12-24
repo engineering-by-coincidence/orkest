@@ -34,6 +34,9 @@ struct Row {
 pub(crate) fn run(task: Task, environment: &Environment) -> Result<Report, Error> {
     let program = match environment.installed_as() {
         Some(program) => program,
+        None if task == Task::Check => environment
+            .find(&environment.program)
+            .ok_or_else(|| Error::NotOnPath(environment.program.clone()))?,
         None if task == Task::Remove => PathBuf::from(&environment.program),
         None => return Err(Error::NotOnPath(environment.program.clone())),
     };

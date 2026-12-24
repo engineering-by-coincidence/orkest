@@ -6,10 +6,12 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::copies::Tracker;
 use super::leftovers::found_command_words;
 use crate::install::{ExecFn, Log, Machine, RunMode, run, utc_timestamp};
+use crate::process::CmdError;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(1);
 
@@ -43,6 +45,8 @@ pub(super) fn base_machine<'a>(area: &TempArea, home: &Path, exec: ExecFn<'a>) -
     }
     Machine {
         home: home.to_path_buf(),
+        claude_home: None,
+        codex_home: None,
         path: OsString::from(home.join(".local/bin")),
         cargo: "cargo".to_owned(),
         target_dir,
@@ -51,6 +55,8 @@ pub(super) fn base_machine<'a>(area: &TempArea, home: &Path, exec: ExecFn<'a>) -
         copies: home.join(".local/state/ork-install/2026-12-24T00-00-00Z"),
         is_check: false,
         desktop: false,
+        stop_timeout: Duration::from_millis(20),
+        stop_poll: Duration::from_millis(2),
         exec,
     }
 }
@@ -64,7 +70,7 @@ fn stops_before_changing_anything_when_path_foreign_ork_or_build_fails() {
     fs::write(home.join(".kiro/hooks/orkest-mailbox.json"), "{}").unwrap();
 
     let calls = RefCell::new(Vec::<String>::new());
-    let exec_ok = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec_ok = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         calls
             .borrow_mut()
             .push(format!("{prog} {}", args.join(" ")));
@@ -82,21 +88,21 @@ fn stops_before_changing_anything_when_path_foreign_ork_or_build_fails() {
         b"#!/bin/sh\necho foreign 1.0\n",
     )
     .unwrap();
-    let exec_foreign = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec_foreign = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["--version"] {
             return Ok("foreign-ork 2.1\n".to_owned());
         }
-        Err(format!("unexpected call: {prog}"))
+        Err(format!("unexpected call: {prog}").into())
     };
     let rep = run(&base_machine(&area, &home, &exec_foreign));
     assert!(!rep.ok && rep.problems[0].contains("another program"));
 
     fs::remove_file(home.join(".local/bin/ork")).unwrap();
     let seen_cargo = RefCell::new(Vec::<String>::new());
-    let exec_fail_build = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, String> {
+    let exec_fail_build = |_: RunMode, prog: &str, args: &[&str]| -> Result<String, CmdError> {
         if prog == "cargo" {
             *seen_cargo.borrow_mut() = args.iter().map(|s| (*s).to_owned()).collect();
-            return Err("compile error".to_owned());
+            return Err("compile error".into());
         }
         Ok(String::new())
     };
@@ -123,7 +129,8 @@ fn blocked_copies_directory_leaves_old_ork_and_home_completely_untouched() {
     fs::create_dir_all(home.join(".local/state")).unwrap();
     fs::write(home.join(".local/state/ork-install"), "blocker").unwrap();
 
-    let exec_ok = |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
+    let exec_ok =
+        |_: RunMode, _: &str, _: &[&str]| -> Result<String, CmdError> { Ok(String::new()) };
     let rep = run(&base_machine(&area, &home, &exec_ok));
     assert!(!rep.ok);
     assert_eq!(
@@ -184,7 +191,8 @@ fn failed_rollback_keeps_copies_and_reports_where_previous_ork_is() {
     fs::create_dir_all(home.join(".local/bin")).unwrap();
     symlink("/opt/old/ork.mjs", home.join(".local/bin/ork")).unwrap();
 
-    let exec_ok = |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
+    let exec_ok =
+        |_: RunMode, _: &str, _: &[&str]| -> Result<String, CmdError> { Ok(String::new()) };
     let machine = base_machine(&area, &home, &exec_ok);
     let mut log = Log::default();
     let mut migration = super::begin(&machine);
@@ -256,9 +264,12 @@ fn symlinks_including_directory_symlinks_resolve_inside_home_and_refuse_outside_
     fs::create_dir_all(home.join(".local/bin")).unwrap();
     symlink(&target_not_to_clobber, home.join(".local/bin/ork")).unwrap();
 
-    let exec = |_: RunMode, _: &str, args: &[&str]| -> Result<String, String> {
+    let exec = |_: RunMode, _: &str, args: &[&str]| -> Result<String, CmdError> {
         if args == ["--version"] {
             return Ok("ork 0.1.0\n".to_owned());
+        }
+        if args == ["setup", "--check"] {
+            return Err("outdated".into());
         }
         Ok(String::new())
     };
@@ -315,7 +326,7 @@ fn retries_concurrent_writes_and_aborts_when_busy_or_without_backup_copy() {
     let target = home.join("settings.json");
     fs::write(&target, "{\"a\": 1, \"drop\": 2}\n").unwrap();
 
-    let noop = |_: RunMode, _: &str, _: &[&str]| -> Result<String, String> { Ok(String::new()) };
+    let noop = |_: RunMode, _: &str, _: &[&str]| -> Result<String, CmdError> { Ok(String::new()) };
     let machine = base_machine(&area, &home, &noop);
     let mut tracker = Tracker::new(&machine);
     let mut log = Log::default();

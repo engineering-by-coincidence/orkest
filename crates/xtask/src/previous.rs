@@ -6,11 +6,13 @@
 
 mod configs;
 mod copies;
+mod copies_edit;
 mod herdr_app;
 mod json;
 mod json_edit;
 mod leftovers;
 mod move_away;
+mod services;
 mod shell;
 mod toml;
 mod toml_scan;
@@ -29,6 +31,10 @@ mod tests_homes;
 mod tests_lookalikes;
 #[cfg(test)]
 mod tests_mock_host;
+#[cfg(test)]
+mod tests_round2;
+#[cfg(test)]
+mod tests_safety;
 #[cfg(test)]
 mod toml_tests;
 
@@ -55,6 +61,18 @@ pub(crate) fn begin<'a>(machine: &'a Machine<'a>) -> Migration<'a> {
 }
 
 impl Migration<'_> {
+    /// Copies every existing file that `ork setup` may rewrite before anything on the machine is
+    /// changed.
+    pub(crate) fn backup_setup_targets(&mut self) -> Result<(), String> {
+        configs::backup_files_before_setup(&mut self.tracker)
+    }
+
+    /// Removes pre-change setup copies if placing `~/.local/bin/ork` fails before anything in the
+    /// home directory was modified.
+    pub(crate) fn discard_pre_change_copies(&mut self) {
+        self.tracker.discard_all_copies();
+    }
+
     /// Moves the previous `~/.local/bin/ork` into the copies directory before the new binary is
     /// renamed into place.
     pub(crate) fn prepare_ork_replacement(&mut self) -> Result<Option<MovedOrk>, String> {
@@ -70,24 +88,24 @@ impl Migration<'_> {
     /// Restores `~/.local/bin/ork` when renaming the new binary into place fails. Keeps the copies
     /// directory and returns the backup path (formatted with `~`) if restoring also fails.
     pub(crate) fn rollback_ork_replacement(
-        &self,
+        &mut self,
         moved: &MovedOrk,
         restore: impl FnOnce(&Path, &Path) -> io::Result<()>,
     ) -> Result<(), String> {
         match restore(&moved.backup, &moved.original) {
             Ok(()) => {
-                self.tracker.cleanup_unused_copies();
+                self.tracker.discard_all_copies();
                 Ok(())
             }
             Err(_) => Err(self.tracker.tilde_of(&moved.backup)),
         }
     }
 
-    /// Unloads login items, moves files away, cleans configuration entries and updates `~/.zshrc`
-    /// before moving the generated shell wrappers.
+    /// Unloads non-mail login items, moves files away, cleans configuration entries and updates
+    /// `~/.zshrc` before moving the generated shell wrappers.
     pub(crate) fn take_out_before_setup(&mut self, log: &mut Log) {
         let alias_lines = move_away::capture_shell_aliases(&self.tracker.machine.home);
-        move_away::stop_and_move_login_items(&mut self.tracker, log);
+        services::stop_and_move_login_items(&mut self.tracker, log);
         move_away::move_non_shell_files(&mut self.tracker, log);
         configs::edit_all_configs(&mut self.tracker, log);
         if configs::edit_zshrc(&mut self.tracker, log, &alias_lines) {
@@ -95,15 +113,14 @@ impl Migration<'_> {
         }
     }
 
-    /// Copies any harness files naming the previous tool right before `ork setup` modifies them.
-    /// Returns `false` if any copy failed so `ork setup` is not run without a backup.
-    pub(crate) fn backup_before_setup(&mut self, log: &mut Log) -> bool {
-        configs::backup_files_before_setup(&mut self.tracker, log)
+    /// Unloads and moves `dev.loftshed.agent-mailbox` and stops its daemon once `ork setup` has
+    /// succeeded.
+    pub(crate) fn stop_mail_service(&mut self, log: &mut Log) {
+        services::stop_mail_service(&mut self.tracker, log);
     }
 
-    /// Stops the background mail service once `ork setup` has replaced the hooks that start it.
-    pub(crate) fn stop_mail_service(&mut self, log: &mut Log) {
-        move_away::stop_mail_service(&mut self.tracker, log);
+    pub(crate) fn has_pending_mail_service(&self) -> bool {
+        services::has_pending_mail_service(&self.tracker)
     }
 
     /// Updates Herdr Desktop layouts, keys and programs and moves the old mods away.
@@ -117,6 +134,10 @@ impl Migration<'_> {
 
     pub(crate) fn copied_any(&self) -> bool {
         self.tracker.copied_any
+    }
+
+    pub(crate) fn extra_rollback_copies(&self, copies_tilde: &str) -> Vec<String> {
+        self.tracker.extra_rollback_copies(copies_tilde)
     }
 
     pub(crate) fn left_for_you(&self, ork_existed_before: bool) -> Vec<String> {

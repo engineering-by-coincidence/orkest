@@ -291,3 +291,35 @@ fn what_the_previous_tool_did_for_the_same_jobs_goes() {
     let names: Vec<_> = antigravity.as_object().unwrap().keys().collect();
     assert_eq!(names, ["ork", "other"]);
 }
+
+#[test]
+fn a_freshly_built_binary_can_check_whether_an_installed_copy_has_setup_work() {
+    let mut machine = Machine::new();
+    let installed = machine.sandbox.path("bin/ork");
+    fs::copy(env!("CARGO_BIN_EXE_ork"), &installed).unwrap();
+    machine.ork.clone_from(&installed);
+    machine.codex(true, &["trusted"; 10]);
+
+    // Before `bin/ork setup`, the uninstalled binary's `setup --check` sees work to do (exit 1).
+    let before = machine.sandbox.ork(&["setup", "--check"]);
+    assert_eq!(before.code, Some(1), "{}", before.stdout);
+
+    // Run `bin/ork setup` via the separate installed binary on PATH.
+    let install = machine.setup(&[]);
+    assert_eq!(
+        install.code,
+        Some(0),
+        "{}{}",
+        install.stdout,
+        install.stderr
+    );
+
+    // Now the freshly built binary (a different file from `bin/ork`) finds nothing left to do.
+    let after = machine.sandbox.ork(&["setup", "--check"]);
+    assert_eq!(after.code, Some(0), "{}{}", after.stdout, after.stderr);
+
+    // When a configured hook becomes outdated, `setup --check` exits 1 again.
+    let outdated = machine.read(".claude/settings.json").replace("10", "5");
+    machine.write(".claude/settings.json", &outdated);
+    assert_eq!(machine.sandbox.ork(&["setup", "--check"]).code, Some(1));
+}

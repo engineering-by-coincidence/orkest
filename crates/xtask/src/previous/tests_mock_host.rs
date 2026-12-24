@@ -1,23 +1,61 @@
-//! Simulated `ork setup`, `herdr plugin unlink`, `ork update disable` and adapter scripts for
-//! end-to-end made-up home tests.
+//! Simulated `ork setup`, `herdr plugin unlink`, `ork update disable`, `launchctl` and adapter
+//! scripts for end-to-end made-up home tests.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use super::tests_fixture::write_mode;
 use crate::install::RunMode;
+use crate::process::CmdError;
 
 pub(super) struct MockHost {
     daemon_alive: Cell<bool>,
+    setup_installed: Cell<bool>,
+    loaded_agents: RefCell<BTreeSet<String>>,
+    /// Unloaded services that launchd still lists, and for how many questions.
+    ending_agents: RefCell<BTreeMap<String, u32>>,
     pub(super) calls: RefCell<Vec<String>>,
 }
 
 impl MockHost {
     pub(super) fn new() -> Self {
+        let loaded = [
+            "gui/501/dev.loftshed.agent-mailbox",
+            "gui/501/local.monitor.observer",
+            "gui/501/local.monitor.bar",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
         Self {
             daemon_alive: Cell::new(true),
+            setup_installed: Cell::new(false),
+            loaded_agents: RefCell::new(loaded),
+            ending_agents: RefCell::new(BTreeMap::new()),
             calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn launchctl(&self, args: &[&str]) -> Result<String, CmdError> {
+        let mut ending = self.ending_agents.borrow_mut();
+        match args {
+            ["bootout", target] if self.loaded_agents.borrow_mut().remove(*target) => {
+                ending.insert((*target).to_owned(), 2);
+                Ok(String::new())
+            }
+            ["bootout", _] => Err(CmdError::exited(3, "", "No such process")),
+            ["print", target] => {
+                let is_ending = ending.get_mut(*target).is_some_and(|left| {
+                    *left = left.saturating_sub(1);
+                    *left > 0
+                });
+                (is_ending || self.loaded_agents.borrow().contains(*target))
+                    .then(|| "loaded\n".to_owned())
+                    .ok_or_else(|| CmdError::exited(113, "", "Could not find service"))
+            }
+            _ => Ok(String::new()),
         }
     }
 
@@ -28,7 +66,7 @@ impl MockHost {
         mode: RunMode,
         prog: &str,
         args: &[&str],
-    ) -> Result<String, String> {
+    ) -> Result<String, CmdError> {
         self.calls
             .borrow_mut()
             .push(format!("{prog} {}", args.join(" ")));
@@ -37,6 +75,9 @@ impl MockHost {
         }
         if prog == "id" && args == ["-u"] {
             return Ok("501\n".to_owned());
+        }
+        if prog == "launchctl" {
+            return self.launchctl(args);
         }
         if args == ["update", "disable", "--quiet"] {
             write_mode(
@@ -56,12 +97,21 @@ impl MockHost {
             );
             return Ok(String::new());
         }
+        if args == ["setup", "--check"] {
+            return self
+                .setup_installed
+                .get()
+                .then(String::new)
+                .ok_or_else(|| CmdError::exited(1, "not installed\n", ""));
+        }
         if args == ["setup"] {
             simulate_ork_setup(home, true);
+            self.setup_installed.set(true);
             return Ok(String::new());
         }
         if args == ["setup", "--remove"] {
             simulate_ork_setup(home, false);
+            self.setup_installed.set(false);
             return Ok(String::new());
         }
         if prog == "sh" {
@@ -72,7 +122,7 @@ impl MockHost {
             return if self.daemon_alive.get() {
                 Ok("python3 /opt/orkest/mailbox_daemon.py\n".to_owned())
             } else {
-                Err(String::new())
+                Err(CmdError::exited(1, "", ""))
             };
         }
         if prog == "kill" {
@@ -152,13 +202,13 @@ fn simulate_adapter_script(home: &Path, is_mac: bool, args: &[&str]) {
             write_mode(
                 home,
                 "Applications/Ork Quota.app/Contents/Info.plist",
-                "<plist/>",
+                "<plist><dict><key>CFBundleIdentifier</key><string>ork.quota-bar</string></dict></plist>",
                 0o644,
             );
             write_mode(
                 home,
                 "Library/LaunchAgents/ork.quota-bar.plist",
-                "<plist/>",
+                "<plist><dict><key>Label</key><string>ork.quota-bar</string></dict></plist>",
                 0o644,
             );
         }
@@ -169,7 +219,7 @@ fn simulate_adapter_script(home: &Path, is_mac: bool, args: &[&str]) {
             write_mode(
                 home,
                 ".local/share/plasma/plasmoids/ork.quota/metadata.json",
-                "{}",
+                "{\"KPlugin\": {\"Id\": \"ork.quota\"}}",
                 0o644,
             );
         }

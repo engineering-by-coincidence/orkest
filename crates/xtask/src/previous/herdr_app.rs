@@ -1,10 +1,11 @@
 //! Migrating layouts, keybindings, programs and mods inside `~/.config/herdr-app`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::copies::Tracker;
-use super::json::{self, PathState};
+use super::json::{self, Node, PathState};
 use super::move_away::mentions;
 use crate::install::Log;
 
@@ -47,15 +48,10 @@ pub(super) fn migrate(tracker: &mut Tracker<'_>, log: &mut Log) {
 }
 
 fn migrate_layouts(tracker: &mut Tracker<'_>, log: &mut Log, herdr_app: &Path) -> bool {
-    let mut files: Vec<PathBuf> = fs::read_dir(herdr_app.join("layouts"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-        .filter(|p| p.file_name().and_then(|n| n.to_str()) != Some(".orkest-managed.json"))
-        .collect();
-    files.sort();
+    let layouts_dir = herdr_app.join("layouts");
+    let state_dir = layouts_dir.join(".state");
+    let files = sorted_json_files(&layouts_dir);
+    let mut seen_states = BTreeSet::new();
     let mut all_ok = true;
     for path in files {
         let Some(rel) = tracker.rel_of(&path) else {
@@ -64,8 +60,87 @@ fn migrate_layouts(tracker: &mut Tracker<'_>, log: &mut Log, herdr_app: &Path) -
         if !tracker.edit_file(log, &rel, edit_layout_json) {
             all_ok = false;
         }
+        if let Some(fname) = path.file_name() {
+            let state_path = state_dir.join(fname);
+            seen_states.insert(state_path.clone());
+            if !move_saved_layout_state(tracker, log, &state_path) {
+                all_ok = false;
+            }
+        }
+    }
+    for state_path in sorted_json_files(&state_dir) {
+        if !seen_states.contains(&state_path) && !move_saved_layout_state(tracker, log, &state_path)
+        {
+            all_ok = false;
+        }
     }
     all_ok
+}
+
+fn sorted_json_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()) != Some(".orkest-managed.json"))
+        .collect();
+    files.sort();
+    files
+}
+
+fn move_saved_layout_state(tracker: &mut Tracker<'_>, log: &mut Log, state_path: &Path) -> bool {
+    if fs::symlink_metadata(state_path).is_err() {
+        return true;
+    }
+    let Ok(text) = fs::read_to_string(state_path) else {
+        log.problem(&format!(
+            "{}: could not read file",
+            tracker.tilde_of(state_path)
+        ));
+        return false;
+    };
+    if !saved_state_names_old_mod(&text) {
+        return true;
+    }
+    let Some(rel) = tracker.rel_of(state_path) else {
+        return true;
+    };
+    tracker.move_away(log, &rel)
+}
+
+fn saved_state_names_old_mod(text: &str) -> bool {
+    match json::parse(text) {
+        Some(root) => node_names_old_mod(&root, 0, None),
+        None => MOD_RENAMES
+            .iter()
+            .any(|(old, _)| text.contains(&format!("\"{old}\""))),
+    }
+}
+
+fn node_names_old_mod(node: &Node, depth: usize, key: Option<&str>) -> bool {
+    if depth > 0 && key.is_some_and(|k| map_mod(k).is_some()) {
+        return true;
+    }
+    match node {
+        Node::String(_, val) => {
+            let is_mod_ref = matches!(key, Some("mod" | "toast"))
+                || (depth > 0 && matches!(key, Some("id" | "active") | None));
+            (is_mod_ref && map_mod(val).is_some()) || map_key_command(val).is_some()
+        }
+        Node::Primitive(_) => false,
+        Node::Array(c) => c
+            .entries
+            .iter()
+            .any(|e| node_names_old_mod(&e.val, depth + 1, None)),
+        Node::Object(c) => {
+            let next = depth + usize::from(key.is_some());
+            c.entries
+                .iter()
+                .any(|e| node_names_old_mod(&e.val, next, e.key.as_deref()))
+        }
+    }
 }
 
 fn edit_layout_json(text: &str) -> Result<Option<(String, Vec<String>)>, String> {

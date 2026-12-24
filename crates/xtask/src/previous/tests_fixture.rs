@@ -78,7 +78,8 @@ pub(super) fn populate_full_home(home: &Path, is_mac: bool) {
     populate_platform_displays(home, is_mac);
     populate_json_configs(home);
     populate_toml_and_hook_configs(home, is_mac);
-    populate_herdr_desktop_and_leftovers(home, is_mac);
+    populate_herdr_desktop(home);
+    populate_leftovers(home, is_mac);
 }
 
 fn populate_skills_and_commands(home: &Path) {
@@ -350,7 +351,7 @@ fn populate_toml_and_hook_configs(home: &Path, is_mac: bool) {
     }
 }
 
-fn populate_herdr_desktop_and_leftovers(home: &Path, is_mac: bool) {
+fn populate_herdr_desktop(home: &Path) {
     write_mode(
         home,
         ".config/herdr-app/layouts/my-amp.json",
@@ -361,6 +362,18 @@ fn populate_herdr_desktop_and_leftovers(home: &Path, is_mac: bool) {
         home,
         ".config/herdr-app/layouts/plain-user.json",
         "{\"id\": \"plain\", \"theme\": \"winamp-subtle\", \"content\": {\"mod\": \"files\"}}\n",
+        0o644,
+    );
+    write_mode(
+        home,
+        ".config/herdr-app/layouts/.state/my-amp.json",
+        "{\"id\": \"orkest\", \"panel\": {\"mod\": \"amp-orkest\", \"width\": 320}}\n",
+        0o644,
+    );
+    write_mode(
+        home,
+        ".config/herdr-app/layouts/.state/plain-user.json",
+        "{\"id\": \"plain\", \"content\": {\"mod\": \"files\"}}\n",
         0o644,
     );
     write_mode(
@@ -411,7 +424,9 @@ fn populate_herdr_desktop_and_leftovers(home: &Path, is_mac: bool) {
         "{\"bg\": \"#ccc\"}",
         0o644,
     );
+}
 
+fn populate_leftovers(home: &Path, is_mac: bool) {
     write_mode(
         home,
         ".claude/CLAUDE.md",

@@ -22,7 +22,7 @@ printf '#!/bin/sh\nexit 1\n' > "$tmp/no-xcode/xcrun"
 cat > "$tmp/bin/launchctl" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$tmp/launchctl.log"
-[ "\$1" = "print" ] && exit 1 || exit 0
+[ "\$1" = "print" ] && [ ! -e "$tmp/stays" ] && exit 113 || exit 0
 EOF
 cat > "$tmp/bin/codesign" <<EOF
 #!/bin/sh
@@ -256,5 +256,81 @@ expected_calls="$(printf 'quota --json --cached\nquota --json\nquota --json --re
 assert_has "$(sh "$here/install.sh" --remove)" "removed"
 [ ! -e "$HOME/Applications/Ork Quota.app" ] && [ ! -e "$plist" ] || fail "--remove left files"
 [ -f "$HOME/Applications/Other.app/sentinel" ] && [ -f "$HOME/Library/LaunchAgents/other.agent.plist" ] || fail "touched sibling files"
+
+# 10. Refuses symlinks and foreign bundle identifiers / labels on install, --check and --remove.
+app_dir="$HOME/Applications/Ork Quota.app"
+ln -s "$HOME/Applications/Other.app" "$app_dir"
+for flag in "" "--check" "--remove"; do
+    if sh "$here/install.sh" $flag >"$tmp/refuse.out" 2>&1; then
+        fail "accepted symlink app ($flag)"
+    fi
+    assert_has "$(cat "$tmp/refuse.out")" "symbolic link"
+    [ -L "$app_dir" ] && [ -f "$HOME/Applications/Other.app/sentinel" ] || fail "mutated symlink app ($flag)"
+done
+rm "$app_dir"
+
+mkdir -p "$app_dir/Contents"
+cat > "$app_dir/Contents/Info.plist" <<'EOF'
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key>
+  <string>orkXquota-bar</string>
+</dict></plist>
+EOF
+for flag in "" "--check" "--remove"; do
+    if sh "$here/install.sh" $flag >"$tmp/refuse.out" 2>&1; then
+        fail "accepted foreign app ($flag)"
+    fi
+    assert_has "$(cat "$tmp/refuse.out")" "bundle identifier"
+    [ -f "$app_dir/Contents/Info.plist" ] || fail "deleted foreign app ($flag)"
+done
+rm -rf "$app_dir"
+
+ln -s "$HOME/Library/LaunchAgents/other.agent.plist" "$plist"
+for flag in "" "--check" "--remove"; do
+    if sh "$here/install.sh" $flag >"$tmp/refuse.out" 2>&1; then
+        fail "accepted symlink plist ($flag)"
+    fi
+    assert_has "$(cat "$tmp/refuse.out")" "symbolic link"
+    [ -L "$plist" ] && [ ! -e "$app_dir" ] && [ -f "$HOME/Library/LaunchAgents/other.agent.plist" ] || fail "mutated symlink plist ($flag)"
+done
+rm "$plist"
+
+sh "$here/install.sh" --no-login >/dev/null
+cat > "$plist" <<'EOF'
+<plist version="1.0"><dict>
+  <key>Label</key><string>orkXquota-bar</string>
+</dict></plist>
+EOF
+for flag in "" "--check" "--remove"; do
+    if sh "$here/install.sh" $flag >"$tmp/refuse.out" 2>&1; then
+        fail "accepted foreign plist ($flag)"
+    fi
+    assert_has "$(cat "$tmp/refuse.out")" "label"
+    [ -d "$app_dir" ] && [ -f "$plist" ] || fail "mutated state when plist foreign ($flag)"
+done
+rm -f "$plist"
+assert_has "$(sh "$here/install.sh" --remove)" "removed $app_dir"
+[ ! -e "$app_dir" ] || fail "failed to remove standalone app"
+
+cat > "$plist" <<'EOF'
+<plist version="1.0"><dict>
+  <key>Label</key><string>ork.quota-bar</string>
+</dict></plist>
+EOF
+assert_has "$(sh "$here/install.sh" --remove)" "removed $plist"
+[ ! -e "$plist" ] || fail "failed to remove standalone plist"
+
+# 11. A service that does not end keeps its files.
+sh "$here/install.sh" >/dev/null
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
+chmod +x "$tmp/bin/sleep"
+touch "$tmp/stays"
+if sh "$here/install.sh" --remove >"$tmp/refuse.out" 2>&1; then
+    fail "removed an app that is still running"
+fi
+assert_has "$(cat "$tmp/refuse.out")" "does not end"
+[ -d "$app_dir" ] && [ -f "$plist" ] || fail "removed files of a running app"
+rm "$tmp/stays"
+assert_has "$(sh "$here/install.sh" --remove)" "removed $app_dir"
 
 echo "macos adapter tests: ok"
