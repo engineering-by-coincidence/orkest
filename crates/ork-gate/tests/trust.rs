@@ -169,6 +169,9 @@ fn multi_goal_runners_accept_only_when_every_goal_is_a_check() {
         "deno --lock evil.ts test",
         "deno task --lock deploy",
         "caffeinate -s rm pytest",
+        "pnpm -w deploy test",
+        "bun -p deploy test",
+        "npm -p deploy test",
         "uv -w evil run pytest",
     ]);
 }
@@ -209,6 +212,8 @@ fn summaries_keep_only_the_tool_and_its_action() {
             "yarn test",
         ),
         ("npm -w @secret/pkg run build -- --mode prod", "npm build"),
+        ("pnpm -w run test:my-credential", "pnpm test"),
+        ("uv run my-credential-test", "uv test"),
         (
             "RUSTFLAGS='-C opt=3' cargo +nightly build --release --features x",
             "cargo build",

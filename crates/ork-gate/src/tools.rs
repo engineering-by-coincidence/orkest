@@ -5,7 +5,8 @@ mod options;
 
 use std::path::Path;
 
-use crate::kind::{Kind, PACKAGE_VALUES, after_options};
+use crate::kind::{Kind, after_options};
+pub(crate) use options::package_options;
 use options::{
     CARGO_PARTS, CARGO_TEST_VALUES, CARGO_VALUES, ESLINT_VALUES, INFORMATION, MOCHA_VALUES,
     NARROWING, PYTEST_VALUES, TEST_VALUES, TSC_VALUES, runner_numeric_options, runner_options,
@@ -350,7 +351,7 @@ fn javascript(name: &str, arguments: &[String]) -> Option<Kind> {
 
 /// A package script says what it does in its name: `test`, `build:prod`, `lint`. One that is
 /// named after something else first, as in `docs:build`, may be small.
-pub(crate) fn package_script(name: &str, arguments: &[String]) -> Kind {
+pub(crate) fn package_script(manager: &str, name: &str, arguments: &[String]) -> Kind {
     // A test with one of these behind it waits for somebody or does not test, while `build:ui` does
     // build and ends.
     let mut test = parts(name).skip_while(|part| !TESTS.contains(part));
@@ -358,7 +359,7 @@ pub(crate) fn package_script(name: &str, arguments: &[String]) -> Kind {
     let is_check = parts(name).any(names_a_check) && !says(name, ENDLESS) && !tests_nothing;
     let is_named_after_it = name == "type-check" || parts(name).next().is_some_and(names_a_check);
     let is_narrow = says(name, &["affected", "changed", "file", "related", "staged"]);
-    let values = [PACKAGE_VALUES, TEST_VALUES].concat();
+    let values = [package_options(manager), TEST_VALUES].concat();
     let is_whole = is_named_after_it && !is_narrow && is_whole(arguments, &values);
     judge(arguments, is_check, is_whole && !has(arguments, &["-v"]))
 }
@@ -409,7 +410,8 @@ fn names_a_check(word: &str) -> bool {
     TESTS.contains(&word) || CHECKS.contains(&word)
 }
 
-fn goal_word(goal: &str) -> Option<&'static str> {
+/// The first word of the tables that is a part of a name. It is shown to others in place of the name.
+pub(crate) fn goal_word(goal: &str) -> Option<&'static str> {
     let all = [TESTS, CHECKS, STEPS];
     parts(goal).find_map(|p| all.into_iter().flatten().copied().find(|&w| w == p))
 }

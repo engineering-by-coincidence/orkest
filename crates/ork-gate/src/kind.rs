@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::shell;
-use crate::tools::{self, has, judge};
+use crate::tools::{self, has, judge, package_options};
 
 /// `sh -c "sh -c ..."` is followed this far.
 const MAX_SCRIPTS: usize = 3;
@@ -36,11 +36,6 @@ const INTERPRETER_VALUES: &[&str] = &[
     "--conditions", "--import", "--loader", "--require", "-C", "-W", "-X", "-r",
 ];
 
-/// Options of a package manager that are followed by a value.
-pub(crate) const PACKAGE_VALUES: &[&str] = &[
-    "--cwd", "--dir", "--filter", "--loglevel", "--package", "--prefix", "--registry",
-    "--workspace", "--workspace-concurrency", "-C", "-F", "-p", "-w",
-];
 /// Those of `yarn workspaces foreach`.
 const EACH_VALUES: &[&str] = &["--exclude", "--from", "--include", "--jobs", "-j"];
 
@@ -210,7 +205,9 @@ fn target_kind(target: &Target<'_>) -> Kind {
             let test = [&["test".to_owned()], *options].concat();
             tools::tool("playwright", &test).unwrap_or(Kind::Other)
         }
-        Target::PackageScript(_, script, args) => tools::package_script(script, args),
+        Target::PackageScript(manager, script, args) => {
+            tools::package_script(manager, script, args)
+        }
         Target::RunnerTask(_, task, args) => judge(args, tools::is_check_goal(task), false),
         Target::InterpreterTest(_, args) => judge(args, true, false),
         Target::None => Kind::Other,
@@ -228,10 +225,9 @@ fn describe_target(words: &[String], target: &Target<'_>) -> String {
     match target {
         Target::Tool(raw, name, args) => tools::describe_tool(name, raw, args),
         Target::Playwright(_) => "playwright test".to_owned(),
-        Target::PackageScript(mgr, script, _) => {
-            format!("{mgr} {}", program(without_version(script)))
+        Target::PackageScript(by, name, _) | Target::RunnerTask(by, name, _) => {
+            tools::goal_word(name).map_or_else(|| (*by).to_owned(), |word| format!("{by} {word}"))
         }
-        Target::RunnerTask(runner, task, _) => format!("{runner} {}", program(task)),
         Target::InterpreterTest(interp, _) => format!("{interp} --test"),
         Target::None => words
             .first()
@@ -245,7 +241,7 @@ fn resolve(words: &[String]) -> Target<'_> {
     };
     let first = without_version(first);
     match program(first) {
-        "bunx" | "npx" | "pnpx" => resolve(after_options(arguments, PACKAGE_VALUES)),
+        by @ ("bunx" | "npx" | "pnpx") => resolve(after_options(arguments, package_options(by))),
         "bun" | "npm" | "pnpm" | "yarn" => package_target(program(first), arguments),
         name if RUNNERS.contains(&name) => runner_target(name, arguments),
         name if name == "node" || name.starts_with("python") || SHELLS.contains(&name) => {
@@ -300,14 +296,15 @@ fn holds_code(options: &[String], interpreter: &str) -> bool {
 }
 
 fn package_target<'words>(manager: &'words str, arguments: &'words [String]) -> Target<'words> {
-    let Some((first, rest)) = after_options(arguments, PACKAGE_VALUES).split_first() else {
+    let options = package_options(manager);
+    let Some((first, rest)) = after_options(arguments, options).split_first() else {
         return Target::None;
     };
     match first.as_str() {
         // "yarn workspace NAME ..." names the package without a dash.
         "workspace" => package_target(manager, rest.get(1..).unwrap_or_default()),
         "foreach" => package_target(manager, after_options(rest, EACH_VALUES)),
-        "run" | "run-script" | "workspaces" => match after_options(rest, PACKAGE_VALUES) {
+        "run" | "run-script" | "workspaces" => match after_options(rest, options) {
             [name, options @ ..]
                 if name == "playwright" && options.iter().all(|it| it.starts_with('-')) =>
             {
@@ -315,7 +312,7 @@ fn package_target<'words>(manager: &'words str, arguments: &'words [String]) -> 
             }
             script => package_target(manager, script),
         },
-        "dlx" | "exec" | "x" => resolve(after_options(rest, PACKAGE_VALUES)),
+        "dlx" | "exec" | "x" => resolve(after_options(rest, options)),
         "t" | "tst" => Target::PackageScript(manager, "test", rest),
         name if tools::tool(name, rest).is_some() => Target::Tool(name, name, rest),
         name => Target::PackageScript(manager, name, rest),

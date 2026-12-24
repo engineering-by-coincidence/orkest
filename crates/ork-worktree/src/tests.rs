@@ -197,8 +197,8 @@ fn skips_another_filesystem_with_a_reason() {
 }
 
 #[test]
-fn swapping_or_renaming_target_directory_outside_mid_copy_never_writes_outside() {
-    for mode in 0..3 {
+fn a_target_directory_that_is_swapped_or_moved_mid_copy_gets_no_file() {
+    for mode in 0..4 {
         let fixture = Fixture::new();
         let (main, linked) = fixture.repo_with_worktree();
         let (outside, rel) = (fixture.root.join("outside"), "config/app.local.json");
@@ -210,13 +210,15 @@ fn swapping_or_renaming_target_directory_outside_mid_copy_never_writes_outside()
         let wt = fs::canonicalize(&linked).unwrap();
         let dev = fs::metadata(&admin).unwrap().dev();
         let parent = ensure_parent(&wt, rel, dev).unwrap().unwrap();
+        // The last one stays in the worktree, but at a place that Git may not ignore.
+        let moved = [outside.join("moved"), wt.join("plain")][usize::from(mode == 3)].clone();
         if mode == 0 {
             fs::remove_dir(wt.join("config")).unwrap();
             symlink(&outside, wt.join("config")).unwrap();
         } else {
-            fs::rename(wt.join("config"), outside.join("moved")).unwrap();
-            if mode == 2 {
-                symlink(outside.join("moved"), wt.join("config")).unwrap();
+            fs::rename(wt.join("config"), &moved).unwrap();
+            if mode >= 2 {
+                symlink(&moved, wt.join("config")).unwrap();
             }
         }
         let t = Targets {
@@ -230,6 +232,6 @@ fn swapping_or_renaming_target_directory_outside_mid_copy_never_writes_outside()
         );
         let res = copy_into_dir(src, &t, &parent, name, MAX_BYTES).unwrap();
         assert_eq!(res, CopyOutcome::Skipped);
-        assert!(!outside.join(name).exists() && !outside.join("moved").join(name).exists());
+        assert!(!outside.join(name).exists() && !moved.join(name).exists());
     }
 }
