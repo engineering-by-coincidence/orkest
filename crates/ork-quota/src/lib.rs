@@ -243,6 +243,10 @@ fn due(reading: &Saved, now: u64) -> bool {
         return true;
     };
     let age = now.saturating_sub(tried);
+    // While the keychain of a Mac is locked, every attempt opens windows that ask for a password.
+    if reading.problem.is_some() {
+        return age >= 600;
+    }
     let interval = if reading.account.harness == "antigravity" {
         600
     } else {
@@ -344,6 +348,10 @@ mod tests {
         };
         assert!(!due(&saved, 1059));
         assert!(due(&saved, 1060));
+        saved.problem = Some("not signed in".into());
+        assert!(!due(&saved, 1599));
+        assert!(due(&saved, 1600));
+        saved.problem = None;
         saved.read = Some(1020);
         assert!(!due(&saved, 1179));
         assert!(due(&saved, 1180));
