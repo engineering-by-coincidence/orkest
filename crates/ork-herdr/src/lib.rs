@@ -8,6 +8,7 @@ mod rpc;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::rpc::{Child, Core, Exchange, Terminal};
 
@@ -64,10 +65,11 @@ pub fn sync(
     context: &Context,
     session: &SessionLabels<'_>,
     gone_ids: &[&str],
+    deadline: Option<Instant>,
     is_open: impl Fn(&str) -> bool,
     is_working: impl Fn(&str) -> bool,
 ) -> bool {
-    let mut core = Core::connect(&context.socket);
+    let mut core = Core::connect(&context.socket, deadline);
     let synced = sync_on(&mut core, context, session, &is_open, &is_working);
     clear_many_on(&mut core, context, gone_ids);
     synced
@@ -75,16 +77,16 @@ pub fn sync(
 
 /// Removes all session labels of `session_id` from any terminal that still carries it.
 pub fn clear(context: &Context, session_id: &str) {
-    clear_many(context, &[session_id]);
+    clear_many(context, &[session_id], None);
 }
 
 /// Removes all session labels of each id in `session_ids` from any terminal that still carries it,
 /// within one shared connection budget.
-pub fn clear_many(context: &Context, session_ids: &[&str]) {
+pub fn clear_many(context: &Context, session_ids: &[&str], deadline: Option<Instant>) {
     if session_ids.is_empty() {
         return;
     }
-    let mut core = Core::connect(&context.socket);
+    let mut core = Core::connect(&context.socket, deadline);
     clear_many_on(&mut core, context, session_ids);
 }
 
@@ -94,7 +96,7 @@ pub fn spawn_worker(
     caller_session_id: Option<&str>,
     worker: &WorkerTerminal<'_>,
 ) {
-    let mut core = Core::connect(&context.socket);
+    let mut core = Core::connect(&context.socket, None);
     spawn_on(&mut core, context, caller_session_id, worker);
 }
 

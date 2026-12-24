@@ -8,13 +8,15 @@ use std::{fmt, thread};
 
 use ork_harness::Harness;
 use ork_home::Home;
-use ork_mail::{Letter, Mail, Message, ORK, USER};
+use ork_mail::{Letter, Mail, Message, ORK, Taken, USER};
 use ork_sessions::{Session, Sessions};
 use serde::Serialize;
 
+pub(crate) use self::delivery::{FAVOUR, catch_up, start_again, take_letters};
 use self::delivery::{Postman, tell};
-pub(crate) use self::delivery::{catch_up, start_again};
-pub(crate) use self::ended::{notify_ended, reconcile, reconcile_and_clear};
+pub(crate) use self::ended::{
+    end_session, finish_handovers, notify_ended, notify_ended_with, reconcile,
+};
 use crate::cli::MailAction;
 use crate::commands::{self, home, own};
 use crate::environment::{self, Environment};
@@ -49,10 +51,21 @@ pub(crate) enum Report {
         messages: Vec<Message>,
         #[serde(skip)]
         text: String,
+        #[serde(skip)]
+        taken: Option<Taken>,
     },
     Acknowledged {
         read: Vec<String>,
     },
+}
+
+impl Report {
+    pub(crate) fn into_taken(self) -> Option<Taken> {
+        match self {
+            Self::Unread { taken, .. } => taken,
+            _ => None,
+        }
+    }
 }
 
 /// What became of a message.
@@ -106,11 +119,12 @@ pub(crate) fn run(action: &MailAction, environment: &Environment) -> Result<Repo
         }
         MailAction::Read => {
             let own = own(&sessions, environment)?;
-            Desk::new(&home, own, access, environment).wait(|_| false)
+            Desk::new(&home, own, access, environment).wait(|| true, |_| false)
         }
         MailAction::Wait { seconds } => {
             let own = own(&sessions, environment)?;
-            Desk::new(&home, own, access, environment).wait(|waited| waited.as_secs() < *seconds)
+            Desk::new(&home, own, access, environment)
+                .wait(|| true, |waited| waited.as_secs() < *seconds)
         }
     }
 }
@@ -138,12 +152,12 @@ fn send_from_user(
     if to.eq_ignore_ascii_case(PROJECT) {
         return Err(Error::NoSession);
     }
-    reconcile(home, None, environment);
+    reconcile(home, None, None, environment);
     let sessions = Sessions::new(home.root());
     let open = sessions
         .open(environment::now().as_secs())
         .map_err(Error::Look)?;
-    let Some(recipient) = target(to, &open).cloned() else {
+    let Some(recipient) = target(to, &open)?.cloned() else {
         return Err(no_recipient(to, &open));
     };
     let letter = Letter {
@@ -180,7 +194,7 @@ impl<'a> Desk<'a> {
     }
 
     pub(crate) fn send(&self, to: &str, text: &str, is_quiet: bool) -> Result<Report, Error> {
-        reconcile(self.home, None, self.environment);
+        reconcile(self.home, None, None, self.environment);
         let to_project = to.eq_ignore_ascii_case(PROJECT);
         let recipients = self.recipients(to)?;
         let letter = Letter {
@@ -199,35 +213,48 @@ impl<'a> Desk<'a> {
         .deliver(recipients, letter)
     }
 
-    /// Waits until there is a message, as long as it should after the time that it has waited.
-    pub(crate) fn wait(&self, goes_on: impl Fn(Duration) -> bool) -> Result<Report, Error> {
-        let start = Instant::now();
-        let mailbox = self.own.key();
+    /// Waits until there is a message, as long as it is wanted and within the time limit.
+    pub(crate) fn wait(
+        &self,
+        is_wanted: impl Fn() -> bool,
+        goes_on: impl Fn(Duration) -> bool,
+    ) -> Result<Report, Error> {
+        let (start, mailbox) = (Instant::now(), self.own.key());
         // There a hook follows before the agent can mark a message, and would show it once more.
         let is_read = self.own.harness == Harness::Antigravity.name();
-        let look = || {
-            reconcile(self.home, Some(&mailbox), self.environment);
-            let messages = if is_read {
-                self.mail.take(&mailbox, 0, |_| true)
+        let (messages, taken) = loop {
+            if !is_wanted() {
+                return Ok(empty_unread());
+            }
+            reconcile(self.home, Some(&mailbox), None, self.environment);
+            let found = if is_read {
+                let taken = self
+                    .mail
+                    .take(&mailbox, 0, |_| true)
+                    .map_err(Error::Mailbox)?;
+                (taken.to_vec(), Some(taken))
             } else {
-                self.mail.unread(&mailbox)
+                (self.mail.unread(&mailbox).map_err(Error::Mailbox)?, None)
             };
-            messages.map_err(Error::Mailbox)
-        };
-        let mut messages = look()?;
-        while messages.is_empty() && goes_on(start.elapsed()) {
+            if !found.0.is_empty() || !goes_on(start.elapsed()) {
+                break found;
+            }
             thread::sleep(PAUSE);
             // Meanwhile the one who waits may have gone, and would not see what is taken now.
-            if goes_on(start.elapsed()) {
-                messages = look()?;
-            }
+        };
+        if !is_wanted() {
+            return Ok(empty_unread());
         }
         let text = match messages.as_slice() {
             [] => "no mail".to_owned(),
             _ if is_read => texts::delivery(&messages, self.access),
             _ => texts::unread(&messages, self.access),
         };
-        Ok(Report::Unread { messages, text })
+        Ok(Report::Unread {
+            messages,
+            text,
+            taken,
+        })
     }
 
     pub(crate) fn acknowledge(&self, ids: &[String]) -> Result<Report, Error> {
@@ -256,7 +283,7 @@ impl<'a> Desk<'a> {
                 .cloned()
                 .collect()
         } else {
-            target(to, &others).cloned().into_iter().collect()
+            target(to, &others)?.cloned().into_iter().collect()
         };
         if found.is_empty() {
             return Err(no_recipient(to, &others));
@@ -266,22 +293,38 @@ impl<'a> Desk<'a> {
 }
 
 /// The session with this name or harness id. Agents shorten names, so the first word of a name will do
-/// if it fits no other session.
-fn target<'a>(to: &str, sessions: &'a [Session]) -> Option<&'a Session> {
+/// if it fits no other session. A full name shared by several open sessions is refused with their ids.
+fn target<'a>(to: &str, sessions: &'a [Session]) -> Result<Option<&'a Session>, Error> {
     let lower = to.to_lowercase();
     if matches!(lower.as_str(), PROJECT | USER | ORK) {
-        return None;
+        return Ok(None);
+    }
+    let by_name: Vec<_> = sessions.iter().filter(|it| it.name == lower).collect();
+    if let [only] = by_name.as_slice() {
+        return Ok(Some(*only));
+    } else if by_name.len() > 1 {
+        let ids = by_name
+            .iter()
+            .map(|it| format!("{} ({})", it.id, it.harness))
+            .collect();
+        return Err(Error::AmbiguousRecipient {
+            to: to.to_owned(),
+            ids,
+        });
     }
     let mut by_id = sessions.iter().filter(|it| it.id == to);
     let exact_id = by_id.next().filter(|_| by_id.next().is_none());
     let start = format!("{lower}-");
     let mut short = sessions.iter().filter(|it| it.name.starts_with(&start));
-    let only = short.next().filter(|_| short.next().is_none());
-    sessions
-        .iter()
-        .find(|it| it.name == lower)
-        .or(exact_id)
-        .or(only)
+    Ok(exact_id.or_else(|| short.next().filter(|_| short.next().is_none())))
+}
+
+fn empty_unread() -> Report {
+    Report::Unread {
+        messages: Vec::new(),
+        text: "no mail".to_owned(),
+        taken: None,
+    }
 }
 
 fn no_recipient(to: &str, others: &[Session]) -> Error {

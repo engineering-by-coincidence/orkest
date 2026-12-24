@@ -2,6 +2,7 @@
 
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -217,10 +218,14 @@ fn the_notice_wakes_an_idle_sender_and_ends_a_waiting_one() {
     let woken = sandbox.path("woken-from");
     let ork = env!("CARGO_BIN_EXE_ork");
     let turn = prompt("codex", FROM, "/bin");
-    sandbox.script(
+    let stand_in = sandbox.script(
         "bin/codex",
-        &format!("echo '{turn}' | '{ork}' hook codex > '{}'", woken.display()),
+        &format!(
+            "[ -n \"$3\" ] || exit 0\necho '{turn}' | '{ork}' hook codex > '{}'",
+            woken.display()
+        ),
     );
+    let _ = Command::new(&stand_in).status().unwrap();
     send(
         &sandbox,
         "claude-code",

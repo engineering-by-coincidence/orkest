@@ -6,6 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use ork_home::{connect_until, remaining};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -58,12 +59,13 @@ pub(crate) struct Core<Transport> {
 }
 
 impl Core<Socket> {
-    pub(crate) fn connect(socket: &Path) -> Self {
+    pub(crate) fn connect(socket: &Path, deadline: Option<Instant>) -> Self {
+        let cap = Instant::now() + PATIENCE;
         Self {
             transport: Socket {
                 path: socket.to_path_buf(),
                 stream: None,
-                deadline: Instant::now() + PATIENCE,
+                deadline: deadline.map_or(cap, |it| it.min(cap)),
                 next_id: 0,
             },
         }
@@ -157,11 +159,10 @@ impl Exchange for Socket {
 
 impl Socket {
     fn send_and_read(&mut self, id: u64, request: &[u8]) -> io::Result<Value> {
-        let left = remaining(self.deadline)?;
         if self.stream.is_none() {
-            let stream = UnixStream::connect(&self.path)?;
-            self.stream = Some(BufReader::new(stream));
+            self.stream = Some(BufReader::new(connect_until(&self.path, self.deadline)?));
         }
+        let left = remaining(self.deadline)?;
         let Some(reader) = self.stream.as_mut() else {
             return Err(io::ErrorKind::NotConnected.into());
         };
@@ -189,13 +190,6 @@ impl Socket {
             return Ok(message.get_mut("result").map_or(Value::Null, Value::take));
         }
     }
-}
-
-fn remaining(deadline: Instant) -> io::Result<Duration> {
-    deadline
-        .checked_duration_since(Instant::now())
-        .filter(|left| !left.is_zero())
-        .ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
 fn read_line_until(reader: &mut BufReader<UnixStream>, deadline: Instant) -> io::Result<String> {

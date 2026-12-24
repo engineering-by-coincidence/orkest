@@ -55,7 +55,7 @@ pub(crate) fn look(
             session,
         })
         .collect();
-    mail::reconcile(home, None, environment);
+    mail::reconcile(home, None, None, environment);
     Ok(Status {
         sessions,
         you: own.map(|session| session.name),

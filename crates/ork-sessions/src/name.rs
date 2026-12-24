@@ -15,18 +15,38 @@ const ENDINGS: [&str; 16] = [
 
 /// The name of a session, such as `strorbel-website-04`. It comes from the id alone, so a session
 /// that is resumed has the name it had before.
+#[cfg(test)]
 pub(crate) fn of(id: &str, project: &str) -> String {
-    let mut rest = hash(id);
+    nth(id, project, 0)
+}
+
+/// Picks `preferred` when free, or the first name derived from `id` that no open session holds.
+pub(crate) fn unique(
+    id: &str,
+    project: &str,
+    preferred: Option<&str>,
+    is_taken: impl Fn(&str) -> bool,
+) -> String {
+    if let Some(name) = preferred.filter(|name| !is_taken(name)) {
+        return name.to_owned();
+    }
+    (0..u64::MAX)
+        .map(|attempt| nth(id, project, attempt))
+        .find(|candidate| !is_taken(candidate))
+        .unwrap_or_else(|| nth(id, project, 0))
+}
+
+fn nth(id: &str, project: &str, attempt: u64) -> String {
+    let mut rest = match attempt {
+        0 => hash(id),
+        n => fold(fold(hash(id), [0xff]), n.to_le_bytes()),
+    };
     let mut take = |count: usize| {
-        let count = count as u64;
-        let index = rest % count;
-        rest /= count;
-        index
+        let index = rest % (count as u64);
+        rest /= count as u64;
+        usize::try_from(index).unwrap_or_default()
     };
-    let mut pick = |parts: &[&'static str]| {
-        let index = usize::try_from(take(parts.len())).unwrap_or_default();
-        parts.get(index).copied().unwrap_or_default()
-    };
+    let mut pick = |parts: &[&'static str]| parts.get(take(parts.len())).copied().unwrap_or("");
     let word = [pick(&ONSETS), pick(&VOWELS), pick(&CODAS), pick(&ENDINGS)].concat();
     let number = take(256);
     if project.is_empty() {
@@ -38,7 +58,11 @@ pub(crate) fn of(id: &str, project: &str) -> String {
 
 /// FNV-1a. The hash of the standard library may change from one release of Rust to the next.
 pub(crate) fn hash(id: &str) -> u64 {
-    id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+    fold(0xcbf2_9ce4_8422_2325, id.bytes())
+}
+
+fn fold(seed: u64, bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(seed, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
 }

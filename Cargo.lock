@@ -199,6 +199,7 @@ dependencies = [
 name = "ork-harness"
 version = "0.1.0"
 dependencies = [
+ "ork-home",
  "rustix",
  "serde",
  "serde_json",
@@ -208,6 +209,7 @@ dependencies = [
 name = "ork-herdr"
 version = "0.1.0"
 dependencies = [
+ "ork-home",
  "serde",
  "serde_json",
 ]
@@ -215,6 +217,9 @@ dependencies = [
 [[package]]
 name = "ork-home"
 version = "0.1.0"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "ork-mail"

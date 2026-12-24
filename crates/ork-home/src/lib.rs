@@ -7,9 +7,15 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::{fmt, fs, io};
+use std::time::{Duration, Instant};
+use std::{fmt, fs, io, thread};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::{Errno, FdFlags, fcntl_setfd};
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, sockopt};
 
 /// Environment variable that overrides the default location.
 pub const VARIABLE: &str = "ORK_HOME";
@@ -106,6 +112,51 @@ pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
 /// The same error with the path that it is about.
 pub fn at(path: &Path, error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+/// How much time is left before `deadline`, or `TimedOut` once it has passed.
+pub fn remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| io::ErrorKind::TimedOut.into())
+}
+
+/// Connects to a Unix socket without waiting past `deadline`, also when the listener's backlog is full.
+pub fn connect_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
+    let _ = remaining(deadline)?;
+    let address = SocketAddrUnix::new(path).map_err(io::Error::from)?;
+    let fd = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+    fcntl_setfd(&fd, FdFlags::CLOEXEC)?;
+    let stream = UnixStream::from(fd);
+    stream.set_nonblocking(true)?;
+    loop {
+        match rustix::net::connect(&stream, &address) {
+            Ok(()) => break,
+            Err(Errno::INTR) => _ = remaining(deadline)?,
+            Err(Errno::INPROGRESS | Errno::ALREADY) => {
+                wait_writable(&stream, deadline)?;
+                break;
+            }
+            Err(Errno::AGAIN) => thread::sleep(remaining(deadline)?.min(Duration::from_millis(5))),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
+fn wait_writable(stream: &UnixStream, deadline: Instant) -> io::Result<()> {
+    loop {
+        let timeout = Timespec::try_from(remaining(deadline)?)
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?;
+        match poll(&mut [PollFd::new(stream, PollFlags::OUT)], Some(&timeout)) {
+            Ok(0) => return Err(io::ErrorKind::TimedOut.into()),
+            Ok(_) => return sockopt::socket_error(stream)?.map_err(Into::into),
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, HomeError> {

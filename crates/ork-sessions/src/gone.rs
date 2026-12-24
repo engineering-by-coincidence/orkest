@@ -1,13 +1,13 @@
 //! Sessions that have ended or were left behind when their process died.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use ork_home::beside;
+use ork_home::{at, beside, replace};
 
+use crate::clear::{self, CODEX_ENDED_KEPT};
 use crate::{
-    CLEAR, FOCUS, KINDS, NOTE, ROUTE, SESSION, Session, Sessions, UNLABELED, is_open, open, read,
-    remove,
+    CLEAR, ENDED, FOCUS, KEPT, NEXT, NOTE, ROUTE, SESSION, Session, Sessions, UNLABELED, life,
 };
 
 /// A session whose files were removed because it had ended or died.
@@ -18,32 +18,151 @@ pub struct Gone {
     pub unlabel: bool,
 }
 
+pub(crate) fn is_open(path: &Path, session: &Session, now: u64) -> bool {
+    // A lock that is held says nothing when the process has ended. The session was opened again then.
+    let is_locked = session.lock.as_deref().and_then(life::is_locked);
+    now.saturating_sub(session.since) < KEPT
+        && !path.with_extension(ENDED).exists()
+        && !path.with_extension(NEXT).exists()
+        && clear::is_fresh(path, now)
+        && life::exists(session.process)
+        && is_locked != Some(false)
+}
+
+/// What the hooks of a session have written, whether it is still open or not.
+pub(crate) fn read(path: &Path) -> Option<Session> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// An open session, with what its agent says.
+pub(crate) fn open(path: &Path, now: u64) -> Option<Session> {
+    let session = read(path).filter(|session| is_open(path, session, now))?;
+    let focus = fs::read_to_string(path.with_extension(FOCUS)).ok();
+    Some(Session { focus, ..session })
+}
+
+/// Removes a file that may be gone already.
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(path, &error)),
+        _ => Ok(()),
+    }
+}
+
+fn ended_state(path: &Path) -> Option<(u64, &'static str)> {
+    let text = fs::read_to_string(path.with_extension(ENDED)).ok()?;
+    let mut parts = text.split_whitespace();
+    let at = parts.next()?.parse().ok()?;
+    let tag = match parts.next() {
+        Some("done") => "done",
+        Some("herdr") => "herdr",
+        _ => "",
+    };
+    Some((at, tag))
+}
+
+pub(crate) fn ended_at(path: &Path) -> Option<u64> {
+    ended_state(path).map(|(at, _)| at)
+}
+
+pub(crate) fn clear_markers(path: &Path, reset: bool) {
+    let kinds: &[&str] = if reset {
+        &[CLEAR, FOCUS, ENDED, NEXT, UNLABELED]
+    } else {
+        &[CLEAR]
+    };
+    for kind in kinds {
+        let _ = remove(&path.with_extension(kind));
+    }
+}
+
+fn kept_ended_codex(session: &Session, at: Option<u64>, now: u64) -> bool {
+    session.harness == "codex"
+        && at.is_some_and(|at| now.saturating_sub(at) < CODEX_ENDED_KEPT)
+        && life::exists(session.process)
+}
+
+/// True while a session is marked as ended at this time, and neither done with nor taken over.
+fn is_still_ended(path: &Path, at: u64) -> bool {
+    !path.with_extension(NEXT).exists()
+        && ended_state(path).is_some_and(|(it, tag)| it == at && tag != "done")
+}
+
 impl Sessions {
-    /// Forgets a session that has ended, and returns what was on file for it.
-    pub fn end(&self, harness: &str, id: &str) -> io::Result<Option<Session>> {
+    /// Marks a session as ended while keeping its record until unread-mail notices and labels are
+    /// handled.
+    pub fn mark_ended(
+        &self,
+        harness: &str,
+        id: &str,
+        now: u64,
+        in_herdr: bool,
+    ) -> io::Result<Option<Session>> {
         let path = self.path(harness, id);
-        let aside = beside(&path);
-        let ended = match fs::rename(&path, &aside) {
-            Ok(()) => {
-                let session = read(&aside);
-                let _ = remove(&aside);
-                session
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(ork_home::at(&path, &error)),
+        if path.with_extension(NEXT).exists() {
+            return Ok(None);
+        }
+        let Some(session) = read(&path) else {
+            return Ok(None);
         };
-        let mut files = KINDS.iter().map(|kind| path.with_extension(kind));
-        files.try_for_each(|file| remove(&file))?;
-        Ok(ended)
+        let _ = remove(&path.with_extension(FOCUS));
+        if !path.with_extension(ENDED).exists() {
+            let content = if in_herdr {
+                format!("{now} herdr")
+            } else {
+                now.to_string()
+            };
+            replace(&path.with_extension(ENDED), content.as_bytes())?;
+        }
+        Ok(Some(session))
     }
 
-    /// The sessions on file that are no longer open. Their files stay until the next session is
-    /// recorded, so looking changes nothing in the store.
-    pub fn gone(&self, now: u64) -> Vec<Session> {
+    /// Finishes retiring an ended session after any unread-mail notices and Herdr labels have been
+    /// handled, only if its `.ended` marker still matches `seen_at`.
+    pub fn finish_ended(&self, harness: &str, id: &str, seen_at: u64, now: u64) -> io::Result<()> {
+        let path = self.path(harness, id);
+        if !is_still_ended(&path, seen_at) {
+            return Ok(());
+        }
+        if read(&path).is_some_and(|it| kept_ended_codex(&it, Some(seen_at), now)) {
+            for kind in [FOCUS, ROUTE, NOTE, CLEAR] {
+                remove(&path.with_extension(kind))?;
+            }
+            if is_still_ended(&path, seen_at) {
+                let done = format!("{seen_at} done");
+                replace(&path.with_extension(ENDED), done.as_bytes())?;
+            }
+            return Ok(());
+        }
+        // It can be resumed in this moment. Under a name of its own nobody else replaces the file.
+        let aside = beside(&path);
+        if fs::rename(&path, &aside).is_ok() && !is_still_ended(&path, seen_at) {
+            let _ = fs::hard_link(&aside, &path);
+            return remove(&aside);
+        }
+        remove(&aside)?;
+        self.finish_handover(&crate::key(harness, id))
+    }
+
+    /// The sessions on file that are no longer open and still have notices or labels to retire.
+    /// Their files stay until retired or pruned, so looking changes nothing in the store.
+    pub fn gone(&self, now: u64) -> Vec<(Session, Option<u64>, bool)> {
         self.files(SESSION)
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|path| read(&path).filter(|session| !is_open(&path, session, now)))
+            .filter(|path| !path.with_extension(NEXT).exists())
+            .filter_map(|path| {
+                let state = ended_state(&path);
+                if matches!(state, Some((_, "done"))) {
+                    return None;
+                }
+                let session = read(&path).filter(|session| !is_open(&path, session, now))?;
+                let (at, needs_herdr) = match state {
+                    Some((at, tag)) => (Some(at), tag == "herdr"),
+                    None => (None, true),
+                };
+                Some((session, at, needs_herdr))
+            })
             .collect()
     }
 
@@ -66,11 +185,28 @@ impl Sessions {
     }
 
     /// Removes what the sessions left behind that could not say goodbye, and returns them.
-    pub(crate) fn prune(&self, now: u64) -> Vec<Gone> {
+    pub(crate) fn prune(
+        &self,
+        now: u64,
+        can_forget: &mut impl FnMut(&Session, Option<u64>) -> bool,
+    ) -> Vec<Gone> {
         let is_gone = |path: &&PathBuf| open(path, now).is_none();
         let sessions = self.files(SESSION).unwrap_or_default();
         let mut removed = Vec::new();
         for path in sessions.iter().filter(is_gone) {
+            if path.with_extension(NEXT).exists() {
+                continue;
+            }
+            let state = ended_state(path);
+            let at = state.map(|(at, _)| at);
+            let is_retired = matches!(state, Some((_, "done")));
+            let Some(candidate) = read(path) else {
+                continue;
+            };
+            if kept_ended_codex(&candidate, at, now) || (!is_retired && !can_forget(&candidate, at))
+            {
+                continue;
+            }
             // Its session may be opened again in this moment, and the file is a new one then. Under a
             // name of its own nobody else replaces it, so what is in it now is certain.
             let aside = beside(path);
@@ -80,19 +216,35 @@ impl Sessions {
             if open(&aside, now).is_some() {
                 let _ = fs::hard_link(&aside, path);
             } else if let Some(session) = read(&aside) {
-                let unlabel = fs::File::create_new(path.with_extension(UNLABELED)).is_ok();
+                let unlabel =
+                    !is_retired && fs::File::create_new(path.with_extension(UNLABELED)).is_ok();
                 removed.push(Gone { session, unlabel });
             }
             let _ = fs::remove_file(aside);
         }
-        let others =
-            [FOCUS, ROUTE, NOTE, CLEAR, UNLABELED].map(|kind| self.files(kind).unwrap_or_default());
-        for path in others.concat() {
-            if !path.with_extension(SESSION).exists() {
+        self.sweep_orphans(now);
+        removed
+    }
+
+    fn sweep_orphans(&self, now: u64) {
+        let all = [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED, NEXT]
+            .into_iter()
+            .flat_map(|k| {
+                self.files(k)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(move |p| (k, p))
+            });
+        for (kind, path) in all {
+            let live_next = kind == NEXT
+                && path
+                    .file_stem()
+                    .and_then(|it| it.to_str())
+                    .is_some_and(|key| self.successor(key, now).is_some());
+            if !live_next && !path.with_extension(SESSION).exists() {
                 let _ = fs::remove_file(path);
             }
         }
-        removed
     }
 }
 
@@ -174,6 +326,57 @@ mod tests {
             .unwrap();
         assert!(dead.unlabel);
         assert_eq!(fs::read_dir(root.join("sessions")).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finish_ended_removes_nothing_when_ended_marker_is_missing_or_has_another_time() {
+        let root = std::env::temp_dir().join(format!(
+            "ork-gone-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let sessions = Sessions::new(&root);
+
+        let recorded = sessions.record(sighting("resumed", None), 100).unwrap();
+        sessions
+            .set_focus(&recorded.session, "in progress")
+            .unwrap();
+        sessions
+            .mark_ended("antigravity", "resumed", 100, false)
+            .unwrap();
+        assert_eq!(sessions.gone(100).len(), 1);
+
+        // Resumed between `gone` and `finish_ended`: `.ended` is gone, so `finish_ended` keeps it.
+        let again = sessions.record(sighting("resumed", None), 101).unwrap();
+        sessions.set_focus(&again.session, "back at work").unwrap();
+        sessions
+            .finish_ended("antigravity", "resumed", 100, 101)
+            .unwrap();
+        let kept = sessions.get("antigravity", "resumed", 101).unwrap();
+        assert_eq!(kept.focus.as_deref(), Some("back at work"));
+
+        // Ended again at a newer timestamp: stale `seen_at` leaves the new `.ended` untouched.
+        sessions
+            .mark_ended("antigravity", "resumed", 105, true)
+            .unwrap();
+        sessions
+            .finish_ended("antigravity", "resumed", 100, 105)
+            .unwrap();
+        let pending = sessions.gone(105);
+        assert_eq!(pending.len(), 1);
+        assert_eq!((pending[0].1, pending[0].2), (Some(105), true));
+
+        // Matching `seen_at` removes the ended record.
+        sessions
+            .finish_ended("antigravity", "resumed", 105, 105)
+            .unwrap();
+        assert_eq!(
+            sessions.gone(105),
+            [] as [(crate::Session, Option<u64>, bool); 0]
+        );
+        assert!(sessions.get("antigravity", "resumed", 105).is_none());
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -2,10 +2,11 @@
 //! duplicating, or overwriting messages.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io;
+use std::fs::{self, File, TryLockError};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
+use std::{io, thread};
 
 use crate::{
     MOVED, Mail, Message, READ, REPORTED, UNTOLD, claim_file, entries, file, files, place, write_in,
@@ -68,27 +69,34 @@ fn hand_over_mailbox(
     Ok(renumbered)
 }
 
-/// Locks a directory if it exists, re-opening if it was unlinked and recreated while waiting.
+const LOCK_WAIT: Duration = Duration::from_millis(200);
+const LOCK_PAUSE: Duration = Duration::from_millis(5);
+
+/// Locks a directory if it exists, waiting at most 200 ms so a stopped holder cannot stall hooks.
 pub(crate) fn lock_directory(path: &Path) -> io::Result<Option<File>> {
-    loop {
+    let deadline = Instant::now() + LOCK_WAIT;
+    while Instant::now() < deadline {
         let directory = match File::open(path) {
             Ok(directory) => directory,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(ork_home::at(path, &error)),
         };
-        directory
-            .lock()
-            .map_err(|error| ork_home::at(path, &error))?;
-        let Ok(current) = fs::metadata(path) else {
-            continue;
-        };
-        let locked = directory
-            .metadata()
-            .map_err(|error| ork_home::at(path, &error))?;
-        if (locked.dev(), locked.ino()) == (current.dev(), current.ino()) {
-            return Ok(Some(directory));
+        match directory.try_lock() {
+            Ok(()) if is_file_at(&directory, path) => return Ok(Some(directory)),
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => thread::sleep(LOCK_PAUSE),
+            Err(TryLockError::Error(error)) => return Err(ork_home::at(path, &error)),
         }
     }
+    let busy = io::Error::from(io::ErrorKind::WouldBlock);
+    Err(ork_home::at(path, &busy))
+}
+
+/// False when another file or directory has taken its place.
+fn is_file_at(file: &File, path: &Path) -> bool {
+    let ids = |it: fs::Metadata| (it.dev(), it.ino());
+    let there = fs::metadata(path).ok().map(ids);
+    there.is_some() && file.metadata().ok().map(ids) == there
 }
 
 fn move_one_unread(
@@ -103,7 +111,10 @@ fn move_one_unread(
     };
     if !to_dir.join(READ).join(&name).exists() {
         match link_into(path, to_dir, &name)? {
-            LinkOutcome::Linked if !to_dir.join(READ).join(&name).exists() => {
+            LinkOutcome::Linked
+                if !to_dir.join(READ).join(&name).exists()
+                    || same_inode(path, &to_dir.join(READ).join(&name)) =>
+            {
                 forward_one_untold(untold, (from, &old_id), (to, &old_id))?;
                 let _ = fs::remove_file(path);
                 return Ok(None);
@@ -349,13 +360,13 @@ pub(crate) fn clear_moved(directory: &Path, oldest: u64) {
     let _ = fs::remove_dir(directory);
 }
 
-enum LinkOutcome {
+pub(crate) enum LinkOutcome {
     Linked,
     Taken,
     Gone,
 }
 
-fn link_into(source: &Path, directory: &Path, name: &str) -> io::Result<LinkOutcome> {
+pub(crate) fn link_into(source: &Path, directory: &Path, name: &str) -> io::Result<LinkOutcome> {
     let target = directory.join(name);
     write_in(directory, || match fs::hard_link(source, &target) {
         Ok(()) => Ok(LinkOutcome::Linked),

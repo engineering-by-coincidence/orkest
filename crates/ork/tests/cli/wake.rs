@@ -1,5 +1,6 @@
 //! Waking an idle session with a message: what its harness gets, and what the sender hears.
 
+mod deadlines;
 mod hooks;
 
 use std::fs::{self, File};

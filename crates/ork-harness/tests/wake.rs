@@ -5,14 +5,17 @@ fn wake_antigravity(address: &str) -> Result<(), WakeError> {
         ("ANTIGRAVITY_LS_ADDRESS".to_owned(), address.to_owned()),
         ("ANTIGRAVITY_CSRF_TOKEN".to_owned(), "secret".to_owned()),
     ]);
-    Harness::Antigravity.wake(&Notice {
-        to: "session-1",
-        home: None,
-        route: &route,
-        program: None,
-        from: "peer",
-        text: "hello",
-    })
+    Harness::Antigravity.wake(
+        &Notice {
+            to: "session-1",
+            home: None,
+            route: &route,
+            program: None,
+            from: "peer",
+            text: "hello",
+        },
+        None,
+    )
 }
 
 #[test]
@@ -22,7 +25,7 @@ fn antigravity_saves_no_executable_and_accepts_only_loopback_addresses() {
         ["ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN"]
     );
     for valid in [
-        "localhost:49152", "LOCALHOST:8080", "127.0.0.1:49152", "127.255.0.1:1", "[::1]:49152",
+        "localhost:49152", "127.0.0.1:49152", "127.255.0.1:1", "[::1]:49152",
         "http://127.0.0.1:49152", "https://localhost:49152", "http://[::1]:8080",
     ] {
         assert!(

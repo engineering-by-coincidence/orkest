@@ -57,6 +57,10 @@ pub(crate) enum Error {
         to: String,
         others: Vec<String>,
     },
+    AmbiguousRecipient {
+        to: String,
+        ids: Vec<String>,
+    },
     NoMessage(String),
     Tool(serde_json::Error),
 }
@@ -162,6 +166,13 @@ impl Error {
             Self::Send(error) => write!(formatter, "could not send the message: {error}"),
             Self::Mailbox(error) => write!(formatter, "could not open the mailbox: {error}"),
             Self::NoRecipient { to, others } => no_recipient(formatter, to, others),
+            Self::AmbiguousRecipient { to, ids } => {
+                write!(
+                    formatter,
+                    "several open sessions are called `{to}`; send to an id instead:"
+                )?;
+                ids.iter().try_for_each(|it| write!(formatter, "\n  {it}"))
+            }
             Self::NoMessage(id) => {
                 write!(formatter, "this session has no message with the id `{id}`")
             }

@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use ork_harness::Harness;
+use ork_mail::Taken;
 use ork_sessions::{Session, Sessions};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -129,13 +130,19 @@ impl Server<'_> {
         if self.cancelled().remove(id) {
             return Ok(());
         }
-        let is_error = result.is_err();
-        let text = result.unwrap_or_else(|error| format!("error: {error}"));
+        let (text, taken, is_error) = match result {
+            Ok((text, taken)) => (text, taken, false),
+            Err(error) => (format!("error: {error}"), None, true),
+        };
         let content = json!([{ "type": "text", "text": text }]);
-        answer(id, Ok(json!({ "content": content, "isError": is_error })))
+        answer(id, Ok(json!({ "content": content, "isError": is_error })))?;
+        if !self.cancelled().remove(id) {
+            let _ = taken.map(Taken::commit);
+        }
+        Ok(())
     }
 
-    fn execute(&self, id: &Value, params: Value) -> Result<String, Error> {
+    fn execute(&self, id: &Value, params: Value) -> Result<(String, Option<Taken>), Error> {
         let call: Call = serde_json::from_value(params).map_err(Error::Tool)?;
         let tool = call.tool().map_err(Error::Tool)?;
         let home = home(self.environment)?;
@@ -143,7 +150,7 @@ impl Server<'_> {
         let own = self.caller(&call.added, &sessions)?;
         let access = Access::Tool(&self.environment.program);
         let desk = |own| Desk::new(&home, own, access, self.environment);
-        Ok(match (tool, own) {
+        let text = match (tool, own) {
             (Tool::Status {}, own) => status::look(&home, own, self.environment)?.to_string(),
             (_, None) => {
                 let program = self.environment.program.clone();
@@ -157,14 +164,16 @@ impl Server<'_> {
             }
             (Tool::MailRead { wait }, Some(own)) => {
                 let longest = Duration::from_secs(wait.min(LONGEST_WAIT));
-                let is_wanted =
-                    || self.is_open.load(Ordering::Relaxed) && !self.cancelled().contains(id);
-                desk(own)
-                    .wait(|waited| waited < longest && is_wanted())?
-                    .to_string()
+                let report = desk(own).wait(
+                    || !self.cancelled().contains(id),
+                    |waited| waited < longest && self.is_open.load(Ordering::Relaxed),
+                )?;
+                let text = report.to_string();
+                return Ok((text, report.into_taken()));
             }
             (Tool::MailAck { ids }, Some(own)) => desk(own).acknowledge(&ids)?.to_string(),
-        })
+        };
+        Ok((text, None))
     }
 
     /// The session that calls, if its hooks have reported it.

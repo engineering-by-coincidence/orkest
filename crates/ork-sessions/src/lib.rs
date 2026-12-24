@@ -24,12 +24,13 @@ use serde::{Deserialize, Serialize};
 pub use crate::agents::{Agent, SubAgent, SubAgents};
 pub use crate::focus::{FocusError, caption};
 pub use crate::gone::Gone;
+use crate::gone::{clear_markers, is_open, open, read, remove};
 pub use crate::place::LinkedWorktree;
 use crate::place::Place;
 
 /// Seconds after which a session that nothing was heard of is dropped. Its next event brings it
 /// back. This is for the rare one that only seems open, because another program got its process id.
-const KEPT: u64 = 7 * 24 * 60 * 60;
+pub(crate) const KEPT: u64 = 7 * 24 * 60 * 60;
 
 /// The files of a session, by their extensions.
 pub(crate) const SESSION: &str = "json";
@@ -37,8 +38,10 @@ pub(crate) const FOCUS: &str = "focus";
 pub(crate) const ROUTE: &str = "route";
 pub(crate) const NOTE: &str = "note";
 pub(crate) const CLEAR: &str = "clear";
+pub(crate) const ENDED: &str = "ended";
+pub(crate) const NEXT: &str = "next";
 pub(crate) const UNLABELED: &str = "unlabeled";
-const KINDS: [&str; 6] = [SESSION, FOCUS, ROUTE, NOTE, CLEAR, UNLABELED];
+pub(crate) const KINDS: [&str; 7] = [SESSION, FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED];
 
 /// The root of the worktree around a directory, by its real path. Outside of a repository, the
 /// directory itself.
@@ -184,26 +187,45 @@ impl Sessions {
 
     /// Records what a hook sees, at a time in seconds since 1970.
     pub fn record(&self, seen: Sighting<'_>, now: u64) -> io::Result<Recorded> {
+        self.record_with(seen, now, |_, _| true)
+    }
+
+    /// Records what a hook sees, pruning dead sessions only once `can_forget` confirms their
+    /// unread-mail notices are stored.
+    pub fn record_with(
+        &self,
+        seen: Sighting<'_>,
+        now: u64,
+        mut can_forget: impl FnMut(&Session, Option<u64>) -> bool,
+    ) -> io::Result<Recorded> {
         let path = self.path(seen.harness, seen.id);
         // What a session left behind that was killed says nothing about the one that resumes it.
         let before = read(&path).filter(|before| is_open(&path, before, now));
-        let mut gone = Vec::new();
+        let mut dropped_clear = false;
         let predecessor = if before.is_none() && seen.is_clear {
             self.predecessor(&seen, now)?
         } else {
-            gone = self.drop_cleared_in_process(seen.harness, seen.id, seen.process);
+            dropped_clear = self.mark_cleared_in_process(seen.harness, seen.id, seen.process, now);
             None
         };
-        let prior = before.as_ref().or(predecessor.as_ref());
+        let claimed = (before.is_none() && predecessor.is_none())
+            .then(|| self.claimed_take_over(seen.harness, seen.id, now))
+            .flatten();
+        let inherited = predecessor.as_ref().or(claimed.as_ref());
+        let prior = before.as_ref().or(inherited);
         let is_new = prior.is_none();
         let place = Place::of(&seen.directory);
+        // It keeps its name when it moves to another project, and when it is cleared.
+        let name = match &before {
+            Some(before) => before.name.clone(),
+            None => self.choose_name(&seen, &place.name(), inherited, now)?,
+        };
         let stops = before.as_ref().map_or(0, |before| before.stops);
         let started = before.as_ref().and_then(|before| before.started);
         let has_started = started.is_none() && seen.state == State::Working;
         let (agents, asking) = agents::retained(before.as_ref(), &seen);
         let session = Session {
-            // It keeps its name when it moves to another project, and when it is cleared.
-            name: prior.map_or_else(|| name::of(seen.id, &place.name()), |it| it.name.clone()),
+            name,
             harness: seen.harness.to_owned(),
             id: seen.id.to_owned(),
             home: seen.home,
@@ -236,28 +258,27 @@ impl Sessions {
             // A harness that stops using its lock must not make its sessions look closed.
             lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
         };
-        clear_markers(&path, before.is_none());
         let changed = before.as_ref() != Some(&session);
-        if changed {
-            create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
-            if before.is_none() {
-                gone.extend(self.prune(now));
-            }
-            replace(&path, &serde_json::to_vec(&session)?)?;
-        }
-        let replaced = match predecessor {
-            Some(old) => {
-                self.finish_take_over(&old, &session)?;
-                gone.retain(|it| it.session.key() != old.key());
-                Some(old)
-            }
-            None => None,
+        self.write_recorded(
+            &path,
+            &session,
+            predecessor.as_ref(),
+            before.is_none(),
+            changed,
+        )?;
+        let mut gone = if (changed && before.is_none()) || dropped_clear {
+            self.prune(now, &mut can_forget)
+        } else {
+            Vec::new()
         };
+        if let Some(old) = &predecessor {
+            gone.retain(|it| it.session.key() != old.key());
+        }
         Ok(Recorded {
             session,
             is_new,
             has_started,
-            replaced,
+            replaced: predecessor,
             changed,
             gone,
         })
@@ -385,6 +406,27 @@ impl Sessions {
         let path = self.directory.join(key(harness, id));
         path.with_extension(SESSION)
     }
+
+    fn write_recorded(
+        &self,
+        path: &Path,
+        session: &Session,
+        predecessor: Option<&Session>,
+        reset_markers: bool,
+        changed: bool,
+    ) -> io::Result<()> {
+        clear_markers(path, reset_markers);
+        if changed || predecessor.is_some() {
+            create_private(&self.directory).map_err(|error| at(&self.directory, &error))?;
+        }
+        if let Some(old) = predecessor {
+            self.begin_take_over(old, session)?;
+        }
+        if changed {
+            replace(path, &serde_json::to_vec(session)?)?;
+        }
+        Ok(())
+    }
 }
 
 /// What the files about a session are called. An id can hold anything, and its hash is always good
@@ -452,41 +494,5 @@ impl Session {
     /// while there is nothing else to do.
     pub fn is_asking(&self) -> bool {
         self.asking.contains_key(&self.id) || (self.state == State::Idle && !self.asking.is_empty())
-    }
-}
-
-pub(crate) fn is_open(path: &Path, session: &Session, now: u64) -> bool {
-    // A lock that is held says nothing when the process has ended. The session was opened again then.
-    let is_locked = session.lock.as_deref().and_then(life::is_locked);
-    now.saturating_sub(session.since) < KEPT
-        && clear::is_fresh(path, now)
-        && life::exists(session.process)
-        && is_locked != Some(false)
-}
-
-/// What the hooks of a session have written, whether it is still open or not.
-pub(crate) fn read(path: &Path) -> Option<Session> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
-}
-
-/// An open session, with what its agent says.
-fn open(path: &Path, now: u64) -> Option<Session> {
-    let session = read(path).filter(|session| is_open(path, session, now))?;
-    let focus = fs::read_to_string(path.with_extension(FOCUS)).ok();
-    Some(Session { focus, ..session })
-}
-
-/// Removes a file that may be gone already.
-pub(crate) fn remove(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(path, &error)),
-        _ => Ok(()),
-    }
-}
-
-fn clear_markers(path: &Path, reset_unlabeled: bool) {
-    let _ = remove(&path.with_extension(CLEAR));
-    if reset_unlabeled {
-        let _ = remove(&path.with_extension(UNLABELED));
     }
 }
