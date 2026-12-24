@@ -1,7 +1,8 @@
 # orkest
 
 `ork` coordinates coding agents from several vendors on one codebase. This repository is a
-ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, Codex and Antigravity:
+ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, Codex, Antigravity
+and OpenCode:
 
 - **The gate.** `ork gate -- <command>` runs heavy commands such as full test suites and builds one at
   a time across the machine. A hook refuses one that an agent starts outside the gate: a whole run of
@@ -12,8 +13,8 @@ ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, 
   worktree, whether they work, wait or ask their user something, how many sub-agents work for them, and
   what they are doing. Hooks report all but the last, which an agent sets with `ork focus '...'`. A
   session that starts in a worktree where others are open is told so. It keeps its name after `/clear`
-  in Claude Code and Codex, while Antigravity opens a new session; in Claude Code the name is also the
-  title of the session.
+  in Claude Code, Codex and OpenCode (there after `/new` too), while Antigravity opens a new session;
+  in Claude Code the name is also the title of the session.
 - **Mail.** `ork mail send <name> '...'` (or `--to <id>`) sends a message to another session, whatever
   its harness, and `ork mail send project '...'` to every other one in the project. A host application
   outside of any session can send one to a session too, on behalf of the user. Hooks hand it over while
@@ -38,9 +39,10 @@ ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, 
 `--help` after any command lists its options, `--json` prints a report as JSON, and a `-` at the end of a
 text reads the rest from standard input.
 
-Agents also get presence and mail as tools of an MCP server, `ork`. These work where a sandbox stops the
-commands. Hooks and the server tell each session what `ork` is for at its first prompt — and after
-compaction in Claude Code and Codex, while Antigravity has no such event — so nothing has to be added to
+Agents in Claude Code, Codex and Antigravity also get presence and mail as tools of an MCP server,
+`ork`. These work where a sandbox stops the commands; OpenCode has no sandbox and uses the commands.
+Hooks and the server tell each session what `ork` is for at its first prompt — and after compaction in
+Claude Code, Codex and OpenCode, while Antigravity has no such event — so nothing has to be added to
 project instruction files.
 
 - **Herdr plugin.** [adapters/herdr](adapters/herdr/README.md) installs the `ork` panel, pane header,
@@ -63,9 +65,10 @@ Herdr Desktop plugin when `~/.config/herdr-app` is present, and installs the des
 `--desktop` is passed or one was already installed. To remove `ork`, run `ork setup --remove`, pass
 `--remove` to any installed adapter's `install.sh`, and delete `~/.local/bin/ork`.
 
-`ork setup` covers `~/.claude` and every `~/.claude-*` that Claude Code has used, `~/.codex` and
-`~/.gemini/config`. When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a home elsewhere, each of them
-covers that one as well.
+`ork setup` covers `~/.claude` and every `~/.claude-*` that Claude Code has used, `~/.codex`,
+`~/.gemini/config` and `~/.config/opencode` (`$XDG_CONFIG_HOME/opencode` or `$OPENCODE_CONFIG_DIR`).
+When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a home elsewhere, each of them covers that one as
+well.
 
 Four things are yours to do, because they are decisions about trust:
 
@@ -99,9 +102,9 @@ name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWri
 ## Files for a worktree
 
 A registered linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart`
-in Claude Code, or at the first prompt in Codex and Antigravity — and before `ork run` starts a worker
-there, `ork` copies from the main worktree every regular file that Git leaves untracked and ignores in
-both worktrees and that is either:
+in Claude Code and OpenCode, or at the first prompt in Codex and Antigravity — and before `ork run`
+starts a worker there, `ork` copies from the main worktree every regular file that Git leaves untracked
+and ignores in both worktrees and that is either:
 
 - in the root of the main worktree with a name that begins with `.env`; or
 - matched by `.worktreeinclude` in the root of the main worktree (`.gitignore` syntax, with `!` for

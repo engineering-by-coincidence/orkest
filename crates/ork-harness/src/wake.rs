@@ -18,8 +18,9 @@ use crate::process::{CallError, run_with};
 /// How long a session may take to accept a text on its socket.
 const PATIENCE: Duration = Duration::from_secs(3);
 
-/// Where Claude Code takes texts for a session.
+/// Where Claude Code and `OpenCode` take texts for a session.
 const SOCKET: &str = "CLAUDE_CODE_MESSAGING_SOCKET";
+const OPENCODE_SOCKET: &str = "ORK_OPENCODE_SOCKET";
 
 /// What leads `agy` to the local server of an open Antigravity session.
 const SERVER: &str = "ANTIGRAVITY_LS_ADDRESS";
@@ -78,6 +79,7 @@ impl Harness {
             Self::ClaudeCode => &[SOCKET],
             Self::Codex => &[],
             Self::Antigravity => &[SERVER, TOKEN],
+            Self::OpenCode => &[OPENCODE_SOCKET],
         }
     }
 
@@ -88,8 +90,13 @@ impl Harness {
         let deadline = deadline.map_or(cap, |it| it.min(cap));
         let no_route = || WakeError::NoRoute(self);
         let mut command = match self {
-            Self::ClaudeCode => {
-                let socket = notice.route.get(SOCKET).ok_or_else(no_route)?;
+            Self::ClaudeCode | Self::OpenCode => {
+                let key = if self == Self::ClaudeCode {
+                    SOCKET
+                } else {
+                    OPENCODE_SOCKET
+                };
+                let socket = notice.route.get(key).ok_or_else(no_route)?;
                 return post(Path::new(socket), notice, deadline).map_err(socket_error);
             }
             Self::Codex => {
@@ -164,7 +171,7 @@ impl fmt::Display for WakeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoHarness => formatter.write_str("this version does not know its harness"),
-            Self::NoRoute(Harness::ClaudeCode) => {
+            Self::NoRoute(Harness::ClaudeCode | Harness::OpenCode) => {
                 formatter.write_str("its hooks have not said where it takes messages")
             }
             Self::NoRoute(Harness::Codex) => formatter.write_str("its harness needs no route"),

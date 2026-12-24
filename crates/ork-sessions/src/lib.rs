@@ -378,8 +378,10 @@ impl Sessions {
     /// have not reported it, or the outer one was resumed since, this is the outer one.
     pub fn innermost(&self, ids: &[(&str, &str)], now: u64) -> Option<Session> {
         let paths = ids.iter().map(|(harness, id)| self.path(harness, id));
-        let sessions = paths.filter_map(|path| open(&path, now));
-        sessions.max_by_key(|session| session.started)
+        paths
+            .filter_map(|path| open(&path, now))
+            .max_by_key(|session| session.started)
+            .or_else(|| self.by_sub_agent(ids, now))
     }
 
     /// The open session of a harness that runs in this process, or the last one that began to work there.

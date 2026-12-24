@@ -57,7 +57,13 @@ pub(crate) fn run(task: Task, environment: &Environment) -> Result<Report, Error
     };
     let parts: Vec<_> = installations
         .iter()
-        .flat_map(|installation| Part::ALL.map(|part| handle(task, installation, part, programs)))
+        .flat_map(|installation| {
+            installation
+                .harness
+                .parts()
+                .iter()
+                .map(|&part| handle(task, installation, part, programs))
+        })
         .collect();
     let is_good = parts.iter().all(|row| match task {
         Task::Check => row.state == Some(State::Installed) && row.problem.is_none(),
@@ -95,6 +101,7 @@ fn explain(obstacle: Obstacle) -> &'static str {
         Obstacle::Off => "but switched off there, so it does nothing",
         Obstacle::Unknown => "Codex could not be asked whether it runs them",
         Obstacle::ForeignServer => "another server uses the name `ork` and was left alone",
+        Obstacle::ForeignPlugin => "another plugin uses the name `ork` and was left alone",
     }
 }
 

@@ -49,6 +49,10 @@ pub struct SessionEvent {
     /// Not every event names it.
     pub model: Option<String>,
     pub effort: Effort,
+    /// False for an event from a shared server rather than the session's window.
+    pub from_window: bool,
+    /// Whether a first prompt from a shared server may wait briefly for its window.
+    pub wait_for_window: bool,
 }
 
 /// What an event says about the effort of its session.
@@ -110,7 +114,7 @@ impl Harness {
     /// The events that ork has to be called for.
     pub(crate) fn events(self) -> &'static [&'static str] {
         match self {
-            Self::ClaudeCode => &[
+            Self::ClaudeCode | Self::OpenCode => &[
                 BEFORE_TOOL, PERMISSION, AFTER_TOOL, "PostToolUseFailure", "SubagentStart",
                 "SubagentStop", START, PROMPT, STOP, "StopFailure", "Interrupt", "SessionEnd",
             ],
@@ -132,7 +136,7 @@ impl Harness {
     /// The tool that runs shell commands.
     fn shell_tool(self) -> &'static str {
         match self {
-            Self::ClaudeCode | Self::Codex => "Bash",
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => "Bash",
             Self::Antigravity => "run_command",
         }
     }
@@ -140,7 +144,7 @@ impl Harness {
     /// The tool that asks the user something, if no other event says so.
     fn question_tool(self) -> Option<&'static str> {
         match self {
-            Self::ClaudeCode => None,
+            Self::ClaudeCode | Self::OpenCode => None,
             Self::Codex => Some("request_user_input"),
             Self::Antigravity => Some("ask_question"),
         }
@@ -157,7 +161,9 @@ impl Harness {
     /// The shell command that is about to run.
     fn command(self, event: &Value) -> Option<Command> {
         let (name, command) = match self {
-            Self::ClaudeCode | Self::Codex => ("/hook_event_name", "/tool_input/command"),
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => {
+                ("/hook_event_name", "/tool_input/command")
+            }
             Self::Antigravity => ("/hookEventName", "/toolCall/args/CommandLine"),
         };
         let event_name = text(event, name)?;
@@ -166,7 +172,7 @@ impl Harness {
         let id = self.session_id(event);
         let sub_agent = id.and_then(|id| self.sub_agent(id, event));
         let reader = match self {
-            Self::ClaudeCode | Self::Codex => id.filter(|_| sub_agent.is_none()),
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => id.filter(|_| sub_agent.is_none()),
             Self::Antigravity => None,
         };
         Some(Command {
@@ -179,7 +185,7 @@ impl Harness {
     /// What the event says about its session.
     fn session(self, event: &Value) -> Option<SessionEvent> {
         let name = match self {
-            Self::ClaudeCode | Self::Codex => "/hook_event_name",
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => "/hook_event_name",
             Self::Antigravity => "/hookEventName",
         };
         let event_name = text(event, name)?;
@@ -191,7 +197,7 @@ impl Harness {
         let id = self.session_id(event)?;
         let sub_agent = self.sub_agent(id, event);
         let model = match self {
-            Self::ClaudeCode | Self::Codex => "/model",
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => "/model",
             Self::Antigravity => "/modelName",
         };
         let is_own = sub_agent.is_none();
@@ -209,13 +215,15 @@ impl Harness {
             } else {
                 Effort::Unchanged
             },
+            from_window: self != Self::OpenCode || text(event, "/side") == Some("window"),
+            wait_for_window: event.get("wait_for_window") != Some(&json!(false)),
         })
     }
 
     /// The id of the session that the event belongs to.
     fn session_id(self, event: &Value) -> Option<&str> {
         match self {
-            Self::ClaudeCode | Self::Codex => non_empty(event, "/session_id"),
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => non_empty(event, "/session_id"),
             Self::Antigravity => non_empty(event, "/rootConversationId")
                 .or_else(|| non_empty(event, "/conversationId")),
         }
@@ -224,7 +232,7 @@ impl Harness {
     /// The sub-agent that sends the event, if it is one.
     fn sub_agent<'a>(self, session_id: &str, event: &'a Value) -> Option<&'a str> {
         let agent = match self {
-            Self::ClaudeCode | Self::Codex => non_empty(event, "/agent_id"),
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => non_empty(event, "/agent_id"),
             Self::Antigravity => non_empty(event, "/conversationId"),
         };
         agent.filter(|agent| *agent != session_id)
@@ -232,7 +240,9 @@ impl Harness {
 
     fn agent_kind(self, event: &Value) -> Option<String> {
         match self {
-            Self::ClaudeCode | Self::Codex => non_empty(event, "/agent_type").map(str::to_owned),
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => {
+                non_empty(event, "/agent_type").map(str::to_owned)
+            }
             Self::Antigravity => None,
         }
     }
@@ -241,6 +251,13 @@ impl Harness {
         match self {
             Self::ClaudeCode => non_empty(event, "/effort/level")
                 .map_or(Effort::Unchanged, |level| Effort::Named(level.to_owned())),
+            Self::OpenCode => {
+                match non_empty(event, "/effort/level").or_else(|| non_empty(event, "/effort")) {
+                    Some("default") => Effort::Default,
+                    Some(level) => Effort::Named(level.to_owned()),
+                    None => Effort::Unchanged,
+                }
+            }
             Self::Codex if event_name == PROMPT => non_empty(event, "/transcript_path")
                 .and_then(codex_effort)
                 .unwrap_or(Effort::Unchanged),
@@ -253,7 +270,7 @@ impl Harness {
         text(
             event,
             match self {
-                Self::ClaudeCode | Self::Codex => "/tool_name",
+                Self::ClaudeCode | Self::Codex | Self::OpenCode => "/tool_name",
                 Self::Antigravity => "/toolCall/name",
             },
         )
@@ -262,9 +279,8 @@ impl Harness {
     fn phase(self, name: &str, event: &Value) -> Option<Phase> {
         let is_clear = |field| text(event, field) == Some("clear");
         match (self, name) {
-            // Claude Code and Codex send this when they have compacted the conversation in the middle
-            // of a session.
-            (Self::ClaudeCode | Self::Codex, START)
+            // Claude Code, Codex and OpenCode send this when they have compacted the conversation.
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, START)
                 if text(event, "/source") == Some("compact") =>
             {
                 Some(Phase::Compacted)
@@ -276,14 +292,13 @@ impl Harness {
                     needs_title,
                 })
             }
-            (Self::Codex, START) => Some(Phase::Opened {
+            (Self::Codex | Self::OpenCode, START) => Some(Phase::Opened {
                 is_clear: is_clear("/source"),
                 needs_title: false,
             }),
-            (Self::ClaudeCode | Self::Codex, PROMPT) | (Self::Antigravity, "PreInvocation") => {
-                Some(Phase::Prompt)
-            }
-            (Self::ClaudeCode | Self::Codex, PERMISSION) => Some(Phase::Question),
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, PROMPT)
+            | (Self::Antigravity, "PreInvocation") => Some(Phase::Prompt),
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, PERMISSION) => Some(Phase::Question),
             (_, BEFORE_TOOL) => {
                 if self
                     .question_tool()
@@ -294,18 +309,30 @@ impl Harness {
                 let id = self.session_id(event)?;
                 self.sub_agent(id, event).map(|_| Phase::Step)
             }
-            (Self::ClaudeCode | Self::Codex, AFTER_TOOL)
-            | (Self::ClaudeCode, "PostToolUseFailure") => Some(Phase::Step),
-            (Self::ClaudeCode | Self::Codex, "SubagentStart") => Some(Phase::SubagentStart),
-            (Self::ClaudeCode | Self::Codex, "SubagentStop") => Some(Phase::SubagentStop),
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, AFTER_TOOL)
+            | (Self::ClaudeCode | Self::OpenCode, "PostToolUseFailure") => Some(Phase::Step),
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, "SubagentStart") => {
+                Some(Phase::SubagentStart)
+            }
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, "SubagentStop") => {
+                Some(Phase::SubagentStop)
+            }
             (Self::Antigravity, STOP) => Some(end_of_turn(event)),
             (Self::ClaudeCode, STOP) => Some(Phase::Stop {
                 sub_agents: Some(running_sub_agents(event)),
             }),
+            (Self::OpenCode, STOP) => Some(Phase::Stop {
+                sub_agents: event
+                    .get("background_tasks")
+                    .is_some()
+                    .then(|| running_sub_agents(event)),
+            }),
             (Self::Codex, STOP) => Some(Phase::Stop { sub_agents: None }),
-            (Self::ClaudeCode, "StopFailure") => Some(Phase::Failed),
-            (Self::ClaudeCode | Self::Codex, "Interrupt") => Some(Phase::Interrupted),
-            (Self::ClaudeCode, "SessionEnd") => Some(Phase::Ended {
+            (Self::ClaudeCode | Self::OpenCode, "StopFailure") => Some(Phase::Failed),
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, "Interrupt") => {
+                Some(Phase::Interrupted)
+            }
+            (Self::ClaudeCode | Self::OpenCode, "SessionEnd") => Some(Phase::Ended {
                 is_clear: is_clear("/reason"),
             }),
             (Self::Codex, "SessionEnd") => Some(Phase::Ended { is_clear: false }),
@@ -316,7 +343,7 @@ impl Harness {
     /// The answer that keeps the command from running and tells the agent why.
     pub fn refusal(self, reason: &str) -> Value {
         match self {
-            Self::ClaudeCode | Self::Codex => json!({
+            Self::ClaudeCode | Self::Codex | Self::OpenCode => json!({
                 "hookSpecificOutput": {
                     "hookEventName": BEFORE_TOOL,
                     "permissionDecision": "deny",
@@ -354,7 +381,7 @@ impl Harness {
             (Self::Antigravity, _, Some(text)) => json!({
                 "injectSteps": [{ "systemMessage": { "systemMessage": text } }],
             }),
-            (Self::ClaudeCode | Self::Codex, _, _) => {
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, _, _) => {
                 let mut output = serde_json::Map::new();
                 output.insert("hookEventName".to_owned(), json!(event));
                 if let Some(text) = text {

@@ -184,8 +184,8 @@ secrets). Unless `OPENCODE_DISABLE_CLAUDE_CODE=1` is set, OpenCode also reads `~
 
 ## What follows for ork
 
-- **Setup** writes one folder, `~/.config/opencode/plugins/ork`, with both sides, and
-  `mcp.servers.ork` in `opencode.json` or `opencode.jsonc`. There is no trust step.
+- **Setup** writes one folder, `~/.config/opencode/plugins/ork`, with both sides, and no settings
+  file. There is no trust step. An agent calls `ork` in its shell, so it gets no MCP server.
 - **Presence comes from the window.** Its plugin reports its pid, the session on screen, each change
   of it, and the end. A window killed with `kill -9` is found by its pid. A session is open while a
   window shows it. Before the first prompt a window has no session, so it is not listed.
@@ -193,7 +193,7 @@ secrets). Unless `OPENCODE_DISABLE_CLAUDE_CODE=1` is set, OpenCode also reads `~
   has a `parentID` in what `ctx.session.get({ sessionID })` returns on the server.
 - **The refusal** is `throw new Error(reason)` in `tool.execute.before` for `tool === "shell"`,
   which covers Code Mode as well.
-- **What the agent is told** goes to `ev.system` in `context` and `compaction`.
+- **What the agent is told** goes into the conversation with `ctx.session.synthetic`.
 - **Waking** is a `synthetic` message from the plugin in the window, so it needs no password and
   never starts a turn that nobody sees.
 - **A hook has no timeout,** so the plugin gives every call of `ork` one of its own and catches what

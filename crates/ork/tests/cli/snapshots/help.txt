@@ -75,7 +75,7 @@ Answer a harness hook. Harnesses call this; people do not
 Usage: ork hook [OPTIONS] <HARNESS>
 
 Arguments:
-  <HARNESS>  The harness that calls: claude-code, codex or antigravity
+  <HARNESS>  The harness that calls: claude-code, codex, antigravity or opencode
 
 Options:
       --json     Print the report as JSON, if the command has one

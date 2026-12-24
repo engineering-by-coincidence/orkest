@@ -102,6 +102,10 @@ fn in_file(path: &Path, problem: Problem) -> FileError {
     }
 }
 
+pub(crate) fn access_error(path: &Path, error: io::Error) -> FileError {
+    in_file(path, Problem::Access(error))
+}
+
 /// The text of a file. One that does not exist has none.
 pub(crate) fn read(path: &Path) -> io::Result<String> {
     match fs::read_to_string(path) {

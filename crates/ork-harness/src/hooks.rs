@@ -78,7 +78,7 @@ pub(crate) fn is_off(harness: Harness, text: &str) -> bool {
     let root: Value = serde_json::from_str(text).unwrap_or_default();
     match harness {
         Harness::ClaudeCode => root.get("disableAllHooks") == Some(&json!(true)),
-        Harness::Codex => false,
+        Harness::Codex | Harness::OpenCode => false,
         Harness::Antigravity => root.pointer("/ork/enabled") == Some(&json!(false)),
     }
 }
@@ -93,7 +93,7 @@ fn edit(
 ) -> Result<String> {
     // Antigravity has named groups of hooks, one level above the events. One of them is ours.
     let holder = match harness {
-        Harness::ClaudeCode | Harness::Codex => HOOKS,
+        Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => HOOKS,
         Harness::Antigravity => "ork",
     };
     let layout = Layout::of(text);

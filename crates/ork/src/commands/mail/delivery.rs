@@ -222,7 +222,7 @@ pub(super) fn tell(
 ) -> Result<(), WakeError> {
     let harness = Harness::from_name(&session.harness).ok_or(WakeError::NoHarness)?;
     let program = match harness {
-        Harness::ClaudeCode => None,
+        Harness::ClaudeCode | Harness::OpenCode => None,
         Harness::Codex | Harness::Antigravity => environment.find(harness.worker().program()),
     };
     harness.wake(
