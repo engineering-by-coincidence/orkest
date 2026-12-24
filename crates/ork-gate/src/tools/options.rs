@@ -164,6 +164,26 @@ pub(crate) fn runner_numeric_options(name: &str) -> &'static [&'static str] {
     }
 }
 
+/// Options of a package manager that are followed by a value. For each of them `-p` and `-w` mean
+/// something else, which often takes none.
+pub(crate) fn package_options(manager: &str) -> &'static [&'static str] {
+    match manager {
+        "npm" => &[
+            "--loglevel", "--package", "--prefix", "--registry", "--workspace", "-C", "-w",
+        ],
+        "npx" => &[
+            "--loglevel", "--package", "--prefix", "--registry", "--workspace", "-C", "-p", "-w",
+        ],
+        "pnpm" | "pnpx" => &[
+            "--dir", "--filter", "--loglevel", "--package", "--registry",
+            "--workspace-concurrency", "-C", "-F",
+        ],
+        "bun" => &["--cwd", "--filter", "--registry", "-F"],
+        "bunx" => &["--package", "-p"],
+        _ => &["--cwd", "--package", "--registry", "-p"],
+    }
+}
+
 /// Options before the subcommand of `deno`, `go` or `swift` that take a separate value.
 pub(crate) fn subcommand_options(name: &str) -> &'static [&'static str] {
     match name {

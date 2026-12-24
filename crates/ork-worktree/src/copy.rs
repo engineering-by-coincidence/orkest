@@ -56,7 +56,7 @@ pub(crate) fn source_size(main: &Path, relative: &str) -> io::Result<Option<u64>
 }
 
 /// True when nothing exists at `relative` in `worktree` yet, and no directory on the way there is a
-/// file or a link that leads outside `worktree`.
+/// file or a link.
 pub(crate) fn destination_needed(worktree: &Path, relative: &str) -> io::Result<bool> {
     let mut current = worktree.to_path_buf();
     let mut parts = Path::new(relative).components().peekable();
@@ -70,7 +70,7 @@ pub(crate) fn destination_needed(worktree: &Path, relative: &str) -> io::Result<
         if is_last {
             return Ok(false);
         }
-        if !stays_in_worktree(worktree, &current, &metadata) {
+        if !metadata.file_type().is_dir() {
             return Ok(false);
         }
     }
@@ -113,7 +113,7 @@ pub(crate) fn copy_into_dir(
     let written = write_bounded(source, &mut temp_file, max_bytes);
     drop(temp_file);
     let outcome = match written {
-        Ok(Some(bytes)) if same_in_worktree(targets.worktree, parent_path, parent_dir)? => {
+        Ok(Some(bytes)) if is_still_at(parent_path, parent_dir)? => {
             place_in_dir(&temp_path, parent_dir, file_name, bytes)
         }
         Ok(Some(_)) => Ok(CopyOutcome::Skipped),
@@ -144,8 +144,8 @@ fn open_regular_source(main: &Path, relative: &str) -> io::Result<Option<File>> 
     Ok((opened.file_type().is_file() && same_inode).then_some(file))
 }
 
-/// Opens the directory for a file in the worktree and creates what is missing of it. Nothing if it is
-/// outside. Checked here and once more right before the staged file is put in place.
+/// Opens the directory for a file in the worktree and creates what is missing of it. Nothing if
+/// there is a link on the way. Checked here and once more right before the staged file is put in place.
 pub(crate) fn ensure_parent(
     worktree: &Path,
     relative: &str,
@@ -159,7 +159,7 @@ pub(crate) fn ensure_parent(
     for part in parent.into_iter().flat_map(Path::components) {
         current.push(part);
         match fs::symlink_metadata(&current) {
-            Ok(metadata) if stays_in_worktree(worktree, &current, &metadata) => {}
+            Ok(metadata) if metadata.file_type().is_dir() => {}
             Ok(_) => return Ok(None),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 match DirBuilder::new().mode(0o700).create(&current) {
@@ -176,7 +176,7 @@ pub(crate) fn ensure_parent(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
-    if !same_in_worktree(worktree, &current, &directory)? {
+    if !is_still_at(&current, &directory)? {
         return Ok(None);
     }
     if directory.metadata()?.dev() != stage_dev {
@@ -185,21 +185,12 @@ pub(crate) fn ensure_parent(
     Ok(Some((directory, current)))
 }
 
-fn same_in_worktree(worktree: &Path, path: &Path, directory: &File) -> io::Result<bool> {
+/// True if a path without a link on the way still leads to the open directory.
+fn is_still_at(path: &Path, directory: &File) -> io::Result<bool> {
     let opened = directory.metadata()?;
-    let there = fs::canonicalize(path)
-        .and_then(|real| Ok((real.starts_with(worktree), fs::metadata(real)?)));
-    let same = |(inside, m): (bool, fs::Metadata)| {
-        inside && (opened.dev(), opened.ino()) == (m.dev(), m.ino())
-    };
-    Ok(opened.is_dir() && there.is_ok_and(same))
-}
-
-fn stays_in_worktree(worktree: &Path, directory: &Path, metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_dir()
-        || (metadata.file_type().is_symlink()
-            && fs::canonicalize(directory)
-                .is_ok_and(|real| real.is_dir() && real.starts_with(worktree)))
+    let is_same = |it: fs::Metadata| (it.dev(), it.ino()) == (opened.dev(), opened.ino());
+    let has_no_link = fs::canonicalize(path).is_ok_and(|real| real == path);
+    Ok(opened.is_dir() && has_no_link && fs::metadata(path).is_ok_and(is_same))
 }
 
 fn create_temp(stage_dir: &Path) -> io::Result<(File, PathBuf)> {
