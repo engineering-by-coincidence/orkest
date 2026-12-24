@@ -5,13 +5,37 @@
 
 /// Options that only ask for information, or clean up.
 pub(crate) const INFORMATION: &[&str] = &[
-    "--clearCache", "--co", "--collect-only", "--fixtures", "--help", "--init", "--list",
-    "--listTests", "--markers", "--print-config", "--showConfig", "--version", "-V", "-h",
+    "--clearCache", "--co", "--collect-only", "--fixtures", "--help", "--list", "--listTests",
+    "--markers", "--print-config", "--showConfig", "--version", "-V", "-h",
 ];
 /// Options that narrow a test run to what changed, what failed or a pattern.
 pub(crate) const NARROWING: &[&str] = &[
     "--changed", "--changedSince", "--findRelatedTests", "--last-failed", "--lastCommit", "--lf",
     "--only-changed", "--onlyChanged", "--onlyFailures", "--testPathPattern", "--testPathPatterns",
+];
+
+/// Long flags that make a tool keep running, open an interface or wait for a debugger.
+pub(crate) const ENDLESS_FLAGS: &[&str] = &[
+    "--api", "--continuous", "--debug-jvm", "--hot", "--inspect-brk", "--inspect-wait",
+    "--looponfail", "--lsp", "--mcp", "--no-exit", "--pdb", "--standalone", "--ui", "--ui-host",
+    "--ui-port", "--watch", "--watch-all", "--watch-hmr", "--watch-path", "--watchAll",
+];
+/// Those with which a build or a test does more than that.
+pub(crate) const MORE_FLAGS: &[&str] = &[
+    "--deploy", "--init", "--install", "--publish", "--push", "--upload",
+];
+/// Tools where `-w` waits for changes, even with a target behind it.
+pub(crate) const WATCH_W: &[&str] = &[
+    "mocha", "nx", "pyright", "rollup", "ruff", "storybook", "tsc", "tsup", "vite", "vitest",
+    "vue-tsc", "webpack",
+];
+pub(crate) const WEBPACK_VALUES: &[&str] = &[
+    "--config", "--config-name", "--env", "--mode", "--name", "--node-env", "--output-path",
+    "--stats", "--target", "-c", "-d", "-o",
+];
+pub(crate) const WEBPACK_NON_BUILD: &[&str] = &[
+    "c", "create", "init", "l", "loader", "n", "new", "p", "plugin", "s", "serve", "server", "w",
+    "watch",
 ];
 
 /// For the test runners of JavaScript. A package script may be any of them.
@@ -128,14 +152,6 @@ pub(crate) fn runner_options(name: &str) -> &'static [&'static str] {
             "--log-file", "--projects", "--resume-from", "--settings", "--threads", "--toolchains",
             "-P", "-T", "-f", "-gs", "-gt", "-l", "-pl", "-rf", "-s", "-t",
         ],
-        "just" => &[
-            "--color", "--dotenv-filename", "--dotenv-path", "--justfile", "--working-directory",
-            "-d", "-f",
-        ],
-        "task" => &[
-            "--concurrency", "--dir", "--interval", "--output", "--taskfile", "-C", "-d", "-o",
-            "-t",
-        ],
         "nx" => &[
             "--configuration", "--exclude", "--output-style", "--projects", "--runner", "--target",
             "--targets", "-c", "-p", "-t",
@@ -146,11 +162,6 @@ pub(crate) fn runner_options(name: &str) -> &'static [&'static str] {
         ],
         "lerna" => &[
             "--concurrency", "--ignore", "--loglevel", "--max-buffer", "--npm-client", "--scope",
-        ],
-        "xcodebuild" => &[
-            "-arch", "-configuration", "-derivedDataPath", "-destination", "-destination-timeout",
-            "-jobs", "-project", "-resultBundlePath", "-scheme", "-sdk", "-target", "-toolchain",
-            "-workspace", "-xcconfig", "-xctestrun",
         ],
         _ => &[],
     }
@@ -181,15 +192,5 @@ pub(crate) fn package_options(manager: &str) -> &'static [&'static str] {
         "bun" => &["--cwd", "--filter", "--registry", "-F"],
         "bunx" => &["--package", "-p"],
         _ => &["--cwd", "--package", "--registry", "-p"],
-    }
-}
-
-/// Options before the subcommand of `deno`, `go` or `swift` that take a separate value.
-pub(crate) fn subcommand_options(name: &str) -> &'static [&'static str] {
-    match name {
-        "deno" => &["--config", "--log-level", "-L", "-c"],
-        "go" => &["-C"],
-        "swift" => &["--build-path", "--package-path", "--scratch-path"],
-        _ => &[],
     }
 }
