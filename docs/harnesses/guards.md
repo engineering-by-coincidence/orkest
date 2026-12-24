@@ -77,7 +77,7 @@ The account is spending bought credits when:
   Whenever the reading is already older than an hour at the start — or turns an hour old during the
   run — the log is required from that moment on: without one at the start the run is refused, and
   during the run it is stopped after two minutes without a readable rollout file or ten minutes
-  without a `rate_limits` line.
+  without a first `rate_limits` line.
 - While Codex works, `ork` checks the new complete lines of the session's latest rollout file every
   two seconds, and checks the log once more after the child exits so short runs report spending too.
 - Each file carries its own read offset: on a resumed session (`--after`), lines already in the

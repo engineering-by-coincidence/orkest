@@ -243,10 +243,11 @@ impl Run {
     }
 
     fn note(&mut self, line: &str, stream: &mut Stream, pending_taken: &mut bool) {
-        if std::mem::take(pending_taken) {
-            let _ = fs::remove_file(self.directory.join(TAKEN));
-        }
         for it in stream.read(line) {
+            // A CLI can also say hello, fail and end. Then the text was not taken.
+            if !matches!(it, News::Failed(_)) && std::mem::take(pending_taken) {
+                let _ = fs::remove_file(self.directory.join(TAKEN));
+            }
             self.log(&match it {
                 News::Thought(text) => format!("thinking: {}", text.trim()),
                 News::Said(text) => text.trim().to_owned(),

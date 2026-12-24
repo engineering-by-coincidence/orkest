@@ -22,7 +22,7 @@ const HANDOVER_WAIT: Duration = Duration::from_secs(12);
 /// How a steering request left the run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Steered {
-    /// The worker was interrupted and its resumed CLI has written its first line of output.
+    /// The worker was interrupted and its resumed CLI has begun to work on the text.
     Arrived,
     /// The supervisor claimed the text and is still interrupting the worker to hand it over.
     Interrupting,
