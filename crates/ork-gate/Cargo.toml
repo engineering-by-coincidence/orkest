@@ -4,6 +4,7 @@ description = "Lets one heavy command run at a time across the machine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

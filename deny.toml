@@ -11,10 +11,6 @@ yanked = "deny"
 allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
 confidence-threshold = 0.9
 
-[licenses.private]
-# The workspace's own crates are unpublished and declare no licence.
-ignore = true
-
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
