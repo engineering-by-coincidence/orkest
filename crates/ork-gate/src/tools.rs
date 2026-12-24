@@ -9,8 +9,8 @@ use crate::kind::{Kind, after_options};
 pub(crate) use options::package_options;
 use options::{
     CARGO_PARTS, CARGO_TEST_VALUES, CARGO_VALUES, ENDLESS_FLAGS, ESLINT_VALUES, INFORMATION,
-    MOCHA_VALUES, NARROWING, PYTEST_VALUES, TEST_VALUES, TSC_VALUES, WATCH_W, WEBPACK_NON_BUILD,
-    WEBPACK_VALUES, runner_numeric_options, runner_options,
+    MOCHA_VALUES, MORE_FLAGS, NARROWING, PYTEST_VALUES, TEST_VALUES, TSC_VALUES, WATCH_W,
+    WEBPACK_NON_BUILD, WEBPACK_VALUES, runner_numeric_options, runner_options,
 };
 
 /// With more files than this, a run that names its files is as heavy as a whole one.
@@ -49,7 +49,7 @@ const SUITES: &[&str] = &["", ".", "__tests__", "e2e", "spec", "src", "test", "t
 
 /// Heavy or light, for a check that runs to its end.
 pub(crate) fn judge(arguments: &[String], is_check: bool, is_whole: bool) -> Kind {
-    if !is_check || is_endless(arguments) || has(arguments, &["--init"]) {
+    if !is_check || is_endless(arguments) || has(arguments, MORE_FLAGS) {
         Kind::Other
     } else if is_whole && !has(arguments, INFORMATION) {
         Kind::Heavy
@@ -356,7 +356,9 @@ fn describe_own_script(raw: &str, fallback: &str, args: &[String]) -> String {
 
 /// True when a single task or goal name says that it tests, builds or checks, and nothing else.
 pub(crate) fn is_check_goal(goal: &str) -> bool {
-    if !is_name(goal) || goal.rsplit(':').next() == Some("run") {
+    // `build:run` starts what it has built, while `test:run` is a test that ends.
+    let starts = goal.rsplit(':').next() == Some("run") && !says(goal, TESTS);
+    if !is_name(goal) || starts {
         return false;
     }
     // A test with `ui` behind it opens an interface, while `build:ui` and `ui:test` end.

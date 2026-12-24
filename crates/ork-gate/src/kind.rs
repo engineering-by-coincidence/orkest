@@ -29,6 +29,8 @@ const RUNNER_VALUES: &[&str] = &[
     "--resolution", "--save-signal", "--source", "--upgrade-package", "--with", "--with-editable",
     "--with-requirements", "-C", "-P", "-e", "-f", "-i", "-p",
 ];
+/// Options with which `uv run` changes what the project depends on first.
+const UPGRADES: &[&str] = &["--upgrade", "--upgrade-package", "-P", "-U"];
 const SHELLS: &[&str] = &["bash", "dash", "sh", "zsh"];
 
 /// Options of an interpreter that are followed by a value.
@@ -266,10 +268,14 @@ fn resolve(words: &[String]) -> Target<'_> {
 
 /// What `uv run` and its like start: a program, or a script that the project gave a name.
 fn runner_target<'words>(runner: &'words str, arguments: &'words [String]) -> Target<'words> {
-    let command = match after_options(arguments, RUNNER_VALUES) {
-        [word, rest @ ..] if word == "run" || word == "exec" => after_options(rest, RUNNER_VALUES),
+    let rest = match after_options(arguments, RUNNER_VALUES) {
+        [word, rest @ ..] if word == "run" || word == "exec" => rest,
         _ => return Target::None,
     };
+    let command = after_options(rest, RUNNER_VALUES);
+    if has(in_front(rest, command), UPGRADES) {
+        return Target::None;
+    }
     match resolve(unwrapped(command)) {
         Target::Tool(raw, name, args)
             if tools::tool(name, args).is_none()

@@ -16,9 +16,13 @@ pub(crate) const NARROWING: &[&str] = &[
 
 /// Long flags that make a tool keep running, open an interface or wait for a debugger.
 pub(crate) const ENDLESS_FLAGS: &[&str] = &[
-    "--api", "--continuous", "--hot", "--inspect-brk", "--inspect-wait", "--looponfail", "--lsp",
-    "--mcp", "--no-exit", "--pdb", "--standalone", "--ui", "--ui-host", "--ui-port", "--watch",
-    "--watch-hmr", "--watch-path", "--watchAll",
+    "--api", "--continuous", "--debug-jvm", "--hot", "--inspect-brk", "--inspect-wait",
+    "--looponfail", "--lsp", "--mcp", "--no-exit", "--pdb", "--standalone", "--ui", "--ui-host",
+    "--ui-port", "--watch", "--watch-all", "--watch-hmr", "--watch-path", "--watchAll",
+];
+/// Those with which a build or a test does more than that.
+pub(crate) const MORE_FLAGS: &[&str] = &[
+    "--deploy", "--init", "--install", "--publish", "--push", "--upload",
 ];
 /// Tools where `-w` waits for changes, even with a target behind it.
 pub(crate) const WATCH_W: &[&str] = &[
