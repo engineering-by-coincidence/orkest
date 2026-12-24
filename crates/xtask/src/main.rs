@@ -7,6 +7,8 @@ mod console;
 mod context;
 mod gate;
 mod hooks;
+mod install;
+mod previous;
 mod process;
 mod structure;
 
@@ -21,6 +23,8 @@ usage: cargo xtask <task>
   test             run every test, two at a time
   bless            rewrite the snapshots from current output
   fix              apply formatting and lint fixes
+  install [--check] [--desktop]
+                   build ork, install it into ~/.local/bin and set up the machine
   setup            point git at the hooks in .githooks
   hook <name> ...  run one git hook; the scripts in .githooks call this";
 
@@ -38,6 +42,14 @@ fn main() -> ExitCode {
         ["test"] => gate::test(&context),
         ["bless"] => gate::bless(&context),
         ["fix"] => gate::fix(&context),
+        ["install", rest @ ..] => {
+            if let Some(options) = install::parse_options(rest) {
+                install::command(&context, options)
+            } else {
+                console::say(USAGE);
+                false
+            }
+        }
         ["setup"] => hooks::enable(&context),
         ["hook", name, rest @ ..] => hooks::run(&context, name, rest),
         _ => {

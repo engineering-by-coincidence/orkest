@@ -73,3 +73,23 @@ pub(crate) fn feed(
     }
     Some(child.wait().is_ok_and(|status| status.success()))
 }
+
+/// Runs a program quietly from the repository root, returning its output only when it fails.
+pub(crate) fn run_quiet(
+    context: &Context,
+    program: &str,
+    arguments: &[&str],
+) -> Result<String, String> {
+    let out = Command::new(program)
+        .args(arguments)
+        .current_dir(&context.root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| err.to_string())?;
+    if out.status.success() {
+        return Ok(String::new());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Err(format!("{}{}", stderr.trim(), stdout.trim()))
+}

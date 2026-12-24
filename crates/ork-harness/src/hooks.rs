@@ -23,9 +23,11 @@ const SHORT_TIMEOUT: u32 = 3;
 
 /// Parts of the commands of the hooks that these replace. Two gates cannot see each other's queue, and
 /// two mailboxes split the mail, so the old ones go when these come in.
-const PREVIOUS: [&str; 2] = [
+const PREVIOUS: [&str; 4] = [
     "/ork-fast gate-hook --harness ",
     "/ork-fast mailbox-hook --harness ",
+    "/gate.py hook --harness ",
+    "/peer_mailbox.py hook --harness ",
 ];
 
 /// The member of the file of Claude Code and Codex that holds the hooks.
@@ -213,7 +215,7 @@ fn is_ours(harness: Harness, command: &str, own: &str) -> bool {
 /// True for the hook of the previous tool that does something which ork does now.
 fn is_previous(command: &str) -> bool {
     // Its path can be in quotes.
-    let command = command.replace("' ", " ");
+    let command = command.replace("' ", " ").replace("\" ", " ");
     PREVIOUS.iter().any(|part| command.contains(part))
 }
 
@@ -268,6 +270,8 @@ mod tests {
     fn a_hook_goes_where_the_one_it_replaces_was() {
         let previous = group("/cache/ork-fast gate-hook --harness codex");
         let quoted = group("'/my cache/ork-fast' gate-hook --harness codex");
+        let py_gate = group("python3 /old/scripts/gate.py hook --harness codex");
+        let py_mail = group("python3 '/my scripts/peer_mailbox.py' hook --harness codex");
         let (other, ours) = (group("other"), group(COMMAND));
         let renamed = group("/old/ork hook codex");
         let empty = json!({ "hooks": [] });
@@ -281,6 +285,8 @@ mod tests {
             (vec![&previous, &ours], vec![&empty, &ours]),
             (vec![&previous], vec![&ours]),
             (vec![&quoted], vec![&ours]),
+            (vec![&py_gate], vec![&ours]),
+            (vec![&py_mail, &other], vec![&empty, &other, &ours]),
         ] {
             let before: Vec<_> = before.into_iter().cloned().collect();
             let result = groups(install, Codex, &before);
@@ -411,11 +417,19 @@ mod tests {
         let gate = json!({ "command": "exec /cache/ork-fast gate-hook --harness gemini" });
         let mail =
             json!({ "command": "/cache/ork-fast mailbox-hook --harness gemini --event Stop" });
+        let py_gate = json!({ "command": "python3 /old/gate.py hook --harness gemini" });
+        let py_mail = json!({
+            "command": "python3 \"/old dir/peer_mailbox.py\" hook --harness gemini --event Stop"
+        });
         let other = json!({ "command": "other" });
         let grouped = |hooks: &[&Value]| json!([{ "matcher": "run_command", "hooks": hooks }]);
         for (group, expected) in [
             (json!({ "PreToolUse": grouped(&[&gate]) }), true),
             (json!({ "PreInvocation": [mail], "Stop": [mail] }), true),
+            (
+                json!({ "PreToolUse": grouped(&[&py_gate]), "Stop": [py_mail] }),
+                true,
+            ),
             (json!({ "PreToolUse": grouped(&[&gate, &other]) }), false),
             (
                 json!({ "PreToolUse": grouped(&[&gate]), "Stop": [other] }),

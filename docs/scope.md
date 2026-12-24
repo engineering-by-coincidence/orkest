@@ -132,25 +132,17 @@ against the real CLI:
 
 ## Replacing the previous tool
 
-The previous tool is also called `ork` and stays in daily use until this one covers it.
+The previous tool is also called `ork`. `cargo xtask install` replaces it on a machine in one go,
+because two gates cannot see each other's queue and two mailboxes split the mail.
 
-- **A temporary name.** This binary is installed as `ork2` until the switch. Hooks and messages use
-  the name it was installed under, so an agent is never told to run the other one.
-- **One job at a time, in this order:** the gate, presence, mail, delegation, quota. `ork setup`
-  arrives with the gate and grows with each job. The files for a worktree come with presence,
-  because the same hook copies them.
-- **The Herdr plugin switches before the binary takes the name `ork`.** A machine keeps the
-  previous tool's plugin until this one is installed. This one, with both looks, is tried in the
-  running application first, also with agents on a second machine.
-- **Each job switches over in one step.** The previous tool's hooks for a job are removed when this
-  one's go in. Two gates cannot see each other's queue, and two mailboxes split the mail. For the
-  same reason this hook refuses a heavy command behind the previous `ork gate`. Presence and mail
-  switch together, because one hook of the previous tool serves both.
-- **The rest goes in the same step.** The previous tool also installed shell functions that start
-  each harness through it, status lines, login items, skills, slash commands and its server in other
-  harnesses, and instruction files name its commands. What its shell functions added for the user,
-  such as a permission mode, stays as plain aliases.
-- **Nothing is imported.** The two keep their state in different directories.
+- **Everything of it goes:** its command, hooks and servers in every harness, status lines, skills,
+  slash commands, login items, shell functions, desktop display and Herdr plugin. What the shell
+  functions added for the user, such as a permission mode, stays as plain aliases.
+- **It can be undone.** Whatever is moved or changed is copied to `~/.local/state/ork-install/`
+  first, and the command ends with the lines that bring it back.
+- **Nothing is imported.** The two keep their state in different directories. The previous tool's data
+  stays where it is, to be deleted by hand.
+- **Files that people write are only named,** such as instruction files that mention old commands.
 
 Some things have another name now:
 
@@ -166,9 +158,10 @@ Some things have another name now:
 | `ork policy`                                      | `~/.config/ork/policy.json`                    |
 | `gpt:sol`, routes, families                       | an exact name from `ork models`                |
 | `ork gate --heavy`, `--label`                     | `ork gate -- <command>`                        |
-| `ork update`                                      | a package manager, then `ork setup`            |
+| `ork update`                                      | `git pull && cargo xtask install`              |
 
-The binary takes the name `ork` when all jobs have switched. This section is deleted then.
+Once the last machine has switched, `crates/xtask/src/previous` and this section are deleted
+together.
 
 ## What ork does not do
 
@@ -183,7 +176,7 @@ The binary takes the name `ork` when all jobs have switched. This section is del
 - **Synchronise between machines.**
 - **Benchmark, rank or recommend models.** Quota says how much is left, not how good a model is; the
   menu bar app only points at allowance that would expire unused.
-- **Update itself.** A package manager replaces the binary, and `ork setup` rewires the hooks.
+- **Update itself.** `cargo xtask install` replaces the binary and rewires the hooks.
 
 Moving something between this list and the first one is a change to this file, in a pull request
 of its own that says what use justifies it.

@@ -11,7 +11,7 @@ Requires the Xcode command line tools (`xcode-select --install`).
 
 ```sh
 sh adapters/macos/install.sh                        # uses ork on PATH
-sh adapters/macos/install.sh --ork ~/.local/bin/ork2
+sh adapters/macos/install.sh --ork ~/.local/bin/ork
 sh adapters/macos/install.sh --no-login             # build the app without the LaunchAgent
 sh adapters/macos/install.sh --check                # print what would change
 ```

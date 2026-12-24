@@ -49,11 +49,10 @@ targets `~/.config/herdr-app`, or `$HERDR_APP_HOME` when set:
 ./adapters/herdr/install.sh
 ```
 
-If `ork` is not on your default `PATH` (or is installed under another path such as
-`~/.local/bin/ork2`), pass `--ork`:
+If `ork` is not on your `PATH`, pass `--ork`:
 
 ```sh
-./adapters/herdr/install.sh --ork ~/.local/bin/ork2
+./adapters/herdr/install.sh --ork ~/.local/bin/ork
 ```
 
 `install.sh` resolves `--ork` (or `ork` on `PATH`) to an absolute path and writes it into the

@@ -8,7 +8,7 @@ times, pace notes, credit balances and a refresh button.
 
 ```sh
 sh adapters/plasma/install.sh                        # uses ork on PATH
-sh adapters/plasma/install.sh --ork ~/.local/bin/ork2
+sh adapters/plasma/install.sh --ork ~/.local/bin/ork
 sh adapters/plasma/install.sh --check                # print what would change
 ```
 
