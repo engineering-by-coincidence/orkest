@@ -165,6 +165,21 @@ Some things have another name now:
 Once the last machine has switched, `crates/xtask/src/previous` and this section are deleted
 together.
 
+## Later
+
+Wanted, but not started. The pull request that builds a part moves it up to the lists above.
+
+- **Other machines over SSH.** `ork --on <host> …` runs the same command with the `ork` of another
+  machine, through the user's own `ssh` setup: `status`, `quota`, `models`, `consult`, `run` with
+  `follow` and `steer`, and `mail send`. A reply goes back the same way.
+  - One machine asks the other and shows the answer. Nothing is synchronised, and `ork` gets no
+    service, port or key of its own for it.
+  - The rules of the machine where the agent works apply: its accounts, its policy, its gate.
+  - Only hosts that the user has named in `policy.json` can be reached. Without that, an agent that
+    may run `ork` could get around a rule that keeps it from `ssh`.
+  - Nobody can answer `ssh` there, so a connection that asks for something fails and says what for.
+  - A worker sees the checkout on its own machine. What it needs has to be pushed first.
+
 ## What ork does not do
 
 - **Orchestrate swarms.** No rooms, halls, hordes, teams, presets, leads or sub-swarms.
