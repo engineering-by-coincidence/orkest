@@ -103,7 +103,10 @@ fn move_one_unread(
     };
     if !to_dir.join(READ).join(&name).exists() {
         match link_into(path, to_dir, &name)? {
-            LinkOutcome::Linked if !to_dir.join(READ).join(&name).exists() => {
+            LinkOutcome::Linked
+                if !to_dir.join(READ).join(&name).exists()
+                    || same_inode(path, &to_dir.join(READ).join(&name)) =>
+            {
                 forward_one_untold(untold, (from, &old_id), (to, &old_id))?;
                 let _ = fs::remove_file(path);
                 return Ok(None);
@@ -349,13 +352,13 @@ pub(crate) fn clear_moved(directory: &Path, oldest: u64) {
     let _ = fs::remove_dir(directory);
 }
 
-enum LinkOutcome {
+pub(crate) enum LinkOutcome {
     Linked,
     Taken,
     Gone,
 }
 
-fn link_into(source: &Path, directory: &Path, name: &str) -> io::Result<LinkOutcome> {
+pub(crate) fn link_into(source: &Path, directory: &Path, name: &str) -> io::Result<LinkOutcome> {
     let target = directory.join(name);
     write_in(directory, || match fs::hard_link(source, &target) {
         Ok(()) => Ok(LinkOutcome::Linked),

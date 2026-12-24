@@ -168,14 +168,14 @@ sandbox: with that mode set, one could write to a directory that a command could
 - **Running sub-agents** come from their events up to `SubagentStop`. Because interrupting one sends no
   event, a prompt that begins a new turn (when the session was not working) empties the list, and
   those still working come back on their next event.
-- **A session is gone** after its `SessionEnd`, or when the app server has ended. An update of Codex
-  takes every session off the list until its next prompt. Mail from before waits for it, and nobody
-  can send it more until then.
+- **A session is gone** after its `SessionEnd`, or when the app server has ended; one that sent
+  `SessionEnd` stays remembered as ended for a day without being listed or getting new mail. An update
+  of Codex takes every session off the list until its next prompt, while earlier mail waits for it.
 - **After a failed request a session looks as if it were working,** until its next event.
-- **At `SessionStart` with `source` `clear`,** `ork` takes over the name, model, effort and unread mail
-  when that process has exactly one open, non-working session in the same directory, unless the event
-  names another model; otherwise it is a new one. After `/new`, or when it could not take over, the old
-  session stays listed for another minute, and the text for the new one says so.
+- **At `SessionStart` with `source` `clear`,** `ork` looks at open non-working sessions and untaken-over
+  ended ones in that process and directory: when there is a single one it takes over its name, model,
+  effort and unread mail (unless the event names another model); otherwise it gets a name of its own.
+  After `/new`, or before `SessionEnd`, the old session stays listed for a minute and the welcome says so.
 - **A question shows until the next event of the agent that asked.** One of a sub-agent does not show,
   because nothing would end it when the user refuses.
 - **Only an idle session is woken.** One that works gets its mail from a hook, and a text in its queue

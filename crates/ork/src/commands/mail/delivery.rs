@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use ork_harness::{Harness, Notice, WakeError};
 use ork_home::Home;
-use ork_mail::{Letter, Mail, Message};
+use ork_mail::{Letter, Mail, Message, Taken};
 use ork_sessions::{Session, Sessions, State};
 
 use super::ended::reconcile_ids;
@@ -17,8 +17,8 @@ use crate::texts::{self, Access};
 /// How long a sender waits to hear that the sessions it woke have read its message.
 const WAKING: Duration = Duration::from_secs(3);
 
-/// How long a hook wakes others before it lets its own agent go on.
-const FAVOUR: Duration = Duration::from_millis(500);
+/// Shared time budget for everything a hook does besides its own answer.
+pub(crate) const FAVOUR: Duration = Duration::from_millis(500);
 
 /// How many seconds after a message hooks still try to wake its recipient. The machine may be busy, but
 /// each try can hold up another agent.
@@ -51,8 +51,8 @@ impl Postman<'_> {
                 self.follow_handover(recipient, mailbox, &mut message)?;
             let outcome = if has_ended {
                 let now = environment::now().as_secs();
-                notify_ended(self.home, &current, Some(now), None, self.environment);
-                reconcile(self.home, None, self.environment);
+                let _ = notify_ended(self.home, &current, Some(now), None, None, self.environment);
+                reconcile(self.home, None, None, self.environment);
                 Outcome::Ended
             } else {
                 self.wake(&current, &mailbox, &message, letter.is_quiet)
@@ -82,7 +82,7 @@ impl Postman<'_> {
         Ok(Report::Sent { sent })
     }
 
-    /// Follows a recipient across `/clear` if its name has moved to a new session while the
+    /// Follows a recipient across recorded `/clear` handovers if it was replaced while the
     /// message was written, updating `message.id` whenever a collision renumbers it.
     fn follow_handover(
         &self,
@@ -91,25 +91,25 @@ impl Postman<'_> {
         message: &mut Message,
     ) -> Result<(Session, String, bool), Error> {
         for _ in 0..HANDOVER_STEPS {
-            let open = self
-                .sessions
-                .open(environment::now().as_secs())
-                .map_err(Error::Look)?;
+            let now = environment::now().as_secs();
+            let open = self.sessions.open(now).map_err(Error::Look)?;
             if let Some(same) = open.iter().find(|it| it.key() == mailbox) {
                 return Ok((same.clone(), mailbox, false));
             }
-            let Some(next) = open.iter().find(|it| it.name == recipient.name) else {
+            let Some(next) = self.sessions.successor(&mailbox, now) else {
                 return Ok((recipient, mailbox, true));
             };
+            let next_key = next.key();
             let renumbered = self
                 .mail
-                .hand_over(&mailbox, &next.key())
+                .hand_over(&mailbox, &next_key)
                 .map_err(Error::Mailbox)?;
+            let _ = self.sessions.finish_handover(&mailbox);
             if let Some(new_id) = renumbered.get(&message.id) {
                 message.id.clone_from(new_id);
             }
-            mailbox = next.key();
-            recipient = next.clone();
+            mailbox = next_key;
+            recipient = next;
         }
         Ok((recipient, mailbox, false))
     }
@@ -131,7 +131,7 @@ impl Postman<'_> {
     }
 
     fn notify(&self, session: &Session, mailbox: &str, message: &Message) -> Outcome {
-        let Err(error) = tell(session, message, self.sessions, self.environment) else {
+        let Err(error) = tell(session, message, self.sessions, None, self.environment) else {
             return Outcome::Told;
         };
         let reason = error.to_string();
@@ -142,28 +142,50 @@ impl Postman<'_> {
     }
 }
 
+/// The mail that a session reads now, from a hook that says this many bytes besides.
+pub(crate) fn take_letters(
+    home: &Home,
+    mailbox: &str,
+    access: Access<'_>,
+    besides: usize,
+    is_wanted: impl Fn(&Message) -> bool,
+) -> Result<(Option<String>, Option<Taken>), Error> {
+    let taken = Mail::new(home.root())
+        .take(mailbox, besides, is_wanted)
+        .map_err(Error::Mailbox)?;
+    Ok((!taken.is_empty())
+        .then(|| (texts::delivery(&taken, access), taken))
+        .unzip())
+}
+
 /// Wakes the sessions that other programs could not wake, returning any gone session ids claimed
 /// for Herdr label removal. This is for a hook, which runs outside of the sandbox of its agent, and
 /// reads the mail of its own session anyway.
-pub(crate) fn catch_up(home: &Home, own: &str, environment: &Environment) -> Vec<String> {
-    let gone_ids = reconcile_ids(home, Some(own), environment);
-    let start = Instant::now();
+pub(crate) fn catch_up(
+    home: &Home,
+    own: &str,
+    deadline: Instant,
+    environment: &Environment,
+) -> Vec<String> {
+    let gone_ids = reconcile_ids(home, Some(own), Some(deadline), environment);
     let (sessions, mail) = (Sessions::new(home.root()), Mail::new(home.root()));
-    for (mailbox, message) in mail.take_over() {
+    let mut pending = mail.take_over();
+    let mut open = None;
+    while Instant::now() < deadline {
+        let Some((mailbox, message)) = pending.next() else {
+            break;
+        };
         let now = environment::now().as_secs();
-        let mut open = sessions.open(now).unwrap_or_default().into_iter();
-        let is_meant = |it: &Session| it.key() == mailbox && it.key() != own;
-        let is_free = |it: &Session| it.state == State::Idle && !it.is_asking();
-        let recipient = open.find(|it| is_meant(it) && is_free(it));
-        let told = recipient.map(|it| tell(&it, &message, &sessions, environment));
+        let list = open.get_or_insert_with(|| sessions.open(now).unwrap_or_default());
+        let is_meant = |it: &&Session| it.key() == mailbox && it.key() != own;
+        let is_free = |it: &&Session| it.state == State::Idle && !it.is_asking();
+        let recipient = list.iter().find(|it| is_meant(it) && is_free(it));
+        let told = recipient.map(|it| tell(it, &message, &sessions, Some(deadline), environment));
         // The next hook goes on with what is left, and with this one if it may work then.
         if let Some(Err(error)) = told {
             if !error.is_final() && now.saturating_sub(message.sent) < TRIED {
                 let _ = mail.leave(&mailbox, &message.id);
             }
-            break;
-        }
-        if start.elapsed() > FAVOUR {
             break;
         }
     }
@@ -174,16 +196,18 @@ pub(crate) fn catch_up(home: &Home, own: &str, environment: &Environment) -> Vec
 pub(crate) fn start_again(
     home: &Home,
     own: &Session,
+    deadline: Instant,
     environment: &Environment,
 ) -> Result<(), Error> {
     let (mail, mailbox) = (Mail::new(home.root()), own.key());
     let unread = mail.unread(&mailbox).map_err(Error::Mailbox)?;
-    let Some(message) = unread.iter().find(|it| !it.is_quiet) else {
+    let Some(msg) = unread.iter().find(|it| !it.is_quiet) else {
         return Ok(());
     };
-    if tell(own, message, &Sessions::new(home.root()), environment).is_err() {
+    let sessions = Sessions::new(home.root());
+    if tell(own, msg, &sessions, Some(deadline), environment).is_err() {
         // The hook of another session tries again.
-        mail.leave(&mailbox, &message.id).map_err(Error::Mailbox)?;
+        mail.leave(&mailbox, &msg.id).map_err(Error::Mailbox)?;
     }
     Ok(())
 }
@@ -193,6 +217,7 @@ pub(super) fn tell(
     session: &Session,
     message: &Message,
     sessions: &Sessions,
+    deadline: Option<Instant>,
     environment: &Environment,
 ) -> Result<(), WakeError> {
     let harness = Harness::from_name(&session.harness).ok_or(WakeError::NoHarness)?;
@@ -200,12 +225,15 @@ pub(super) fn tell(
         Harness::ClaudeCode => None,
         Harness::Codex | Harness::Antigravity => environment.find(harness.worker().program()),
     };
-    harness.wake(&Notice {
-        to: &session.id,
-        home: session.home.as_deref(),
-        route: &sessions.route(session).unwrap_or_default(),
-        program: program.as_deref(),
-        from: &message.from,
-        text: &texts::notice(message, Access::of(harness, &environment.program)),
-    })
+    harness.wake(
+        &Notice {
+            to: &session.id,
+            home: session.home.as_deref(),
+            route: &sessions.route(session).unwrap_or_default(),
+            program: program.as_deref(),
+            from: &message.from,
+            text: &texts::notice(message, Access::of(harness, &environment.program)),
+        },
+        deadline,
+    )
 }

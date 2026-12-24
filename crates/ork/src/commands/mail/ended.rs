@@ -1,102 +1,165 @@
 //! Telling senders when a recipient has ended without having read their direct mail.
 
+use std::time::Instant;
+
 use ork_home::Home;
-use ork_mail::{Letter, Mail, Message, ORK};
+use ork_mail::{Letter, Mail, ORK};
 use ork_sessions::{Session, Sessions, State};
 
 use super::tell;
 use crate::environment::{self, Environment};
+use crate::error::Error;
 use crate::{herdr, texts};
+
+/// Retires an explicitly ended session once its unread-mail notices and Herdr cleanup fit.
+pub(crate) fn end_session(
+    home: &Home,
+    sessions: &Sessions,
+    (name, id): (&str, &str),
+    now: u64,
+    deadline: Instant,
+    environment: &Environment,
+) -> Result<(), Error> {
+    let in_herdr = !environment.is_worker && environment.herdr.is_some();
+    let marked = sessions
+        .mark_ended(name, id, now, in_herdr)
+        .map_err(Error::Record)?;
+    let mut ids = reconcile_ids(home, None, Some(deadline), environment);
+    if marked.is_none()
+        && sessions
+            .successor(&ork_sessions::key(name, id), now)
+            .is_none()
+        && !ids.iter().any(|it| it == id)
+    {
+        ids.push(id.to_owned());
+    }
+    herdr::clear_owned(environment, &ids, Some(deadline));
+    Ok(())
+}
+
+/// Finishes any pending `/clear` mailbox handovers before removing old session files.
+pub(crate) fn finish_handovers(home: &Home) {
+    let now = environment::now().as_secs();
+    let (sessions, mail) = (Sessions::new(home.root()), Mail::new(home.root()));
+    for (old_key, new_key) in sessions.pending_handovers(now) {
+        if mail.hand_over(&old_key, &new_key).is_ok() {
+            let _ = sessions.finish_handover(&old_key);
+        }
+    }
+}
 
 /// Checks every session on file that is no longer open, notifies open senders of unread mail, and
 /// removes its Herdr labels at most once.
-pub(crate) fn reconcile(home: &Home, own: Option<&str>, environment: &Environment) {
-    let ids = reconcile_ids(home, own, environment);
-    herdr::clear_owned(environment, &ids);
-}
-
-/// Reconciles gone sessions on file, and removes Herdr labels for `ended_id` together with any
-/// newly discovered gone sessions in one interaction.
-pub(crate) fn reconcile_and_clear(
+pub(crate) fn reconcile(
     home: &Home,
     own: Option<&str>,
-    ended_id: &str,
+    deadline: Option<Instant>,
     environment: &Environment,
 ) {
-    let mut ids = vec![ended_id.to_owned()];
-    for gone_id in reconcile_ids(home, own, environment) {
-        if !ids.contains(&gone_id) {
-            ids.push(gone_id);
-        }
-    }
-    herdr::clear_owned(environment, &ids);
+    let ids = reconcile_ids(home, own, deadline, environment);
+    herdr::clear_owned(environment, &ids, deadline);
 }
 
 pub(super) fn reconcile_ids(
     home: &Home,
     own: Option<&str>,
+    deadline: Option<Instant>,
     environment: &Environment,
 ) -> Vec<String> {
+    finish_handovers(home);
     let now = environment::now().as_secs();
     let sessions = Sessions::new(home.root());
     let gone = sessions.gone(now);
     if gone.is_empty() {
         return Vec::new();
     }
-    for ended in &gone {
-        notify_ended(home, ended, None, own, environment);
-    }
-    claim_gone_labels(&sessions, &gone, now, environment)
-}
-
-fn claim_gone_labels(
-    sessions: &Sessions,
-    gone: &[Session],
-    now: u64,
-    environment: &Environment,
-) -> Vec<String> {
-    if environment.is_worker || environment.herdr.is_none() {
+    let Ok(open) = sessions.open(now) else {
         return Vec::new();
-    }
-    let open = sessions.open(now).unwrap_or_default();
+    };
+    let in_herdr = !environment.is_worker && environment.herdr.is_some();
+    let fits = || deadline.is_none_or(|it| Instant::now() < it);
     let mut ids = Vec::new();
-    for ended in gone {
-        if !open.iter().any(|it| it.id == ended.id)
-            && !ids.contains(&ended.id)
-            && sessions.claim_unlabel(&ended.harness, &ended.id)
-        {
-            ids.push(ended.id.clone());
+    for (ended, ended_at, needs_herdr) in &gone {
+        if !fits() {
+            break;
+        }
+        let stored = notify_ended_with(
+            home,
+            &sessions,
+            &open,
+            (ended, *ended_at),
+            (own, deadline),
+            environment,
+        );
+        let labels_ready = if !needs_herdr {
+            true
+        } else if in_herdr && fits() {
+            if !open.iter().any(|it| it.id == ended.id)
+                && !ids.contains(&ended.id)
+                && sessions.claim_unlabel(&ended.harness, &ended.id)
+            {
+                ids.push(ended.id.clone());
+            }
+            true
+        } else {
+            false
+        };
+        if stored && ended_at.is_some() && labels_ready {
+            let _ = sessions.finish_ended(&ended.harness, &ended.id, now);
         }
     }
     ids
 }
 
-/// Notifies every open sender whose direct mail to `ended` was not read.
+/// Notifies every open sender whose direct mail to `ended` was not read. Returns `true` when all
+/// eligible senders' notices have been stored on disk.
 pub(crate) fn notify_ended(
     home: &Home,
     ended: &Session,
     ended_at: Option<u64>,
     own: Option<&str>,
+    deadline: Option<Instant>,
     environment: &Environment,
-) {
-    let now_secs = environment::now().as_secs();
+) -> bool {
     let sessions = Sessions::new(home.root());
-    let Ok(open) = sessions.open(now_secs) else {
-        return;
+    let Ok(open) = sessions.open(environment::now().as_secs()) else {
+        return false;
     };
-    if open
-        .iter()
-        .any(|it| it.key() == ended.key() || it.name == ended.name)
+    notify_ended_with(
+        home,
+        &sessions,
+        &open,
+        (ended, ended_at),
+        (own, deadline),
+        environment,
+    )
+}
+
+pub(crate) fn notify_ended_with(
+    home: &Home,
+    sessions: &Sessions,
+    open: &[Session],
+    (ended, ended_at): (&Session, Option<u64>),
+    (own, deadline): (Option<&str>, Option<Instant>),
+    environment: &Environment,
+) -> bool {
+    let now_secs = environment::now().as_secs();
+    if open.iter().any(|it| it.key() == ended.key())
+        || sessions.successor(&ended.key(), now_secs).is_some()
     {
-        return;
+        return true;
     }
+    let unique_sender = |name: &str| {
+        let mut found = open.iter().filter(|it| it.name == name);
+        found.next().filter(|_| found.next().is_none())
+    };
     let mail = Mail::new(home.root());
     let mut stored = Vec::new();
-    let _ = mail.report_unreported(
+    let reported = mail.report_unreported(
         &ended.key(),
-        |from| open.iter().any(|it| it.name == from),
+        |from| unique_sender(from).is_some(),
         |sender_name, messages| {
-            let Some(sender) = open.iter().find(|it| it.name == sender_name) else {
+            let Some(sender) = unique_sender(sender_name) else {
                 return false;
             };
             let text = texts::ended_unread(ended, ended_at, now_secs, messages);
@@ -107,35 +170,21 @@ pub(crate) fn notify_ended(
                 is_quiet: false,
                 to_project: false,
             };
-            let Ok(notice) = mail.send(&sender.key(), letter, environment::now()) else {
-                return false;
-            };
-            stored.push((sender.clone(), notice));
-            true
+            mail.send(&sender.key(), letter, environment::now())
+                .map(|notice| stored.push((sender.clone(), notice)))
+                .is_ok()
         },
     );
     for (sender, notice) in &stored {
-        wake_sender(&sessions, &mail, sender, notice, own, environment);
+        if own != Some(sender.key().as_str())
+            && !notice.is_quiet
+            && sender.state == State::Idle
+            && !sender.is_asking()
+            && let Err(error) = tell(sender, notice, sessions, deadline, environment)
+            && !error.is_final()
+        {
+            let _ = mail.leave(&sender.key(), &notice.id);
+        }
     }
-}
-
-fn wake_sender(
-    sessions: &Sessions,
-    mail: &Mail,
-    sender: &Session,
-    notice: &Message,
-    own: Option<&str>,
-    environment: &Environment,
-) {
-    if own == Some(sender.key().as_str()) || notice.is_quiet {
-        return;
-    }
-    if sender.state != State::Idle || sender.is_asking() {
-        return;
-    }
-    if let Err(error) = tell(sender, notice, sessions, environment)
-        && !error.is_final()
-    {
-        let _ = mail.leave(&sender.key(), &notice.id);
-    }
+    matches!(reported, Ok(true))
 }

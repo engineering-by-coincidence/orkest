@@ -33,7 +33,11 @@ pub(crate) fn emit<Report: Serialize + Display>(
     format: Format,
 ) -> Result<(), Error> {
     match format {
-        Format::Text => writeln!(io::stdout().lock(), "{}", plain(report))?,
+        Format::Text => {
+            let mut out = io::stdout().lock();
+            writeln!(out, "{}", plain(report))?;
+            out.flush()?;
+        }
         Format::Json => json(report)?,
     }
     Ok(())
@@ -47,7 +51,9 @@ pub(crate) fn emit<Report: Serialize + Display>(
 pub(crate) fn json(value: &impl Serialize) -> Result<(), Error> {
     // If this fails, half of it would be worse than nothing.
     let text = serde_json::to_string_pretty(value)?;
-    writeln!(io::stdout().lock(), "{text}")?;
+    let mut out = io::stdout().lock();
+    writeln!(out, "{text}")?;
+    out.flush()?;
     Ok(())
 }
 
@@ -58,7 +64,9 @@ pub(crate) fn json(value: &impl Serialize) -> Result<(), Error> {
 )]
 pub(crate) fn line(value: &impl Serialize) -> Result<(), Error> {
     let line = serde_json::to_string(value)?;
-    writeln!(io::stdout().lock(), "{line}")?;
+    let mut out = io::stdout().lock();
+    writeln!(out, "{line}")?;
+    out.flush()?;
     Ok(())
 }
 

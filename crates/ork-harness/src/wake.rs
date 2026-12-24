@@ -4,16 +4,16 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{error, fmt};
 
+use ork_home::{connect_until, remaining};
 use serde_json::json;
 
 use crate::Harness;
-use crate::process::{CallError, run};
+use crate::process::{CallError, run_with};
 
 /// How long a session may take to accept a text on its socket.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -83,12 +83,14 @@ impl Harness {
 
     /// Hands a text to an idle session. That it was accepted does not mean that the session has
     /// read it: Antigravity accepts one for a session that does not exist, too.
-    pub fn wake(self, notice: &Notice<'_>) -> Result<(), WakeError> {
+    pub fn wake(self, notice: &Notice<'_>, deadline: Option<Instant>) -> Result<(), WakeError> {
+        let cap = Instant::now() + PATIENCE;
+        let deadline = deadline.map_or(cap, |it| it.min(cap));
         let no_route = || WakeError::NoRoute(self);
-        match self {
+        let mut command = match self {
             Self::ClaudeCode => {
                 let socket = notice.route.get(SOCKET).ok_or_else(no_route)?;
-                post(Path::new(socket), notice).map_err(CallError::Broken)?;
+                return post(Path::new(socket), notice, deadline).map_err(socket_error);
             }
             Self::Codex => {
                 let program = notice.program.ok_or(WakeError::NoProgram("codex"))?;
@@ -99,7 +101,7 @@ impl Harness {
                     // The one here belongs to the sender.
                     None => codex.env_remove("CODEX_HOME"),
                 };
-                run(&mut codex)?;
+                codex
             }
             Self::Antigravity => {
                 let get = |key| {
@@ -118,10 +120,20 @@ impl Harness {
                     .env_remove("ANTIGRAVITY_AGENTAPI_EXE")
                     .env(SERVER, server)
                     .env(TOKEN, token);
-                run(&mut agy)?;
+                agy
             }
-        }
-        Ok(())
+        };
+        let patience = remaining(deadline).map_err(|_| CallError::Slow)?;
+        run_with(&mut command, "", patience)
+            .map(|_| ())
+            .map_err(Into::into)
+    }
+}
+
+fn socket_error(error: io::Error) -> WakeError {
+    match error.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => CallError::Slow.into(),
+        _ => CallError::Broken(error).into(),
     }
 }
 
@@ -150,14 +162,14 @@ fn is_loopback(address: &str) -> bool {
 }
 
 /// Writes a line to the socket of a Claude Code session, which does not answer.
-fn post(socket: &Path, notice: &Notice<'_>) -> io::Result<()> {
+fn post(socket: &Path, notice: &Notice<'_>, deadline: Instant) -> io::Result<()> {
     let line = json!({
         "type": "user",
         "from": notice.from,
         "message": { "role": "user", "content": notice.text },
     });
-    let mut stream = UnixStream::connect(socket)?;
-    stream.set_write_timeout(Some(PATIENCE))?;
+    let mut stream = connect_until(socket, deadline)?;
+    stream.set_write_timeout(Some(remaining(deadline)?))?;
     stream.write_all(format!("{line}\n").as_bytes())
 }
 

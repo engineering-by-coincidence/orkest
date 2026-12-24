@@ -9,13 +9,13 @@ use crate::{Mail, Message, ORK, REPORTED, USER, claim_file, file, write_in};
 impl Mail {
     /// Calls `deliver(sender, messages)` under the mailbox's report lock for each open sender with
     /// unreported direct unread mail, and marks a sender's messages as reported for good only when
-    /// `deliver` returns `true`.
+    /// `deliver` returns `true`. Returns `true` when every eligible sender's report is stored.
     pub fn report_unreported(
         &self,
         mailbox: &str,
         is_open_sender: impl Fn(&str) -> bool,
         mut deliver: impl FnMut(&str, &[Message]) -> bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         let reported = self.directory.join(mailbox).join(REPORTED);
         let eligible = |message: &Message| {
             !message.to_project
@@ -28,7 +28,7 @@ impl Mail {
             .iter()
             .any(|it| eligible(it) && unrecorded(it))
         {
-            return Ok(());
+            return Ok(true);
         }
         report_locked(self, mailbox, &reported, &eligible, &mut deliver)
     }
@@ -40,24 +40,27 @@ fn report_locked(
     reported: &Path,
     eligible: &impl Fn(&Message) -> bool,
     deliver: &mut impl FnMut(&str, &[Message]) -> bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     // Lock the mailbox itself: it holds the unread messages, so pruning inside `deliver` cannot
     // remove it while a notice is being stored.
     let mailbox_dir = mail.directory.join(mailbox);
     let Some(_guard) = lock_directory(&mailbox_dir)? else {
-        return Ok(());
+        return Ok(true);
     };
     let pending: Vec<Message> = mail
         .unread(mailbox)?
         .into_iter()
         .filter(|it| eligible(it) && !reported.join(file(&it.id)).exists())
         .collect();
+    let mut all_stored = true;
     for (sender, messages) in group_by_sender(pending) {
         if deliver(&sender, &messages) {
             mark_reported(reported, &messages)?;
+        } else {
+            all_stored = false;
         }
     }
-    Ok(())
+    Ok(all_stored)
 }
 
 fn mark_reported(reported: &Path, messages: &[Message]) -> io::Result<()> {

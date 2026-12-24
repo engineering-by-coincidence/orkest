@@ -2,7 +2,8 @@
 //!
 //! Each session has a mailbox, a directory, and each message is a file in it. To read a message is to
 //! move its file, and of two programs that try only one can. So nobody waits for a lock, and no
-//! message is shown twice.
+//! message is shown twice. A message counts as read if the harness kills the hook after it has marked
+//! it and before it has answered.
 
 mod error;
 mod handover;
@@ -12,6 +13,7 @@ mod tests;
 
 use std::fs::{self, File};
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -94,6 +96,36 @@ pub struct Message {
     pub to_project: bool,
 }
 
+/// Messages marked as read that return to unread if dropped before [`Taken::commit`].
+pub struct Taken {
+    mailbox: PathBuf,
+    messages: Vec<Message>,
+    committed: bool,
+}
+
+impl std::ops::Deref for Taken {
+    type Target = [Message];
+
+    fn deref(&self) -> &[Message] {
+        &self.messages
+    }
+}
+
+impl Taken {
+    pub fn commit(mut self) -> Vec<Message> {
+        self.committed = true;
+        std::mem::take(&mut self.messages)
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        if !self.committed {
+            restore(&self.mailbox, &self.messages);
+        }
+    }
+}
+
 impl Mail {
     pub fn new(home: &Path) -> Self {
         Self {
@@ -140,7 +172,8 @@ impl Mail {
 
     /// The messages that nobody has read, the oldest first.
     pub fn unread(&self, mailbox: &str) -> io::Result<Vec<Message>> {
-        messages(&self.directory.join(mailbox))
+        let dir = self.directory.join(mailbox);
+        messages(&dir, Some(&dir.join(READ)))
     }
 
     /// Reads the oldest messages that are wanted, as many as one hook can hand over that says this many
@@ -150,18 +183,27 @@ impl Mail {
         mailbox: &str,
         besides: usize,
         is_wanted: impl Fn(&Message) -> bool,
-    ) -> io::Result<Vec<Message>> {
+    ) -> io::Result<Taken> {
         let mut room = FITS.saturating_sub(besides);
-        let mut taken = Vec::new();
+        let mut taken = Taken {
+            mailbox: self.directory.join(mailbox),
+            messages: Vec::new(),
+            committed: false,
+        };
         for message in self.unread(mailbox)?.into_iter().filter(is_wanted) {
             let size = wire_size(&message.text) + HEAD;
             if size > room {
                 break;
             }
-            // Another program may have been faster.
-            if self.mark(mailbox, &message.id)? {
-                room -= size;
-                taken.push(message);
+            // Another program may have been faster; if a second mark fails, still hand out what is marked.
+            match self.mark(mailbox, &message.id) {
+                Ok(true) => {
+                    room -= size;
+                    taken.messages.push(message);
+                }
+                Ok(false) => {}
+                Err(_) if !taken.is_empty() => break,
+                Err(error) => return Err(error),
             }
         }
         Ok(taken)
@@ -177,7 +219,9 @@ impl Mail {
 
     /// True as long as nobody has read the message.
     pub fn is_unread(&self, mailbox: &str, id: &str) -> bool {
-        self.directory.join(mailbox).join(file(id)).exists()
+        let dir = self.directory.join(mailbox);
+        let name = file(id);
+        dir.join(&name).exists() && !dir.join(READ).join(name).exists()
     }
 
     /// Leaves it to another program to tell a session about a message.
@@ -190,30 +234,31 @@ impl Mail {
     /// Takes over what other programs have left, one after the other: a mailbox, and a message in it
     /// that nobody has read.
     pub fn take_over(&self) -> impl Iterator<Item = (String, Message)> {
-        let untold = entries(&self.directory.join(UNTOLD)).unwrap_or_default();
-        untold.into_iter().filter_map(|path| {
+        let mut untold: Vec<_> = entries(&self.directory.join(UNTOLD))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| (fs::metadata(&p).and_then(|m| m.modified()).ok(), p))
+            .collect();
+        untold.sort();
+        untold.into_iter().filter_map(|(_, path)| {
             // Of several that try, only one can.
             fs::remove_file(&path).ok()?;
             let (mailbox, id) = path.file_name()?.to_str()?.split_once('.')?;
+            if !self.is_unread(mailbox, id) {
+                return None;
+            }
             let message = fs::read(self.directory.join(mailbox).join(file(id))).ok()?;
             Some((mailbox.to_owned(), serde_json::from_slice(&message).ok()?))
         })
     }
 
-    /// Moves a message to those that were read. False when it was not there.
+    /// Moves a message to those that were read without replacing one already there.
     fn mark(&self, mailbox: &str, id: &str) -> io::Result<bool> {
         if !self.is_unread(mailbox, id) {
             return Ok(false);
         }
-        let name = file(id);
-        let message = self.directory.join(mailbox).join(&name);
-        let read = self.directory.join(mailbox).join(READ);
-        write_in(&read, || {
-            if !message.exists() {
-                return Ok(false);
-            }
-            fs::rename(&message, read.join(&name)).map(|()| true)
-        })
+        let (dir, name) = (self.directory.join(mailbox), file(id));
+        move_link(&dir.join(&name), &dir.join(READ), &name)
     }
 
     /// Removes what is too old, and the mailboxes that are empty then.
@@ -244,7 +289,8 @@ pub fn wire_size(text: &str) -> usize {
 /// True when this sender has sent a lot lately.
 fn is_burst(mailbox: &Path, from: &str, now: Duration) -> io::Result<bool> {
     let start = now.saturating_sub(BURST_TIME).as_secs();
-    let messages = [messages(mailbox)?, messages(&mailbox.join(READ))?].concat();
+    let read = mailbox.join(READ);
+    let messages = [messages(mailbox, Some(&read))?, messages(&read, None)?].concat();
     let recent = messages
         .iter()
         .filter(|it| it.from == from && it.sent > start);
@@ -271,14 +317,43 @@ pub(crate) fn place(mailbox: &Path, message: &Message) -> io::Result<bool> {
             return Ok(false);
         }
         let new = ork_home::beside(&path);
-        let result = fs::write(&new, &bytes).and_then(|()| fs::hard_link(&new, &path));
+        let result = fs::write(&new, &bytes).and_then(|()| {
+            let own = fs::metadata(&new)?;
+            fs::hard_link(&new, &path).map(|()| (own.dev(), own.ino()))
+        });
         let _ = fs::remove_file(&new);
-        match result {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            Err(error) => Err(error),
+        let own = match result {
+            Ok(own) => own,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match fs::metadata(&read) {
+            Ok(found) if (found.dev(), found.ino()) != own => {
+                let _ = fs::remove_file(&path);
+                Ok(false)
+            }
+            Err(error) if !is_cleared(&error) => Err(error),
+            _ => Ok(true),
         }
     })
+}
+
+fn move_link(from: &Path, to_dir: &Path, name: &str) -> io::Result<bool> {
+    match handover::link_into(from, to_dir, name)? {
+        handover::LinkOutcome::Linked => {
+            let _ = fs::remove_file(from);
+            Ok(true)
+        }
+        handover::LinkOutcome::Taken | handover::LinkOutcome::Gone => Ok(false),
+    }
+}
+
+fn restore(mailbox: &Path, messages: &[Message]) {
+    let read = mailbox.join(READ);
+    for name in messages.iter().map(|m| file(&m.id)) {
+        let _ = move_link(&read.join(&name), mailbox, &name);
+    }
+    let _ = fs::remove_dir(&read);
 }
 
 /// Creates a directory and writes into it, trying again when another program clears it away at
@@ -320,9 +395,15 @@ fn is_cleared(error: &io::Error) -> bool {
 }
 
 /// The messages in a directory, the oldest first.
-fn messages(directory: &Path) -> io::Result<Vec<Message>> {
+fn messages(directory: &Path, skip_read: Option<&Path>) -> io::Result<Vec<Message>> {
     let mut messages = Vec::new();
     for (_, path) in files(directory)? {
+        if skip_read
+            .zip(path.file_name())
+            .is_some_and(|(read_dir, name)| read_dir.join(name).exists())
+        {
+            continue;
+        }
         match fs::read(&path) {
             // One that another version of ork wrote must not hold up the rest.
             Ok(text) => messages.extend(serde_json::from_slice::<Message>(&text)),

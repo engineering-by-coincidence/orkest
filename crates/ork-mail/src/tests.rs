@@ -133,7 +133,7 @@ fn reading_while_empty_directories_are_cleared_succeeds() {
             for step in 0..25 {
                 let sent = mail.send(&mailbox, letter, Duration::from_secs(1)).unwrap();
                 if step % 2 == 0 {
-                    mail.take(&mailbox, 0, |_| true).unwrap();
+                    mail.take(&mailbox, 0, |_| true).unwrap().commit();
                 } else {
                     mail.acknowledge(&mailbox, &sent.id).unwrap();
                 }

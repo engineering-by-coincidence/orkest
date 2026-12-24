@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
 use ork_delegation::Record;
 use ork_herdr::{SessionLabels, WorkerTerminal};
@@ -12,87 +13,27 @@ use ork_sessions::{Recorded, Session, Sessions, State, caption};
 use crate::commands::quota;
 use crate::environment::{self, Environment};
 
-/// What a hook wants synced and cleared in one Herdr interaction.
-pub(crate) struct Sync<'a> {
-    pub(crate) harness: &'a str,
-    pub(crate) id: &'a str,
-    pub(crate) replaced: Option<&'a str>,
-    pub(crate) gone: &'a [String],
-}
-
-/// Updates a session's Herdr labels from a hook, and starts a background quota refresh if due.
-pub(crate) fn sync_from_hook(
-    home: &Home,
-    sessions: &Sessions,
-    harness: &str,
-    id: &str,
-    environment: &Environment,
-) {
-    sync_session(
-        home,
-        sessions,
-        &Sync {
-            harness,
-            id,
-            replaced: None,
-            gone: &[],
-        },
-        environment,
-    );
-}
-
-/// Updates a session's Herdr labels, clears any `gone` ids in the same connection, and starts a
-/// background quota refresh if due.
-pub(crate) fn sync_session(
-    home: &Home,
-    sessions: &Sessions,
-    sync: &Sync<'_>,
-    environment: &Environment,
-) {
-    if environment.is_worker || environment.herdr.is_none() {
-        return;
-    }
-    let now = environment::now().as_secs();
-    let open = sessions.open(now).unwrap_or_default();
-    let gone: Vec<&str> = sync
-        .gone
-        .iter()
-        .map(String::as_str)
-        .filter(|id| !open.iter().any(|other| other.id == *id))
-        .collect();
-    let Some(session) = sessions.get(sync.harness, sync.id, now) else {
-        clear_many(environment, &gone);
-        return;
-    };
-    if write_labels(home, &open, &session, sync.replaced, &gone, environment) {
-        maybe_refresh_quota(home, &session, environment);
-    }
-}
-
 /// Syncs or refreshes Herdr after a command or tool step, clearing any `gone` ids in one call.
 pub(crate) fn after_step(
     home: &Home,
     sessions: &Sessions,
-    harness: &str,
-    id: &str,
-    state: (bool, &[String]),
+    (harness, id): (&str, &str),
+    (changed, gone): (bool, &[String]),
+    deadline: Instant,
     environment: &Environment,
 ) {
-    let (changed, gone) = state;
     if changed {
+        let target = (harness, id);
         sync_session(
             home,
             sessions,
-            &Sync {
-                harness,
-                id,
-                replaced: None,
-                gone,
-            },
+            target,
+            (None, gone),
+            Some(deadline),
             environment,
         );
     } else {
-        clear_owned(environment, gone);
+        clear_owned(environment, gone, Some(deadline));
         refresh_if_due(home, sessions, harness, id, environment);
     }
 }
@@ -100,10 +41,10 @@ pub(crate) fn after_step(
 /// Syncs a recorded session and clears any pruned or discovered gone ids in one Herdr interaction.
 pub(crate) fn sync_recorded(
     recorded: &Recorded,
-    force: bool,
-    extra_gone: &[String],
+    (force, extra_gone): (bool, &[String]),
     home: &Home,
     sessions: &Sessions,
+    deadline: Instant,
     environment: &Environment,
 ) {
     let mut gone: Vec<String> = recorded
@@ -111,27 +52,61 @@ pub(crate) fn sync_recorded(
         .iter()
         .filter(|it| it.unlabel)
         .map(|it| it.session.id.clone())
+        .chain(extra_gone.iter().cloned())
         .collect();
-    for id in extra_gone {
-        if !gone.contains(id) {
-            gone.push(id.clone());
-        }
-    }
+    gone.sort();
+    gone.dedup();
     let replaced = recorded.replaced.as_ref().map(|old| old.id.as_str());
     if force || recorded.changed || replaced.is_some() {
+        let target = (&recorded.session.harness[..], &recorded.session.id[..]);
         sync_session(
             home,
             sessions,
-            &Sync {
-                harness: &recorded.session.harness,
-                id: &recorded.session.id,
-                replaced,
-                gone: &gone,
-            },
+            target,
+            (replaced, &gone),
+            Some(deadline),
             environment,
         );
     } else {
-        clear_owned(environment, &gone);
+        clear_owned(environment, &gone, Some(deadline));
+    }
+}
+
+/// Updates a session's Herdr labels, clears any `gone` ids in the same connection, and starts a
+/// background quota refresh if due.
+fn sync_session(
+    home: &Home,
+    sessions: &Sessions,
+    target: (&str, &str),
+    (replaced, gone): (Option<&str>, &[String]),
+    deadline: Option<Instant>,
+    environment: &Environment,
+) {
+    if environment.is_worker || environment.herdr.is_none() {
+        return;
+    }
+    let now = environment::now().as_secs();
+    let open = sessions.open(now).unwrap_or_default();
+    let gone: Vec<&str> = gone
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !open.iter().any(|other| other.id == *id))
+        .collect();
+    let Some(session) = sessions.get(target.0, target.1, now) else {
+        if let Some(ctx) = environment.herdr.as_ref().filter(|_| !gone.is_empty()) {
+            ork_herdr::clear_many(ctx, &gone, deadline);
+        }
+        return;
+    };
+    if write_labels(
+        home,
+        &open,
+        &session,
+        (replaced, &gone),
+        deadline,
+        environment,
+    ) {
+        maybe_refresh_quota(home, &session, environment);
     }
 }
 
@@ -148,14 +123,10 @@ pub(crate) fn refresh_if_due(
         return;
     }
     let now = environment::now().as_secs();
-    if !Quota::new(home.root()).needs_background_refresh(
-        harness,
-        &session_account(sessions, harness, id, now),
-        now,
-    ) {
+    let Some(session) = sessions.get(harness, id, now) else {
         return;
-    }
-    if let Some(session) = sessions.get(harness, id, now) {
+    };
+    if Quota::new(home.root()).needs_background_refresh(harness, &session.account, now) {
         maybe_refresh_quota(home, &session, environment);
     }
 }
@@ -172,23 +143,18 @@ pub(crate) fn renew_label(
     }
     let now = environment::now().as_secs();
     let open = sessions.open(now).unwrap_or_default();
-    let _ = write_labels(home, &open, session, None, &[], environment);
+    let _ = write_labels(home, &open, session, (None, &[]), None, environment);
 }
 
-/// Removes the labels of several gone sessions from Herdr in one interaction.
-pub(crate) fn clear_many(environment: &Environment, ids: &[&str]) {
+/// Removes the labels of owned session id strings from Herdr in one interaction.
+pub(crate) fn clear_owned(environment: &Environment, ids: &[String], deadline: Option<Instant>) {
     if environment.is_worker || ids.is_empty() {
         return;
     }
     if let Some(context) = &environment.herdr {
-        ork_herdr::clear_many(context, ids);
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        ork_herdr::clear_many(context, &refs, deadline);
     }
-}
-
-/// Removes the labels of owned session id strings from Herdr in one interaction.
-pub(crate) fn clear_owned(environment: &Environment, ids: &[String]) {
-    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-    clear_many(environment, &refs);
 }
 
 /// Opens a child terminal in Herdr following `record`, ignoring any failure.
@@ -233,10 +199,11 @@ fn write_labels(
     home: &Home,
     open: &[Session],
     session: &Session,
-    replaced: Option<&str>,
-    gone: &[&str],
+    transition: (Option<&str>, &[&str]),
+    deadline: Option<Instant>,
     environment: &Environment,
 ) -> bool {
+    let (replaced, gone) = transition;
     let Some(context) = &environment.herdr else {
         return false;
     };
@@ -260,6 +227,7 @@ fn write_labels(
         context,
         &labels,
         gone,
+        deadline,
         |id| open.iter().any(|other| other.id == id),
         |id| open.iter().any(|other| other.id == id && other.is_busy()),
     )
@@ -287,10 +255,4 @@ fn maybe_refresh_quota(home: &Home, session: &Session, environment: &Environment
             .spawn()
             .map(|child| child.id())
     });
-}
-
-fn session_account(sessions: &Sessions, harness: &str, id: &str, now: u64) -> String {
-    sessions
-        .get(harness, id, now)
-        .map_or_default(|session| session.account)
 }

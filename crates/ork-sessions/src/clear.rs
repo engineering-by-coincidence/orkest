@@ -5,13 +5,17 @@ use std::{fs, io};
 
 use ork_home::replace;
 
+use crate::gone::ended_at;
 use crate::{
-    CLEAR, FOCUS, Gone, Session, Sessions, Sighting, State, UNLABELED, is_open, read, remove,
+    CLEAR, ENDED, FOCUS, KEPT, KINDS, NEXT, NOTE, SESSION, Session, Sessions, Sighting, State,
+    is_open, life, name, read, remove,
 };
 
 /// Seconds after /clear during which a session that has ended still waits for the one that takes
 /// its place, so that mail sent in between finds it.
 const CLEARED_KEPT: u64 = 60;
+pub(crate) const CODEX_ENDED_KEPT: u64 = 24 * 60 * 60;
+const HANDOVER_STEPS: usize = 8;
 
 /// False once a session that has ended with /clear has waited too long for a new one.
 pub(crate) fn is_fresh(path: &Path, now: u64) -> bool {
@@ -44,6 +48,24 @@ impl Sessions {
         Ok(true)
     }
 
+    /// Picks a session name that no other currently open session holds.
+    pub(crate) fn choose_name(
+        &self,
+        seen: &Sighting<'_>,
+        project: &str,
+        predecessor: Option<&Session>,
+        now: u64,
+    ) -> io::Result<String> {
+        let (open, own) = (self.open(now)?, crate::key(seen.harness, seen.id));
+        let old = predecessor.map(Session::key);
+        let preferred = predecessor.map(|it| it.name.as_str());
+        Ok(name::unique(seen.id, project, preferred, |cand| {
+            open.iter().any(|it| {
+                it.name == cand && it.key() != own && old.as_deref() != Some(it.key().as_str())
+            })
+        }))
+    }
+
     /// The session that a newly cleared one takes over, if there is a single clear choice.
     pub(crate) fn predecessor(&self, seen: &Sighting<'_>, now: u64) -> io::Result<Option<Session>> {
         let candidates = self.open(now)?.into_iter().filter(|it| {
@@ -67,53 +89,124 @@ impl Sessions {
                 }
                 Ok(only_one(candidates))
             }
-            "codex" => {
-                let candidates: Vec<_> = candidates
-                    .filter(|it| {
-                        it.state != State::Working && same_directory(&it.directory, &seen.directory)
-                    })
-                    .collect();
-                Ok(only_one(candidates))
-            }
+            "codex" => self.codex_predecessor(seen, candidates, now),
             _ => Ok(None),
         }
     }
 
-    /// Hands over the route and any untold note of an earlier session in the same process, and
-    /// removes its files.
-    pub(crate) fn finish_take_over(&self, old: &Session, new: &Session) -> io::Result<()> {
+    fn codex_predecessor(
+        &self,
+        seen: &Sighting<'_>,
+        open: impl Iterator<Item = Session>,
+        now: u64,
+    ) -> io::Result<Option<Session>> {
+        let mut candidates: Vec<_> = open
+            .filter(|it| {
+                it.state != State::Working && same_directory(&it.directory, &seen.directory)
+            })
+            .collect();
+        for file in self.files(ENDED)? {
+            let fresh = !file.with_extension(NEXT).exists()
+                && ended_at(&file).is_some_and(|at| now.saturating_sub(at) < CODEX_ENDED_KEPT);
+            let Some(old) = fresh.then(|| read(&file.with_extension(SESSION))).flatten() else {
+                continue;
+            };
+            if old.harness == "codex"
+                && old.process == seen.process
+                && old.id != seen.id
+                && life::exists(old.process)
+                && same_directory(&old.directory, &seen.directory)
+                && !candidates.iter().any(|it| it.id == old.id)
+            {
+                candidates.push(old);
+            }
+        }
+        Ok(only_one(candidates))
+    }
+
+    /// Records the takeover and copies route and note to `new`, keeping `old`'s files until mail moves.
+    pub(crate) fn begin_take_over(&self, old: &Session, new: &Session) -> io::Result<()> {
         if let Some(variables) = self.route(old) {
             let _ = self.set_route(new, &variables);
         }
-        if let Some(note) = self.take_note(old) {
-            let _ = self.set_note(new, Some(&note));
+        let (old_path, new_path) = (
+            self.path(&old.harness, &old.id),
+            self.path(&new.harness, &new.id),
+        );
+        let _ = fs::copy(old_path.with_extension(NOTE), new_path.with_extension(NOTE));
+        replace(&old_path.with_extension(NEXT), &serde_json::to_vec(new)?)
+    }
+
+    pub fn successor(&self, old_key: &str, now: u64) -> Option<Session> {
+        read(&self.directory.join(old_key).with_extension(NEXT))
+            .filter(|next| now.saturating_sub(next.since) < KEPT)
+    }
+
+    pub fn pending_handovers(&self, now: u64) -> Vec<(String, String)> {
+        let mut pending: Vec<_> = self
+            .files(NEXT)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|file| file.with_extension(SESSION).exists())
+            .filter_map(|file| {
+                let old_key = file.file_stem()?.to_str()?.to_owned();
+                let (since, end_key) = self.final_successor(&old_key, now)?;
+                Some((since, old_key, end_key))
+            })
+            .collect();
+        pending.sort();
+        pending
+            .into_iter()
+            .map(|(_, old_key, end_key)| (old_key, end_key))
+            .collect()
+    }
+
+    fn final_successor(&self, old_key: &str, now: u64) -> Option<(u64, String)> {
+        let first = self.successor(old_key, now)?;
+        let since = first.since;
+        let mut target = first.key();
+        for _ in 1..HANDOVER_STEPS {
+            let Some(further) = self.successor(&target, now) else {
+                break;
+            };
+            let next_key = further.key();
+            if next_key == target || next_key == old_key {
+                break;
+            }
+            target = next_key;
         }
-        self.end(&old.harness, &old.id).map(|_| ())
+        (target != old_key).then_some((since, target))
+    }
+
+    pub fn finish_handover(&self, old_key: &str) -> io::Result<()> {
+        let base = self.directory.join(old_key);
+        KINDS
+            .iter()
+            .try_for_each(|kind| remove(&base.with_extension(kind)))
     }
 
     /// Forgets any cleared session of a Claude Code process that has moved on without taking it over.
-    pub(crate) fn drop_cleared_in_process(
+    pub(crate) fn mark_cleared_in_process(
         &self,
         harness: &str,
         id: &str,
         process: u32,
-    ) -> Vec<Gone> {
+        now: u64,
+    ) -> bool {
         if harness != "claude-code" {
-            return Vec::new();
+            return false;
         }
-        let mut dropped = Vec::new();
+        let mut marked = false;
         for file in self.files(CLEAR).unwrap_or_default() {
-            let Some(old) = read(&file.with_extension(crate::SESSION))
-                .filter(|it| it.harness == harness && it.process == process && it.id != id)
-            else {
-                continue;
-            };
-            let unlabel = fs::File::create_new(file.with_extension(UNLABELED)).is_ok();
-            if let Ok(Some(session)) = self.end(&old.harness, &old.id) {
-                dropped.push(Gone { session, unlabel });
+            if !file.with_extension(NEXT).exists()
+                && read(&file.with_extension(SESSION))
+                    .is_some_and(|s| s.harness == harness && s.process == process && s.id != id)
+            {
+                let _ = replace(&file.with_extension(ENDED), now.to_string().as_bytes());
+                marked = true;
             }
         }
-        dropped
+        marked
     }
 }
 

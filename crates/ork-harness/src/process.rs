@@ -10,9 +10,6 @@ use std::{error, fmt, io, thread};
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::Value;
 
-/// How long a program may take that asks nobody else. The slowest one took 0.1 seconds in a test.
-const PATIENCE: Duration = Duration::from_secs(3);
-
 /// How long to wait for the rest of its output when it has ended. All of it is there by then, but
 /// something that the program left behind can keep the pipe open for ever.
 const LAST: Duration = Duration::from_secs(1);
@@ -27,11 +24,6 @@ pub enum CallError {
 }
 
 /// Runs a program to its end and returns what it wrote.
-pub(crate) fn run(command: &mut Command) -> Result<Vec<u8>, CallError> {
-    run_with(command, "", PATIENCE)
-}
-
-/// The same for a program that reads something, or takes its time.
 pub(crate) fn run_with(
     command: &mut Command,
     input: &str,
@@ -52,14 +44,18 @@ pub(crate) fn run_with(
         // A program that does not read this has not failed.
         let _ = stdin.write_all(input.as_bytes());
     }
+    let end = Instant::now() + patience;
     let status = wait(&mut process, patience).map_err(CallError::Broken)?;
     drop(group);
     let status = status.ok_or(CallError::Slow)?;
-    let output = all(&output);
+    let output = all_until(&output, end);
     if status.success() {
         return Ok(output);
     }
-    Err(CallError::Refused(complaint(&output, &all(&complaints))))
+    Err(CallError::Refused(complaint(
+        &output,
+        &all_until(&complaints, end),
+    )))
 }
 
 /// Reads as long as there is something, and hands it over in pieces.
@@ -83,7 +79,11 @@ fn next(source: &mut impl BufRead) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn all(pieces: &Receiver<Vec<u8>>) -> Vec<u8> {
-    let end = Instant::now() + LAST;
+    all_until(pieces, Instant::now() + LAST)
+}
+
+fn all_until(pieces: &Receiver<Vec<u8>>, deadline: Instant) -> Vec<u8> {
+    let end = (Instant::now() + LAST).min(deadline);
     let rest = || end.checked_duration_since(Instant::now());
     let pieces = std::iter::from_fn(|| pieces.recv_timeout(rest()?).ok());
     pieces.flatten().collect()

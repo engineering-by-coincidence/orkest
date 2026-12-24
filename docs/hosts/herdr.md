@@ -15,8 +15,9 @@ Every process started inside a terminal of Herdr inherits two environment variab
 Without both variables, `ork` does nothing for Herdr and pays nothing for it.
 
 The socket speaks JSON-RPC 2.0 with parameters by name, one JSON object per line, without a `hello`
-handshake. `ork` gives each interaction at most 300 ms in total and ignores every connection,
-timeout or protocol error, so a missing or wedged core never slows down or fails a hook or a run.
+handshake. `ork` gives each interaction at most 300 ms in total, connecting included. A hook that
+has less time left gives it only that. Every connection, timeout or protocol error is ignored, so a
+missing or wedged core never slows down or fails a hook or a run.
 
 `ork` uses four methods:
 
