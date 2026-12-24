@@ -210,6 +210,14 @@ fn check_policy(order: &Order, environment: &Environment) -> Result<(bool, PathB
     let user_home = user_home.ok_or_else(|| io::Error::other("HOME is not an absolute path"));
     let policy = user_home.and_then(Policy::read).map_err(Error::Policy)?;
     let file = policy.file().to_path_buf();
+    if policy.exists()
+        && let Some(worktree) = ork_sessions::broken_worktree(&order.directory)
+    {
+        return Err(Error::BrokenWorktree {
+            worktree,
+            policy: file,
+        });
+    }
     // A worktree can be anywhere, and still belongs to its repository.
     let places = [&*order.directory, &in_main_worktree(&order.directory)];
     let allows_credits = policy.check(order, &places).map_err(Error::NotAllowed)?;

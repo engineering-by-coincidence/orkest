@@ -127,7 +127,9 @@ fn output_is_shown_and_kept() {
 fn mixed_goals_are_refused_and_name_the_offending_goal() {
     let sandbox = Sandbox::new();
     for (command, bad) in [
-        (&["make", "test", "install"][..], "`install`"),
+        (&["make", "-s", "deploy", "test"][..], "`deploy`"),
+        (&["just", "--list-heading", "Tasks", "test"], "`Tasks`"),
+        (&["make", "test", "install"], "`install`"),
         (&["just", "check", "deploy"], "`deploy`"),
         (&["task", "build", "release"], "`release`"),
         (&["mvn", "clean", "test", "install"], "`install`"),
@@ -142,6 +144,11 @@ fn mixed_goals_are_refused_and_name_the_offending_goal() {
             "{command:?}"
         );
         assert!(run.stderr.contains(bad), "{bad}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("--option=value"),
+            "{command:?}: {}",
+            run.stderr
+        );
         assert!(
             run.stderr.contains(&command.join(" ")),
             "{command:?}: {}",

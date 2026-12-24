@@ -386,12 +386,13 @@ fn unrelated_ork_and_peer_mailbox_servers_stay_untouched_and_are_reported() {
     let machine = Machine::new();
     let foreign_ork = json!({ "command": "/opt/other/ork", "args": ["serve"] });
     let no_mcp_arg = json!({ "command": "/old/ork", "timeout": 9 });
-    let foreign_mail = json!({ "url": "https://mail.example.com/mcp" });
+    // Near-misses of the previous tool's forms still belong to others.
+    let foreign_mail = json!({ "url": "http://127.0.0.1:8765/other" });
+    let foreign_script = json!({ "command": "python3", "args": ["/opt/not_mailbox_mcp.py"] });
 
     let claude_before = json!({ "mcpServers": { "ork": foreign_ork } }).to_string();
     let gemini_before = json!({ "mcpServers": { "peer-mailbox": foreign_mail } }).to_string();
-    let codex_before =
-        json!({ "ork": no_mcp_arg, "peer-mailbox": { "command": "custom-mail" } }).to_string();
+    let codex_before = json!({ "ork": no_mcp_arg, "peer-mailbox": foreign_script }).to_string();
     machine.write(".claude.json", &claude_before);
     machine.write(".gemini/config/mcp_config.json", &gemini_before);
     machine.write(".codex/servers.json", &codex_before);
@@ -415,7 +416,7 @@ fn unrelated_ork_and_peer_mailbox_servers_stay_untouched_and_are_reported() {
     assert_eq!(machine.json(".codex/servers.json")["ork"], no_mcp_arg);
     assert_eq!(
         machine.json(".codex/servers.json")["peer-mailbox"],
-        json!({ "command": "custom-mail" })
+        foreign_script
     );
     let gemini = machine.json(".gemini/config/mcp_config.json");
     assert_eq!(gemini["mcpServers"]["peer-mailbox"], foreign_mail);

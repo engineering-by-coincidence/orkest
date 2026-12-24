@@ -8,7 +8,8 @@ use std::path::Path;
 use crate::kind::{Kind, PACKAGE_VALUES, after_options};
 use options::{
     CARGO_PARTS, CARGO_TEST_VALUES, CARGO_VALUES, ESLINT_VALUES, INFORMATION, MOCHA_VALUES,
-    NARROWING, NUMERIC_TASK_VALUES, PYTEST_VALUES, TASK_VALUES, TEST_VALUES, TSC_VALUES,
+    NARROWING, PYTEST_VALUES, TEST_VALUES, TSC_VALUES, runner_numeric_options, runner_options,
+    subcommand_options,
 };
 
 /// With more files than this, a run that names its files is as heavy as a whole one.
@@ -105,10 +106,10 @@ pub(crate) fn describe_tool(name: &str, raw: &str, arguments: &[String]) -> Stri
         "cargo" => describe_cargo(arguments),
         name if SUBCOMMAND_TOOLS.contains(&name) => subcommand_tool(name, arguments)
             .map_or_else(|_| name.to_owned(), |action| format!("{name} {action}")),
-        name if TASK_RUNNERS.contains(&name) => task_runner_goals(name, arguments).map_or_else(
-            |_| name.to_owned(),
-            |goals| format!("{name} {}", goals.join(" ")),
-        ),
+        name if TASK_RUNNERS.contains(&name) => task_runner_goals(name, arguments)
+            .ok()
+            .and_then(|goals| goals.into_iter().next())
+            .map_or_else(|| name.to_owned(), |goal| format!("{name} {goal}")),
         "playwright" => "playwright test".to_owned(),
         "cypress" => "cypress run".to_owned(),
         "next" | "storybook" | "vite" => format!("{name} build"),
@@ -130,7 +131,8 @@ fn strip_separator(arguments: &[String]) -> &[String] {
 }
 
 fn subcommand_tool(name: &str, arguments: &[String]) -> Result<String, Option<String>> {
-    let [sub, rest @ ..] = after_options(arguments, TASK_VALUES) else {
+    let options = subcommand_options(name);
+    let [sub, rest @ ..] = after_options(arguments, options) else {
         return Err(None);
     };
     match (name, sub.as_str()) {
@@ -139,7 +141,7 @@ fn subcommand_tool(name: &str, arguments: &[String]) -> Result<String, Option<St
         | ("dotnet" | "swift", "build" | "test")
         | ("deno", "bench" | "check" | "lint" | "test") => Ok(sub.clone()),
         ("deno", "fmt") if has(arguments, &["--check"]) => Ok("fmt".to_owned()),
-        ("deno", "task") => match after_options(rest, TASK_VALUES).first() {
+        ("deno", "task") => match after_options(rest, options).first() {
             Some(task) if is_check_goal(task) => Ok(format!("task {task}")),
             Some(task) => Err(Some(task.clone())),
             None => Err(None),
@@ -156,7 +158,7 @@ fn task_runner_goals(name: &str, arguments: &[String]) -> Result<Vec<String>, Op
         .then(|| arguments.split(|a| a == "--").next())
         .flatten()
         .unwrap_or(arguments);
-    let words = task_words(scope);
+    let words = task_words(name, scope);
     match name {
         "lerna" => match words.as_slice() {
             ["run", rest @ ..] => validate_goals(rest.iter().flat_map(|w| w.split(',')), |s| s),
@@ -203,14 +205,15 @@ fn flag_targets(arguments: &[String]) -> Vec<String> {
     found
 }
 
-fn task_words(arguments: &[String]) -> Vec<&str> {
+fn task_words<'args>(name: &str, arguments: &'args [String]) -> Vec<&'args str> {
+    let (values, numeric) = (runner_options(name), runner_numeric_options(name));
     let (mut words, mut skip_any, mut skip_num) = (Vec::new(), false, false);
     for arg in arguments.iter().map(String::as_str) {
         if std::mem::take(&mut skip_any) || (std::mem::take(&mut skip_num) && is_number(arg)) {
             continue;
         }
-        skip_num = NUMERIC_TASK_VALUES.contains(&arg);
-        skip_any = TASK_VALUES.contains(&arg);
+        skip_num = numeric.contains(&arg);
+        skip_any = values.contains(&arg);
         if !arg.starts_with('-') {
             words.push(arg);
         }

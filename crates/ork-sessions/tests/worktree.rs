@@ -2,7 +2,9 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ork_sessions::{LinkedWorktree, branch, in_main_worktree, linked_worktree, worktree};
+use ork_sessions::{
+    LinkedWorktree, branch, broken_worktree, in_main_worktree, linked_worktree, worktree,
+};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -173,5 +175,35 @@ fn separate_git_dir_keeps_project_and_branch_unless_core_worktree_leads_elsewher
     assert_eq!(branch(&checkout).as_deref(), Some("topic"));
     assert_eq!(branch(&wrong), None);
     assert_eq!(worktree(&wrong), fs::canonicalize(&wrong).unwrap());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn untrusted_dot_git_inside_an_outer_repository_never_falls_back_to_outer_project() {
+    let root = std::env::temp_dir().join(format!(
+        "ork-nested-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let outer = root.join("project-a");
+    let copied_b = outer.join("copied-b");
+    let sub = copied_b.join("src");
+    fs::create_dir_all(outer.join(".git")).unwrap();
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(outer.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(copied_b.join(".git"), "gitdir: /nonexistent/worktree\n").unwrap();
+
+    let (real_b, real_sub) = (
+        fs::canonicalize(&copied_b).unwrap(),
+        fs::canonicalize(&sub).unwrap(),
+    );
+    assert_eq!(worktree(&copied_b), real_b);
+    assert_eq!(in_main_worktree(&copied_b), real_b);
+    assert_eq!(worktree(&sub), real_sub);
+    assert_eq!(in_main_worktree(&sub), real_sub);
+    assert_eq!(linked_worktree(&copied_b), None);
+    assert_eq!(branch(&copied_b), None);
+    assert_eq!(broken_worktree(&sub), Some(real_b));
+    assert_eq!(broken_worktree(&outer), None);
     let _ = fs::remove_dir_all(&root);
 }

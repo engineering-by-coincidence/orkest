@@ -118,16 +118,23 @@ fn a_build_tool_is_judged_by_its_task() {
 #[test]
 fn multi_goal_runners_accept_only_when_every_goal_is_a_check() {
     light(&[
+        "make -s test",
+        "make -f Makefile test",
         "make -C pkg clean test",
-        "just build lint",
-        "task check lint",
-        "mvn -P ci -pl core clean verify",
-        "npx turbo run build test",
+        "just -f Justfile build lint",
+        "task -t Taskfile.yml check lint",
+        "mvn -P ci -pl core -s settings.xml clean verify",
+        "./gradlew --no-daemon -p app test",
+        "npx turbo run --filter web build test",
         "npx nx run-many -t test,lint",
-        "npx lerna run build,test",
+        "npx lerna --scope web run build,test",
         "xcodebuild -scheme App clean build",
     ]);
     other(&[
+        "make -s deploy test",
+        "make --unknown-opt val test",
+        "gradle -s deploy test",
+        "just -s deploy test",
         "make test install",
         "make install test",
         "make SHELL=/bin/sh test",
@@ -159,6 +166,8 @@ fn multi_goal_runners_accept_only_when_every_goal_is_a_check() {
 #[test]
 fn rejected_goals_are_named_for_error_reporting() {
     for (line, rejected) in [
+        ("make -s deploy test", "deploy"),
+        ("make --unknown-opt val test", "val"),
         ("make test install", "install"),
         ("just check deploy", "deploy"),
         ("task build release", "release"),
@@ -205,11 +214,10 @@ fn summaries_keep_only_the_tool_and_its_action() {
             "pytest",
         ),
         ("./gradlew :secret-app:test -Ptoken=abc", "gradlew test"),
-        (
-            "mvn -s /secret/settings.xml clean package",
-            "mvn clean package",
-        ),
-        ("make -C /secret/dir -j 4 test check", "make test check"),
+        ("mvn -s /secret/settings.xml clean package", "mvn clean"),
+        ("mvn -s /secret/settings.xml package", "mvn package"),
+        ("make -C /secret/dir -j 4 test check", "make test"),
+        ("just test secret-check-token", "just test"),
         ("go build -ldflags='-X main.key=secret' ./...", "go build"),
         ("/bin/sh scripts/check.sh --token secret", "check.sh"),
         (

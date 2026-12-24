@@ -1,11 +1,12 @@
+use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use super::copy::Targets;
+use super::copy::{Targets, copy_into_dir, ensure_parent};
 use super::{Failure, LeftOut, MAX_BYTES, MAX_FILES, Report, execute, populate, populate_within};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -193,4 +194,37 @@ fn skips_another_filesystem_with_a_reason() {
         })
         .collect();
     assert_eq!(cross.failed, expected);
+}
+
+#[test]
+fn swapping_target_directory_for_a_link_mid_copy_never_writes_outside() {
+    let fixture = Fixture::new();
+    let (main, linked) = fixture.repo_with_worktree();
+    let outside = fixture.root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(main.join("config")).unwrap();
+    fs::write(main.join("config/app.local.json"), "{\"secret\":true}\n").unwrap();
+
+    let admin = fs::canonicalize(main.join(".git/worktrees/linked")).unwrap();
+    let worktree = fs::canonicalize(&linked).unwrap();
+    let stage_dev = fs::metadata(&admin).unwrap().dev();
+    let parent_dir = ensure_parent(&worktree, "config/app.local.json", stage_dev)
+        .unwrap()
+        .unwrap();
+
+    // Between checking/opening `worktree/config` and placing the staged file, replace `config`
+    // with a symlink leading outside `worktree`.
+    fs::remove_dir(worktree.join("config")).unwrap();
+    symlink(&outside, worktree.join("config")).unwrap();
+
+    let source = File::open(main.join("config/app.local.json")).unwrap();
+    let result = copy_into_dir(
+        source,
+        &admin,
+        &parent_dir,
+        OsStr::new("app.local.json"),
+        MAX_BYTES,
+    );
+    assert!(result.is_err(), "unlinked directory must not accept file");
+    assert!(!outside.join("app.local.json").exists());
 }

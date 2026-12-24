@@ -115,24 +115,30 @@ fn is_own_server(entry: &Value) -> bool {
     is_ork && first.and_then(Value::as_str) == Some("mcp")
 }
 
-/// True when a `peer-mailbox` entry points to the loopback daemon or Python script of the previous tool.
+/// True when a `peer-mailbox` entry has one of the exact forms written by the previous tool.
 fn is_previous_server(entry: &Value) -> bool {
     let is_url = ["url", "serverUrl", "httpUrl"]
         .into_iter()
         .filter_map(|key| entry.get(key).and_then(Value::as_str))
-        .any(|url| url.contains("127.0.0.1"));
-    let args = entry
+        .any(is_previous_url);
+    let is_script = entry
         .get("args")
         .and_then(Value::as_array)
         .into_iter()
-        .flatten();
-    let is_script = entry
-        .get("command")
-        .into_iter()
-        .chain(args)
+        .flatten()
         .filter_map(Value::as_str)
-        .any(|part| part.contains("mailbox_mcp.py"));
+        .any(|arg| Path::new(arg).file_name().and_then(|n| n.to_str()) == Some("mailbox_mcp.py"));
     is_url || is_script
+}
+
+fn is_previous_url(url: &str) -> bool {
+    url.strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.strip_suffix("/mcp"))
+        .is_some_and(|port| {
+            !port.is_empty()
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|n| n > 0)
+        })
 }
 
 fn conflict(foreign_ork: bool, foreign_previous: bool) -> Option<Obstacle> {

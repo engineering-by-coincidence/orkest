@@ -27,25 +27,23 @@ struct GitDir {
 }
 
 impl Place {
-    /// Outside a repository, the directory stands for both.
+    /// Outside a repository, or when the nearest `.git` cannot be trusted, the directory stands
+    /// for both.
     pub(crate) fn of(directory: &Path) -> Self {
         // Two sessions can reach one directory by different paths.
         let directory = fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
-        directory
-            .ancestors()
-            .find_map(|candidate| {
-                let (worktree, dir) = git_dir(candidate)?;
-                Some(Self {
-                    worktree,
-                    project: dir.shared,
-                    linked_git: dir.is_linked.then_some(dir.own),
-                })
-            })
-            .unwrap_or_else(|| Self {
-                worktree: directory.clone(),
-                project: directory,
-                linked_git: None,
-            })
+        if let Some((worktree, dir)) = nearest_dot_git(&directory).and_then(git_dir) {
+            return Self {
+                worktree,
+                project: dir.shared,
+                linked_git: dir.is_linked.then_some(dir.own),
+            };
+        }
+        Self {
+            worktree: directory.clone(),
+            project: directory,
+            linked_git: None,
+        }
     }
 
     /// The same directory in the main worktree, for a real path. Without one, what the worktrees share.
@@ -84,6 +82,21 @@ impl Place {
         let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
         words.join("-")
     }
+}
+
+fn nearest_dot_git(directory: &Path) -> Option<&Path> {
+    directory
+        .ancestors()
+        .find(|candidate| fs::symlink_metadata(candidate.join(".git")).is_ok())
+}
+
+/// The nearest enclosing directory with a `.git` entry when that `.git` is unregistered or broken.
+pub(crate) fn broken_worktree(directory: &Path) -> Option<PathBuf> {
+    let directory = fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
+    let candidate = nearest_dot_git(&directory)?;
+    git_dir(candidate)
+        .is_none()
+        .then(|| candidate.to_path_buf())
 }
 
 /// Resolves `.git` only when it is a real directory or a registered `.git` file whose Git record

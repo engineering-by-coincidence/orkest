@@ -64,6 +64,11 @@ pub fn branch(worktree: &Path) -> Option<String> {
     place::branch(worktree)
 }
 
+/// The nearest enclosing directory with a `.git` entry when that `.git` is unregistered or broken.
+pub fn broken_worktree(directory: &Path) -> Option<PathBuf> {
+    place::broken_worktree(directory)
+}
+
 /// The open sessions of one ork home.
 pub struct Sessions {
     directory: PathBuf,

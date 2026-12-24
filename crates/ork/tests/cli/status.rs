@@ -378,6 +378,21 @@ fn worktrees_of_a_repository_are_one_project() {
     assert_eq!(worktree("a"), json!(main));
     assert_eq!(worktree("b"), json!(second));
     assert_eq!(worktree("c"), json!(main));
+
+    let copied_b = main.join("copied-b");
+    fs::create_dir_all(&copied_b).unwrap();
+    fs::copy(second.join(".git"), copied_b.join(".git")).unwrap();
+    send(
+        &sandbox,
+        "codex",
+        &event("UserPromptSubmit", "d", json!({ "cwd": copied_b })),
+    );
+    let all = crate::harness::sessions(&sandbox);
+    let nested = all.iter().find(|s| s["id"] == "d").unwrap();
+    assert_eq!(
+        (&nested["project"], &nested["worktree"]),
+        (&json!(copied_b), &json!(copied_b))
+    );
 }
 
 #[test]
