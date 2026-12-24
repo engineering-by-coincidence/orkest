@@ -1,6 +1,7 @@
 //! ork run, and what others can do about a worker while it works.
 
 mod allowance;
+mod steer;
 mod worktree;
 
 use std::ffi::OsStr;

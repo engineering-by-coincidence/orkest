@@ -352,6 +352,18 @@ function safeTrailingTextArg(text) {
   return safe.startsWith("-") ? ["--", safe] : [safe];
 }
 
+function terminalMatchesSession(term, chosenSession) {
+  if (!term) return false;
+  return cleanText(term.labels?.["ork.session"] || "", 128) === chosenSession;
+}
+
+function terminalMayBeIdle(term) {
+  const labelState = cleanText(term?.labels?.["ork.state"] || "", 32).toLowerCase();
+  if (labelState === "working" || labelState === "asking") return false;
+  const status = cleanText(String(term?.status || ""), 32).toLowerCase();
+  return !["working", "running", "busy", "active", "blocked", "asking", "waiting"].includes(status);
+}
+
 export async function deliverAgentMessage(
   view,
   { hcFn, execFn, homeDir, terminalsFn },
@@ -367,13 +379,21 @@ export async function deliverAgentMessage(
     if (isRemote) {
       return { ok: false, message: "Cannot steer a run on another machine." };
     }
-    const res = await execOrkFor(
-      view,
-      execFn,
-      homeDir,
-      ["run", "steer", String(row.runId), ...safeTrailingTextArg(text)],
-      8000,
-    );
+    let res;
+    try {
+      res = await execOrkFor(
+        view,
+        execFn,
+        homeDir,
+        ["run", "steer", String(row.runId), ...safeTrailingTextArg(text)],
+        15_000,
+      );
+    } catch {
+      return {
+        ok: false,
+        message: "No answer from ork; it may or may not arrive. Draft kept.",
+      };
+    }
     const note = cleanText(res?.stdout || res?.stderr || "", 240);
     if (res?.code !== 0) {
       return { ok: false, message: note || "Could not steer worker. Draft kept." };
@@ -381,21 +401,33 @@ export async function deliverAgentMessage(
     return { ok: true, message: note || `Steered ${row.shortName}` };
   }
 
+  const chosenSession = cleanText(row.session || "", 128);
+  let sessionMismatch = false;
   let useMail = !isRemote && Boolean(mailOnly || !row.terminal);
   if (!useMail) {
     if (!row.terminal) {
       return { ok: false, message: "Agent busy. Open the session to respond." };
     }
     const termList = typeof terminalsFn === "function" ? terminalsFn() : null;
-    const term = Array.isArray(termList)
-      ? termList.find((item) => item?.address === row.terminal)
-      : null;
-    const hcArgs =
-      term?.status === "done"
-        ? ["send", "--json", "--", row.terminal, text]
-        : ["send", "--if", "idle", "--json", "--", row.terminal, text];
-    const res = await hcFn(hcArgs);
-    useMail = res?.code !== 0;
+    const hasList = Array.isArray(termList);
+    const term = hasList ? termList.find((item) => item?.address === row.terminal) : null;
+    const matches = chosenSession
+      ? terminalMatchesSession(term, chosenSession)
+      : !hasList || terminalMatchesSession(term, "");
+    if (!matches) {
+      sessionMismatch = true;
+      useMail = true;
+    } else if (term && !terminalMayBeIdle(term)) {
+      useMail = true;
+    } else {
+      const status = cleanText(String((term ?? row)?.status || ""), 32).toLowerCase();
+      const sendArgs =
+        status === "done"
+          ? ["send", "--json", "--", row.terminal, text]
+          : ["send", "--if", "idle", "--json", "--", row.terminal, text];
+      const res = await hcFn(sendArgs);
+      useMail = res?.code !== 0;
+    }
   }
 
   if (!useMail) {
@@ -403,7 +435,10 @@ export async function deliverAgentMessage(
   }
 
   if (isRemote) {
-    return { ok: false, message: "Agent busy. Open the session to respond." };
+    const message = sessionMismatch
+      ? "Session changed in that terminal. Open the session to respond."
+      : "Agent busy. Open the session to respond.";
+    return { ok: false, message };
   }
 
   const recipient = row.session || row.name || row.fullName;

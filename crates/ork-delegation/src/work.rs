@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use ork_harness::{Launcher, News, Stream, Turn};
 use rustix::process::{Pid, Signal, kill_process};
 
+use crate::credits::CreditStop;
 use crate::{ADDITION, ANSWER, COMPLAINTS, Kind, PAUSE, Run, RunError, VARIABLE};
 
 /// How long a worker that has closed its output gets to end by itself.
@@ -39,7 +40,7 @@ while kill -0 "$0"; do
         10) kill -TERM "$0" ;;
         13) kill -KILL "$0"; exit ;;
     esac
-    /bin/sleep 1
+    /bin/sleep 1 >/dev/null
     seconds=$((seconds + 1))
 done"#;
 
@@ -54,6 +55,15 @@ const MOST_RETURNS: usize = 10;
 enum Stop {
     TimeUp,
     Credits,
+    UnwatchedCredits,
+}
+
+struct WatchGuard(Child);
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill().and_then(|()| self.0.wait());
+    }
 }
 
 /// How a turn of a worker ended.
@@ -79,17 +89,18 @@ impl Run {
     ) -> Result<Option<String>, RunError> {
         let mut text = text.to_owned();
         let mut returns = 0;
+        let mut from_addition = false;
         loop {
-            let turn = self.turn(launcher, &text, limit);
+            let turn = self.turn(launcher, &text, limit, from_addition);
             let turn = turn.map_err(RunError::Start).inspect_err(|error| {
                 self.end(Err(error.to_string()));
             });
             let end = turn?;
-            text = match end.addition {
-                Some(addition) => addition,
+            (text, from_addition) = match end.addition {
+                Some(addition) => (addition, true),
                 None if end.gave_up && returns < MOST_RETURNS => {
                     returns += 1;
-                    after_refusal.to_owned()
+                    (after_refusal.to_owned(), false)
                 }
                 None => return Ok(self.end(end.outcome)),
             };
@@ -98,7 +109,13 @@ impl Run {
     }
 
     /// Lets the worker do one turn.
-    fn turn(&mut self, launcher: &Launcher, text: &str, limit: Duration) -> io::Result<End> {
+    fn turn(
+        &mut self,
+        launcher: &Launcher,
+        text: &str,
+        limit: Duration,
+        from_addition: bool,
+    ) -> io::Result<End> {
         let order = &self.record.order;
         let turn = Turn {
             may_write: order.kind == Kind::Run,
@@ -117,12 +134,24 @@ impl Run {
             .stdout(Stdio::piped())
             .stderr(File::create(self.directory.join(COMPLAINTS))?)
             .spawn()?;
-        let mut watch = watch(&child)?;
+        let watch = WatchGuard(watch(&child, &self.lock)?);
+        if from_addition {
+            let _ = fs::remove_file(self.directory.join(ADDITION));
+        }
         feed(child.stdin.take(), input);
         let lines = lines(child.stdout.take());
         let mut stream = Stream::new(launcher.worker);
-        let stopped = self.listen(&mut child, &lines, &mut stream, limit)?;
-        let _ = watch.kill().and_then(|()| watch.wait());
+        let mut stopped = self.listen(&mut child, &lines, &mut stream, limit)?;
+        drop(watch);
+        let session = stream.session_id().or(self.record.order.session.as_deref());
+        if stopped != Some(Stop::Credits)
+            && self
+                .credits_watch
+                .as_mut()
+                .is_some_and(|w| w.check_final(session))
+        {
+            stopped = Some(Stop::Credits);
+        }
         let can_go_on = stopped.is_none() && stream.session().is_some();
         let addition = can_go_on.then(|| self.addition()).flatten();
         let gave_up = can_go_on && stream.gave_up();
@@ -137,6 +166,9 @@ impl Run {
     fn outcome(&self, stream: Stream, stopped: Option<Stop>) -> Result<String, String> {
         if stopped == Some(Stop::Credits) {
             return Err("it began to spend credits".to_owned());
+        }
+        if stopped == Some(Stop::UnwatchedCredits) {
+            return Err("could not read its quota or find a readable session log".to_owned());
         }
         stream.finish().map_err(|reason| {
             if stopped == Some(Stop::TimeUp) {
@@ -187,12 +219,11 @@ impl Run {
 
     fn stop_reason(&mut self, stream: &Stream, limit: Duration) -> Option<Stop> {
         let session = stream.session_id().or(self.record.order.session.as_deref());
-        if self
-            .credits_watch
-            .as_mut()
-            .is_some_and(|watch| watch.poll(session))
-        {
-            return Some(Stop::Credits);
+        if let Some(stop) = self.credits_watch.as_mut().and_then(|it| it.poll(session)) {
+            return Some(match stop {
+                CreditStop::Spent => Stop::Credits,
+                CreditStop::NoLog => Stop::UnwatchedCredits,
+            });
         }
         (self.begun.elapsed() >= limit).then_some(Stop::TimeUp)
     }
@@ -214,12 +245,9 @@ impl Run {
         }
     }
 
-    /// Takes what someone wants to tell the worker. That one waits until it is gone.
+    /// Reads what someone wants to tell the worker. The file stays until the resumed CLI starts.
     fn addition(&self) -> Option<String> {
-        let path = self.directory.join(ADDITION);
-        let text = fs::read_to_string(&path).ok()?;
-        fs::remove_file(path).ok()?;
-        Some(text)
+        fs::read_to_string(self.directory.join(ADDITION)).ok()
     }
 
     /// This is for those who look on, so a failure is no reason to stop the work.
@@ -255,11 +283,11 @@ impl Run {
     }
 }
 
-fn watch(child: &Child) -> io::Result<Child> {
+fn watch(child: &Child, lock: &File) -> io::Result<Child> {
     Command::new("/bin/sh")
         .args(["-c", WATCH, &child.id().to_string()])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(lock.try_clone()?)
         .stderr(Stdio::null())
         .spawn()
 }
@@ -300,6 +328,9 @@ fn entry(seconds: u64, text: &str) -> String {
 /// Ends a worker that is still running.
 fn stop(child: &mut Child) -> io::Result<()> {
     for (signal, patience) in SIGNALS {
+        if child.try_wait()?.is_some() {
+            break;
+        }
         // It may be about to end anyway.
         let _ = kill_process(Pid::from_child(child), signal);
         if has_ended_within(child, patience)? {

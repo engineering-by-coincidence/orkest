@@ -19,6 +19,8 @@ pub struct Account {
     pub harness: String,
     pub account: String,
     pub name: String,
+    #[serde(skip)]
+    pub key_hash: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub struct Report {
 #[derive(Clone, Deserialize, Serialize)]
 struct Saved {
     account: Account,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key_hash: Option<String>,
     tried: Option<u64>,
     read: Option<u64>,
     problem: Option<String>,
@@ -134,9 +138,7 @@ impl Quota {
         let ran = should_ask(&entry, now());
         if ran {
             entry.record(ask(&entry.account), now());
-            if let Some(existing) = known.iter_mut().find(|it| {
-                it.account.harness == account.harness && it.account.account == account.account
-            }) {
+            if let Some(existing) = known.iter_mut().find(|it| same_account(it, account)) {
                 existing.clone_from(&entry);
             } else {
                 known.push(entry.clone());
@@ -173,12 +175,25 @@ impl Quota {
     }
 }
 
+/// Short digest of an API key so a saved balance counts only for the key that read it.
+pub fn key_hash(key: &str) -> String {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in key.bytes() {
+        h = (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    format!("{:016x}", h ^ (h >> 31))
+}
+
+fn same_account(s: &Saved, a: &Account) -> bool {
+    s.account.harness == a.harness && s.account.account == a.account && s.key_hash == a.key_hash
+}
+
 fn saved(account: &Account, known: &[Saved]) -> Saved {
-    let previous = known.iter().find(|saved| {
-        saved.account.harness == account.harness && saved.account.account == account.account
-    });
+    let previous = known.iter().find(|saved| same_account(saved, account));
     Saved {
         account: account.clone(),
+        key_hash: account.key_hash.clone(),
         tried: previous.and_then(|it| it.tried),
         read: previous.and_then(|it| it.read),
         problem: previous.map_or_else(|| Some("not read yet".to_owned()), |it| it.problem.clone()),
@@ -242,6 +257,7 @@ fn due(reading: &Saved, now: u64) -> bool {
         .iter()
         .flat_map(|pool| &pool.windows)
         .filter_map(|window| window.resets)
+        .chain(reading.usage.credits.as_ref().and_then(|it| it.resets))
         .any(|reset| {
             reading
                 .read
@@ -280,6 +296,7 @@ mod tests {
             harness: "kiro".into(),
             account: "/u/.kiro".into(),
             name: "Kiro".into(),
+            key_hash: None,
         };
         let report = Quota::new(&home).read(
             &[account],
@@ -306,7 +323,9 @@ mod tests {
                 harness: "codex".into(),
                 account: "a".into(),
                 name: "A".into(),
+                key_hash: None,
             },
+            key_hash: None,
             tried: Some(1000),
             read: Some(1000),
             problem: None,

@@ -20,9 +20,9 @@ pub(crate) struct Environment {
     /// From HOME alone. The standard library would fall back to the account database, so a
     /// process with a scrubbed environment would reach the real home without being told to.
     pub(crate) user_home: Option<PathBuf>,
-    xdg_data_home: Option<PathBuf>,
     claude_home: Option<PathBuf>,
     codex_home: Option<PathBuf>,
+    opencode_home: Option<PathBuf>,
     openrouter_key: Option<String>,
     path: OsString,
     pub(crate) temporary: PathBuf,
@@ -115,9 +115,11 @@ impl Environment {
                 .collect(),
             ork_home: std::env::var_os(ork_home::VARIABLE),
             user_home: directory("HOME").filter(|home| home.is_absolute()),
-            xdg_data_home: directory("XDG_DATA_HOME").filter(|path| path.is_absolute()),
             claude_home: directory("CLAUDE_CONFIG_DIR"),
             codex_home: directory("CODEX_HOME"),
+            opencode_home: directory("XDG_DATA_HOME")
+                .filter(|path| path.is_absolute())
+                .map(|base| base.join("opencode")),
             openrouter_key: text("OPENROUTER_API_KEY"),
             path: std::env::var_os("PATH").unwrap_or_default(),
             temporary: std::env::temp_dir(),
@@ -168,7 +170,11 @@ impl Environment {
 
     /// Whose account an interactive session of `harness` uses.
     pub(crate) fn harness_account(&self, harness: Harness) -> String {
-        let worker = harness.worker();
+        self.worker_account(harness.worker())
+    }
+
+    /// Whose account `worker` uses in this environment.
+    pub(crate) fn worker_account(&self, worker: Worker) -> String {
         self.account_of(worker, self.home_for(worker))
     }
 
@@ -176,7 +182,8 @@ impl Environment {
         match worker {
             Worker::ClaudeCode => self.claude_home.as_deref(),
             Worker::Codex => self.codex_home.as_deref(),
-            _ => None,
+            Worker::OpenCode => self.opencode_home.as_deref(),
+            Worker::Antigravity | Worker::Kiro => None,
         }
     }
 
@@ -204,15 +211,12 @@ impl Environment {
 
     /// The key from `OPENROUTER_API_KEY` or `auth.json` in the `opencode` data directory.
     pub(crate) fn openrouter_key(&self) -> Option<String> {
-        let data = self
-            .xdg_data_home
-            .clone()
-            .or_else(|| {
-                self.user_home
-                    .as_ref()
-                    .map(|home| home.join(".local/share"))
-            })
-            .map(|base| base.join("opencode"));
+        let usual = || {
+            self.user_home
+                .as_ref()
+                .map(|h| h.join(Worker::OpenCode.usual_home()))
+        };
+        let data = self.opencode_home.clone().or_else(usual);
         ork_harness::usage::openrouter_key(self.openrouter_key.as_deref(), data.as_deref())
     }
 

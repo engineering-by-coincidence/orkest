@@ -203,7 +203,7 @@ export async function refreshSelectedScreenForView(view, cx) {
 }
 
 export function sendAgentMessageForView(view, cx) {
-  const row = view.inboxSelection(view.inbox());
+  const row = view.inboxSelection(view.inbox()) || view.selectedRow;
   const text = view.inboxInput.value().trim();
   if (text.length > 2000) {
     view.setBanner("Message exceeds 2,000 characters", "blocked");

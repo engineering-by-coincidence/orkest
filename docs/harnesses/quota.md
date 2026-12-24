@@ -55,7 +55,9 @@ OpenCode spends from an OpenRouter credit balance when a key is available in
 `OPENROUTER_API_KEY`, or else at `openrouter.key` in
 `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json`. Without a key there is no
 OpenRouter account. The account uses harness `opencode`, name `OpenRouter`, and
-the same OpenCode home path that `ork run` reports.
+the same OpenCode home path (`$XDG_DATA_HOME/opencode` or `~/.local/share/opencode`) that `ork run`
+and `policy.json` use. A saved balance counts only for the key it was read with:
+`quota/readings.json` saves a short hash of that key beside the reading, never the key itself.
 
 System `curl` requests `GET https://openrouter.ai/api/v1/key` and
 `GET https://openrouter.ai/api/v1/credits` in one call with

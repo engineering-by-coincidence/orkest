@@ -113,17 +113,15 @@ impl Pool {
 }
 
 impl Reading {
-    /// Which allowance of this account is used up for `model` at `now`, if a fresh reading says
-    /// so. Unknown or failed readings refuse nothing.
+    /// Which allowance is used up for `model` at `now`, if a reading on file says so before reset.
     pub fn used_up(&self, model: &str, now: u64) -> Option<Exhausted> {
-        if self.read.is_none() || self.problem.is_some() {
-            return None;
-        }
+        self.read?;
         if self.account.harness == "kiro" {
             let credits = self.credits.as_ref().filter(|it| !it.unlimited)?;
-            return (credits.left? <= 0.0).then(|| Exhausted {
+            let unreset = credits.resets.is_none_or(|reset| reset > now);
+            return (credits.left? <= 0.0 && unreset).then(|| Exhausted {
                 window: "credits".to_owned(),
-                resets: credits.resets.filter(|reset| *reset > now),
+                resets: credits.resets,
                 has_credits: false,
             });
         }
@@ -153,6 +151,18 @@ impl Reading {
             resets: window.allowance.resets,
             has_credits,
         })
+    }
+
+    /// True when read within `max_age` at `now` and every matching limit still has allowance left.
+    pub fn has_allowance_for(&self, model: &str, now: u64, max_age: u64) -> bool {
+        let recent = self.read.is_some_and(|r| r <= now && now - r <= max_age);
+        let mut windows = self
+            .pools
+            .iter()
+            .filter(|pool| pool.counts_for(model))
+            .flat_map(|pool| &pool.windows)
+            .peekable();
+        recent && windows.peek().is_some() && windows.all(|w| w.allowance.left >= 0.5)
     }
 
     /// Cuts this reading down to the pools that count for `model`, shortest window first.

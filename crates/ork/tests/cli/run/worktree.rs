@@ -161,13 +161,16 @@ fn a_consultation_does_not_block_a_task_and_a_killed_task_releases_its_lock() {
     drop(consult);
     wait_until("consult stops", || stopped.exists());
 
-    // Abrupt process termination releases the worktree lock at once.
+    // Abrupt process termination releases the worktree lock once the worker has stopped.
     let busy_sandbox = busy();
     let hand = ["run", "--harness", "codex", "--model", "m-1", "Fix."];
     let killed = busy_sandbox.prepare(&hand).start();
     wait_for_words(&busy_sandbox);
     drop(killed);
     wait_until("worker stops", || busy_sandbox.path("stopped").exists());
+    wait_until("lock released", || {
+        !busy_sandbox.ork(&["status"]).stdout.contains("run 1 ")
+    });
 
     install(&busy_sandbox, "codex", &print(WORKERS[1].2));
     let after_kill = busy_sandbox.ork(&hand);
@@ -175,6 +178,61 @@ fn a_consultation_does_not_block_a_task_and_a_killed_task_releases_its_lock() {
         (after_kill.code, after_kill.stdout.as_str()),
         (Some(0), "ANSWER\n")
     );
+}
+
+#[test]
+fn a_killed_run_keeps_its_worktree_locked_until_its_worker_finishes_stopping() {
+    let sandbox = Sandbox::new();
+    let (main, _) = sandbox.repository();
+    let (signalled, ended) = (sandbox.path("signalled"), sandbox.path("ended"));
+    let answer = WORKERS[1].2;
+    let start = answer
+        .replace("ANSWER", "I look.")
+        .trim_end_matches(r#"{"type":"turn.completed"}"#)
+        .to_owned();
+    let script = format!(
+        "[ \"$ORK_RUN\" = quota ] && exit 1\n\
+         /bin/cat > /dev/null\n\
+         if [ -e '{}' ]; then\n{}\nexit 0\nfi\n\
+         trap 'echo > \"{}\"; /bin/sleep 0.8; echo > \"{}\"; exit 1' INT\n\
+         {}\n\
+         while :; do /bin/sleep 0.05; done",
+        ended.display(),
+        print(answer),
+        signalled.display(),
+        ended.display(),
+        print(&start),
+    );
+    sandbox.script("bin/codex", &script);
+
+    let main_dir = main.display().to_string();
+    let hand = [
+        "run", "--harness", "codex", "--model", "m-1", "--in", &main_dir, "Work.",
+    ];
+    let killed = sandbox.prepare(&hand).start();
+    wait_for_words(&sandbox);
+    drop(killed);
+    wait_until("watcher signals worker", || signalled.exists());
+
+    // The supervisor is dead, yet the worker is still finishing; a second task must be refused.
+    let too_soon = sandbox.ork(&hand);
+    let refusal = format!(
+        "error: run 1 works in {} at the moment\n\
+         wait for it with ork run follow 1, or use another worktree\n",
+        main.display()
+    );
+    assert_eq!((too_soon.code, too_soon.stderr), (Some(1), refusal));
+
+    wait_until("worker exits", || ended.exists());
+    wait_until("watcher releases lock", || {
+        sandbox
+            .ork(&["status"])
+            .stdout
+            .lines()
+            .all(|line| !line.starts_with("run 1 "))
+    });
+    let after = sandbox.ork(&hand);
+    assert_eq!((after.code, after.stdout.as_str()), (Some(0), "ANSWER\n"));
 }
 
 #[test]

@@ -7,7 +7,9 @@ otherwise.
 ## Web lookup for a consultation
 
 A model that reads a project could carry something out of it in a search query or a page request, so
-`ork consult` switches web access off unless `--web` is given.
+`ork consult` switches web access off unless `--web` is given on that consultation. `--web` counts
+for one question only: a follow-up `ork consult --after` without `--web` has no web access, whatever
+the earlier one had, and one with `--web` has it.
 
 | Harness     | Without `--web`                           | With `--web`                                                               |
 | ----------- | ----------------------------------------- | -------------------------------------------------------------------------- |
@@ -66,11 +68,20 @@ The account is spending bought credits when:
 
 ## What follows for ork
 
-- Unless a covering entry in `~/.config/ork/policy.json` has `"credits": true`, `ork` checks the new
-  complete lines of the session's rollout file every two seconds.
+- When quota cannot be read afresh, the last saved reading still counts: if it says a limit is used
+  up and that limit has not reset since, the run is refused as with a fresh reading.
+- Unless a covering entry in `~/.config/ork/policy.json` has `"credits": true`, a Codex run on a
+  login account needs either a reading from the last hour with something left in every matching
+  limit, or a rollout log of the run that the watch can read. With neither, it does not start when
+  the log directory or file cannot be read, or is stopped as soon as the watch has not found a
+  readable log for two minutes.
+- While Codex works, `ork` checks the new complete lines of the session's rollout file every two
+  seconds, and checks the log once more after the child exits so short runs report spending too.
 - On a resumed session (`--after`), lines already in that rollout file before the new run starts are
   skipped so earlier spending does not stop a run after a reset.
-- When credit spending is seen, `ork` interrupts the worker (`SIGINT`, then `SIGTERM` and `SIGKILL` if
-  needed), leaves any files the worker changed in place, reports why on standard error, and records the
-  reason in `record.json`.
-- A rollout file that is missing, unreadable, partial or lacking `rate_limits` stops nothing.
+- When credit spending is seen, `ork` interrupts the worker (`SIGINT`, then `SIGTERM` and `SIGKILL`
+  if needed), leaves any files the worker changed in place, reports why on standard error, and
+  records the reason in `record.json`.
+- Partial lines and lines without `rate_limits` in a readable rollout file stop nothing. Because
+  Codex logs `rate_limits` after a request, the watch notices spending after it has begun and cannot
+  prevent the first request.

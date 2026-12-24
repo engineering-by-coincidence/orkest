@@ -19,6 +19,8 @@ use std::{fmt, io};
 use ork_home::{at, create_private, replace};
 use serde::{Deserialize, Serialize};
 
+pub use crate::credits::verify_codex_log;
+pub use crate::look::Steered;
 pub use crate::policy::{Policy, Refusal};
 
 /// Set for a worker, and for everything it starts. It holds the number of the run.
@@ -103,7 +105,7 @@ pub struct Run {
     begun: Instant,
     log: File,
     credits_watch: Option<credits::CreditsWatch>,
-    _lock: File,
+    lock: File,
 }
 
 /// Why something could not be done with a run.
@@ -121,6 +123,8 @@ pub enum RunError {
     OtherAccount(u32, String, String),
     /// It is too late to tell the worker something.
     HasEnded(u32),
+    /// It failed before the worker could go on with what it was told.
+    Failed(u32, String),
     Look(io::Error),
     Start(io::Error),
     Tell(io::Error),
@@ -147,6 +151,7 @@ impl fmt::Display for RunError {
                 "run {id} was on the account of {before}, and would go on with that of {now}"
             ),
             Self::HasEnded(id) => write!(formatter, "run {id} has ended"),
+            Self::Failed(id, reason) => write!(formatter, "run {id} failed: {reason}"),
             Self::Look(error) => write!(formatter, "could not look it up: {error}"),
             Self::Start(error) => write!(formatter, "could not start it: {error}"),
             Self::Tell(error) => write!(formatter, "could not pass it on: {error}"),
@@ -230,7 +235,7 @@ impl Runs {
             directory,
             begun: Instant::now(),
             credits_watch: None,
-            _lock: lock,
+            lock,
         };
         run.save()?;
         Ok(run)
@@ -286,9 +291,10 @@ impl Runs {
 
 impl Run {
     /// Stops this run as soon as Codex's session rollout log shows that the account spends bought
-    /// credits.
-    pub fn stop_on_credits(&mut self, codex_home: &Path) {
-        let watch = credits::CreditsWatch::new(codex_home, self.record.order.session.as_deref());
+    /// credits, or after two minutes without a readable log when `require_log` is true.
+    pub fn stop_on_credits(&mut self, codex_home: &Path, require_log: bool) {
+        let session = self.record.order.session.as_deref();
+        let watch = credits::CreditsWatch::new(codex_home, session, require_log);
         self.credits_watch = Some(watch);
     }
 

@@ -27,9 +27,10 @@ adding a command, a store or a harness.
 4. **Delegation.** A session hands a bounded task, or a question, to another vendor's CLI and gets
    the result back, with a record of what ran. A question can be looked up on the web if the caller
    says so; Antigravity cannot switch its search off, and `ork` says so. A start is refused when the
-   allowance is used up, except with OpenCode, which pays from a balance; a run is stopped when it
-   begins to spend bought credits in Codex (the only one that goes on with them by itself), unless
-   the user allows that. A task is also refused while another one runs in the same worktree.
+   allowance is used up, except with OpenCode, which pays from a balance; a run is stopped once
+   Codex's log shows that it has begun to spend bought credits (the only one that goes on with them
+   by itself; the watch cannot prevent the first request), unless the user allows that. A task is
+   also refused while another one runs in the same worktree.
 5. **Quota.** What is left of the allowance of each account, when that resets, whether it will last
    until then or expire unused, and what is left of a balance or was spent. This covers the accounts
    of Claude Code, Codex, Antigravity, Kiro and OpenRouter (`ork status` says which one a session
@@ -104,7 +105,8 @@ has changed.
   - the quota of the agent in front and of all accounts, with balances and spending.
 - **Labels.** A hook that runs in a terminal of Herdr puts on it what the plugin shows there: name,
   session, harness, model, effort, state, sub-agent count, caption and quota. Herdr carries labels
-  from one machine to another. An account, a path or a balance is never on one.
+  from one machine to another. `ork` puts no account, path or balance on a label itself; a caption
+  is what an agent says or the first line of a task.
 - **Workers.** What `ork run` and `ork consult` start from a terminal of Herdr gets a terminal of
   its own below that of the caller, where one can watch the model think and work.
 - **The menu bar app for macOS and the widget for Plasma** draw `ork quota --json`. Both are

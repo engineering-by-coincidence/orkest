@@ -7,7 +7,7 @@ import { AMP_USAGE_DOCK_KEY, AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palett
 import { deliverAgentMessage, launchHarnessTab } from "./shared/controller.js";
 
 export function sendAmpAgentMessage(view, cx) {
-  const row = view.inboxSelection(view.inbox());
+  const row = view.inboxSelection(view.inbox()) || view.selectedRow;
   const text = view.inboxInput.value().trim();
   if (text.length > 2000) {
     view.setBanner("Message exceeds 2,000 characters", "blocked");

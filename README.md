@@ -135,9 +135,9 @@ The closest directory counts. A worktree has to obey what its repository says as
 `ork run` calls it: the home with the login, or the name of the variable with a key. For OpenCode and
 Kiro, `ork` always names the home of the login, also when a key in the environment pays, so a policy
 cannot tell the two apart there. `"credits": true` lets a Codex run spend bought credits once the
-account's allowance is used up; without it, such a run is refused at the start and stopped if it reaches
-them while it works. A mistake in this file, such as a directory that does not exist, stops both commands
-everywhere.
+account's allowance is used up; without it, such a run is refused at the start and stopped once its
+session log shows spending — the watch notices spending after it has begun, and cannot prevent the first
+request. A mistake in this file, such as a directory that does not exist, stops both commands everywhere.
 
 ## Develop
 

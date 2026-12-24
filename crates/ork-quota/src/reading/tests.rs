@@ -118,6 +118,7 @@ fn used_up_checks_matching_pools_half_percent_threshold_and_resets() {
             harness: "codex".into(),
             account: "/u/.codex".into(),
             name: "Codex".into(),
+            key_hash: None,
         },
         plan: None,
         read: Some(100),
@@ -160,7 +161,13 @@ fn used_up_checks_matching_pools_half_percent_threshold_and_resets() {
         })
     );
     reading.problem = Some("offline".into());
-    assert_eq!(reading.used_up("gpt-6-sol", 200), None);
+    assert!(reading.used_up("gpt-6-sol", 200).is_some());
+    assert_eq!(reading.used_up("gpt-6-sol", 500), None);
+    assert!(!reading.has_allowance_for("gpt-6-sol", 500, 3600));
+    reading.pools[0].windows[0].allowance.left = 0.5;
+    assert!(reading.has_allowance_for("gpt-6-sol", 3700, 3600));
+    assert!(!reading.has_allowance_for("gpt-6-sol", 3701, 3600));
+    assert!(!reading.has_allowance_for("gpt-6-sol", 99, 3600));
 }
 
 #[test]
@@ -170,6 +177,7 @@ fn kiro_is_used_up_only_when_bounded_credits_reach_zero() {
             harness: "kiro".into(),
             account: "/u/.kiro".into(),
             name: "Kiro".into(),
+            key_hash: None,
         },
         plan: None,
         read: Some(100),
@@ -193,6 +201,7 @@ fn kiro_is_used_up_only_when_bounded_credits_reach_zero() {
             has_credits: false,
         })
     );
+    assert_eq!(make(Some(0.0), false).used_up("auto", 800), None);
 }
 
 #[test]
@@ -211,6 +220,7 @@ fn model_slice_filters_pools_sorts_windows_and_omits_account_fields() {
             harness: "claude-code".into(),
             account: "/secret/home/.claude".into(),
             name: "Claude Code".into(),
+            key_hash: None,
         },
         plan: Some("max".into()),
         read: Some(1_798_051_628),
@@ -274,6 +284,7 @@ fn model_slice_requires_matching_windows_and_never_carries_credits() {
             harness: "codex".into(),
             account: "/secret/home/.codex".into(),
             name: "Codex".into(),
+            key_hash: None,
         },
         plan: Some("pro".into()),
         read: Some(100),

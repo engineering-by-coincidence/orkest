@@ -194,13 +194,14 @@ describe("running Herdr window findings", () => {
     const runCase = async ({ address, machine = null, status, hcCode, session = "sess-1" }) => {
       const hcCalls = [];
       const orkCalls = [];
+      const labels = session ? { "ork.session": session } : {};
       const res = await deliverAgentMessage(
         view,
         {
           hcFn: async (args) => (hcCalls.push(args), { code: hcCode, stdout: "", stderr: "" }),
           execFn: async (_b, args) => (orkCalls.push(args), { code: 0, stdout: "mailed ok\n", stderr: "" }),
           homeDir: "/home/u",
-          terminalsFn: () => [{ address, status }],
+          terminalsFn: () => [{ address, status, labels }],
         },
         { shortName: "phobos", session, terminal: address, machine },
         "Next step",
@@ -231,11 +232,17 @@ describe("running Herdr window findings", () => {
     for (const st of ["idle", "working", "blocked"]) {
       const hcCode = st === "idle" ? 0 : 1;
       const local = await runCase({ address: "t12", status: st, hcCode });
-      assert.deepEqual(local.hcCalls, [["send", "--if", "idle", "--json", "--", "t12", "Next step"]]);
+      assert.deepEqual(
+        local.hcCalls,
+        st === "idle" ? [["send", "--if", "idle", "--json", "--", "t12", "Next step"]] : [],
+      );
       assert.deepEqual(local.orkCalls, st === "idle" ? [] : [["mail", "send", "--to", "sess-1", "Next step"]]);
 
       const remote = await runCase({ address: "machine/t7", machine: "machine", status: st, hcCode, session: "" });
-      assert.deepEqual(remote.hcCalls, [["send", "--if", "idle", "--json", "--", "machine/t7", "Next step"]]);
+      assert.deepEqual(
+        remote.hcCalls,
+        st === "idle" ? [["send", "--if", "idle", "--json", "--", "machine/t7", "Next step"]] : [],
+      );
       assert.deepEqual(remote.orkCalls, []);
       assert.equal(remote.res.ok, st === "idle");
       if (st !== "idle") assert.equal(remote.res.message, "Agent busy. Open the session to respond.");
@@ -249,10 +256,10 @@ describe("running Herdr window findings", () => {
         execFn: async () => ({ code: 0, stdout: "", stderr: "" }),
         homeDir: "/home/u",
       },
-      { shortName: "phobos", session: "sess-1", terminal: "t12", status: "done" },
+      { shortName: "phobos", session: "", terminal: "t12", status: "done" },
       "Fallback check",
     );
-    assert.deepEqual(withoutListCalls, [["send", "--if", "idle", "--json", "--", "t12", "Fallback check"]]);
+    assert.deepEqual(withoutListCalls, [["send", "--json", "--", "t12", "Fallback check"]]);
 
     const program = { key: "claude", name: "Claude Code", agent: true };
     const labels = { "ork.session": "s-12", "ork.name": "phobos-a1", "ork.harness": "claude-code" };

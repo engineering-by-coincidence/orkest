@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
-use ork_delegation::{Kind, Order, Policy, Record, Run, RunError, Runs, real_directory};
+use ork_delegation::{
+    Kind, Order, Policy, Record, Run, RunError, Runs, Steered, real_directory, verify_codex_log,
+};
 use ork_harness::{Launcher, Worker};
 use ork_home::Home;
 use ork_sessions::{Session, Sessions, in_main_worktree, worktree};
@@ -109,7 +111,7 @@ fn prepare(
     };
     let continues_same = order.after.is_some() && order.kind == kind;
     order.kind = kind;
-    order.web = kind == Kind::Consult && (web || (continues_same && order.web));
+    order.web = kind == Kind::Consult && web;
     let caller = running(&Sessions::new(home.root()), environment);
     order.caller = caller.as_ref().map(|own| own.name.clone());
     order.directory = real_directory(&order.directory)
@@ -122,9 +124,20 @@ fn prepare(
     {
         return Err(fail(RunError::SameWorktree(id, root)));
     }
-    let credit_note = check_allowance(
+    let (credit_note, has_recent_allowance) = check_allowance(
         &launcher, &order, allows_credits, &policy_file, home, environment,
     )?;
+    let codex_watch = watched_codex_home(&launcher, &order, allows_credits, environment);
+    if !has_recent_allowance
+        && let Some(ref codex_home) = codex_watch
+        && let Err(error) = verify_codex_log(codex_home, order.session.as_deref())
+    {
+        let reason = format!(
+            "could not read the quota on the account of {}, and cannot watch its session log: {error}",
+            order.account
+        );
+        return Err(Error::AllowanceUsedUp(reason));
+    }
     let mut run = runs
         .begin(order, environment::now().as_secs(), worktree)
         .map_err(fail)?;
@@ -146,10 +159,8 @@ fn prepare(
     run.set_prompt(&prompt)
         .map_err(RunError::Start)
         .map_err(fail)?;
-    if let Some(codex_home) =
-        watched_codex_home(&launcher, &run.record.order, allows_credits, environment)
-    {
-        run.stop_on_credits(&codex_home);
+    if let Some(codex_home) = codex_watch {
+        run.stop_on_credits(&codex_home, !has_recent_allowance);
     }
     Ok(Prepared {
         launcher,
@@ -192,14 +203,22 @@ pub(crate) fn follow(id: u32, format: Format, environment: &Environment) -> Resu
 
 /// Tells a worker something while it works.
 pub(crate) fn steer(id: u32, words: &[String], environment: &Environment) -> Result<(), Error> {
+    if environment.is_worker {
+        return Err(Error::IsWorker);
+    }
     let runs = Runs::new(home(environment)?.root());
     let text = text(words)?;
     if text.is_empty() {
         return Err(Error::NoText);
     }
-    let told = runs.steer(id, &texts::addition(&text));
-    told.map_err(|error| failure(error, &runs, &environment.program))?;
-    output::note(&format!("run {id} was interrupted, and goes on with that"));
+    let steered = runs
+        .steer(id, &texts::addition(&text))
+        .map_err(|error| failure(error, &runs, &environment.program))?;
+    let what = match steered {
+        Steered::Arrived => "was interrupted, and goes on with that",
+        Steered::Waiting => "has not taken it yet; it is still waiting and will be delivered",
+    };
+    output::note(&format!("run {id} {what}"));
     Ok(())
 }
 
@@ -225,7 +244,8 @@ fn check_policy(order: &Order, environment: &Environment) -> Result<(bool, PathB
 }
 
 /// Checks the account's allowance before starting a worker. Returns a one-line note when going on
-/// spends bought credits that the policy allows.
+/// spends bought credits that the policy allows, and whether a reading from the last hour had
+/// allowance left in every matching limit.
 fn check_allowance(
     launcher: &Launcher,
     order: &Order,
@@ -233,22 +253,24 @@ fn check_allowance(
     policy_file: &Path,
     home: &Home,
     environment: &Environment,
-) -> Result<Option<String>, Error> {
+) -> Result<(Option<String>, bool), Error> {
     let Some(reading) =
         quota::reading_for(launcher.worker, launcher, &order.account, home, environment)
     else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let now = environment::now().as_secs();
+    let recent_allowance = reading.has_allowance_for(&order.model, now, 3600);
     let Some(exhausted) = reading.used_up(&order.model, now) else {
-        return Ok(None);
+        return Ok((None, recent_allowance));
     };
     if exhausted.has_credits && allows_credits {
-        return Ok(Some(format!(
+        let note = format!(
             "the {} allowance on the account of {} is used up; spending bought credits as allowed \
              by policy",
             exhausted.window, order.account
-        )));
+        );
+        return Ok((Some(note), false));
     }
     let reset = exhausted
         .resets
@@ -279,20 +301,18 @@ fn watched_codex_home(
     allows_credits: bool,
     environment: &Environment,
 ) -> Option<PathBuf> {
-    if launcher.worker != Worker::Codex
-        || allows_credits
-        || Worker::Codex
-            .account_variables()
-            .contains(&order.account.as_str())
+    let vars = Worker::Codex.account_variables();
+    if launcher.worker != Worker::Codex || allows_credits || vars.contains(&order.account.as_str())
     {
         return None;
     }
-    launcher.home.clone().or_else(|| {
+    let usual = || {
         environment
             .user_home
             .as_ref()
-            .map(|home| home.join(Worker::Codex.usual_home()))
-    })
+            .map(|h| h.join(Worker::Codex.usual_home()))
+    };
+    launcher.home.clone().or_else(usual)
 }
 
 fn check_model(worker: Worker, model: &str) -> Result<(), Error> {
@@ -316,7 +336,7 @@ fn failure(error: RunError, runs: &Runs, program: &str) -> Error {
         RunError::SameWorktree(id, _) => Some(format!(
             "wait for it with {program} run follow {id}, or use another worktree"
         )),
-        RunError::HasEnded(id) => {
+        RunError::HasEnded(id) | RunError::Failed(id, _) => {
             let record = runs.find(*id).ok();
             record.and_then(|record| next(&record, program))
         }
