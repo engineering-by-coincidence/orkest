@@ -22,7 +22,7 @@ printf '#!/bin/sh\nexit 1\n' > "$tmp/no-xcode/xcrun"
 cat > "$tmp/bin/launchctl" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$tmp/launchctl.log"
-[ "\$1" = "print" ] && exit 1 || exit 0
+[ "\$1" = "print" ] && [ ! -e "$tmp/stays" ] && exit 113 || exit 0
 EOF
 cat > "$tmp/bin/codesign" <<EOF
 #!/bin/sh
@@ -319,5 +319,18 @@ cat > "$plist" <<'EOF'
 EOF
 assert_has "$(sh "$here/install.sh" --remove)" "removed $plist"
 [ ! -e "$plist" ] || fail "failed to remove standalone plist"
+
+# 11. A service that does not end keeps its files.
+sh "$here/install.sh" >/dev/null
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
+chmod +x "$tmp/bin/sleep"
+touch "$tmp/stays"
+if sh "$here/install.sh" --remove >"$tmp/refuse.out" 2>&1; then
+    fail "removed an app that is still running"
+fi
+assert_has "$(cat "$tmp/refuse.out")" "does not end"
+[ -d "$app_dir" ] && [ -f "$plist" ] || fail "removed files of a running app"
+rm "$tmp/stays"
+assert_has "$(sh "$here/install.sh" --remove)" "removed $app_dir"
 
 echo "macos adapter tests: ok"

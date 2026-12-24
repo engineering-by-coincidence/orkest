@@ -411,7 +411,7 @@ fn failed_setup_appends_end_of_report_summary_of_what_remains_and_how_to_rerun()
     let last = rendered.last().unwrap();
     assert_eq!(
         last,
-        "Not done yet: setting up the harnesses (ork setup) and stopping the previous mail service. Fix what failed above and run cargo xtask install again."
+        "Not done yet: setting up the harnesses (ork setup) and stopping the previous mail service. Fix what failed above and run cargo xtask install again. That run makes copies of its own: to go back after it, copy those back first and these last."
     );
 
     fs::remove_file(home.join("Library/LaunchAgents/dev.loftshed.agent-mailbox.plist")).unwrap();
@@ -431,7 +431,7 @@ fn failed_setup_appends_end_of_report_summary_of_what_remains_and_how_to_rerun()
     assert_eq!(
         rep2.render().last().map(String::as_str),
         Some(
-            "Not done yet: setting up the harnesses (ork setup). Fix what failed above and run cargo xtask install --desktop again."
+            "Not done yet: setting up the harnesses (ork setup). Fix what failed above and run cargo xtask install --desktop again. That run makes copies of its own: to go back after it, copy those back first and these last."
         )
     );
 }

@@ -155,7 +155,10 @@ pub(crate) fn format_incomplete_note(items: &[&str], desktop: bool) -> String {
     } else {
         "cargo xtask install"
     };
-    format!("Not done yet: {pending}. Fix what failed above and run {retry_cmd} again.")
+    format!(
+        "Not done yet: {pending}. Fix what failed above and run {retry_cmd} again. That run makes \
+         copies of its own: to go back after it, copy those back first and these last."
+    )
 }
 
 pub(crate) fn shell_word(text: &str) -> String {
