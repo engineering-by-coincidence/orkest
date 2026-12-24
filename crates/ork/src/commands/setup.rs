@@ -95,12 +95,6 @@ fn explain(obstacle: Obstacle) -> &'static str {
         Obstacle::Off => "but switched off there, so it does nothing",
         Obstacle::Unknown => "Codex could not be asked whether it runs them",
         Obstacle::ForeignServer => "another server uses the name `ork` and was left alone",
-        Obstacle::ForeignPrevious => {
-            "another server uses the name `peer-mailbox` and was left alone"
-        }
-        Obstacle::ForeignBoth => {
-            "other servers use the names `ork` and `peer-mailbox` and were left alone"
-        }
     }
 }
 

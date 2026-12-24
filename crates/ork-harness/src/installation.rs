@@ -102,7 +102,7 @@ pub struct Outcome {
 #[serde(rename_all = "lowercase")]
 pub enum State {
     Installed,
-    /// Something is there, but not all that setup would write, or what the previous tool left is.
+    /// Something is there, but not all that setup would write.
     Outdated,
     Missing,
 }
@@ -118,10 +118,6 @@ pub enum Obstacle {
     Unknown,
     /// Another server already uses the name `ork`.
     ForeignServer,
-    /// Another server uses the name `peer-mailbox`.
-    ForeignPrevious,
-    /// Other servers use both `ork` and `peer-mailbox`.
-    ForeignBoth,
 }
 
 /// Why a part could not be handled. It is as it was.
@@ -155,8 +151,7 @@ impl Installation {
         homes.into_iter().map(installation).collect()
     }
 
-    /// Puts a part in, looks how it is, or takes it out. What the previous tool had for the same jobs
-    /// goes when a part comes in.
+    /// Puts a part in, looks how it is, or takes it out.
     pub fn handle(
         &self,
         task: Task,
@@ -180,10 +175,7 @@ impl Installation {
             Task::Check => (State::Missing, false),
         };
         let obstacle = self.obstacle(task, part, state, programs);
-        let foreign = matches!(
-            obstacle,
-            Some(Obstacle::ForeignServer | Obstacle::ForeignBoth)
-        );
+        let foreign = obstacle == Some(Obstacle::ForeignServer);
         Ok(Outcome {
             state: if foreign { State::Missing } else { state },
             has_changed,
