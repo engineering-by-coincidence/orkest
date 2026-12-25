@@ -162,9 +162,10 @@ fn exit_255_passes_on_ssh_stderr_and_explains_running_tasks() {
 
     let big = "x".repeat(300_000);
     for cmd in ["run", "consult"] {
-        let run = pair.sandbox.ork(&[
-            "--on", HOST, cmd, "--harness", "codex", "--model", "m-1", &big,
-        ]);
+        let task = [
+            "--on", HOST, cmd, "--harness", "codex", "--model", "m-1", "-",
+        ];
+        let run = pair.sandbox.prepare(&task).input(&big).run();
         assert_eq!(run.code, Some(1), "{cmd}");
         assert!(run.stderr.contains("Connection refused"));
         assert!(
