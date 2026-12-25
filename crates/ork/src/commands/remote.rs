@@ -108,8 +108,9 @@ pub(crate) fn run(
     let Some(host) = cli.on.as_deref() else {
         return Ok(None);
     };
-    let order = order(cli, host, environment)?;
-    let ssh = ssh(host, environment)?;
+    let policy = policy(host, environment)?;
+    let order = order(cli, host, &policy, environment)?;
+    let ssh = ssh(environment)?;
     let input = order.words.map(text).transpose()?;
     if input.as_deref() == Some("") {
         return Err(Error::NoText);
@@ -150,17 +151,26 @@ fn check(code: u8, host: &str) -> Result<(), Error> {
     Err(Error::Remote(reason))
 }
 
-/// The program that reaches this host, if the user allows that.
-fn ssh(host: &str, environment: &Environment) -> Result<PathBuf, Error> {
+/// What the user says about other machines, if they allow this one.
+fn policy(host: &str, environment: &Environment) -> Result<Policy, Error> {
     let user_home = environment.user_home.as_deref();
     let user_home = user_home.ok_or_else(|| io::Error::other("HOME is not an absolute path"));
     let policy = user_home.and_then(Policy::read).map_err(Error::Policy)?;
     policy.check_host(host).map_err(Error::NotAllowed)?;
+    Ok(policy)
+}
+
+fn ssh(environment: &Environment) -> Result<PathBuf, Error> {
     let ssh = environment.find("ssh");
     ssh.ok_or_else(|| Error::NoWorker(vec!["ssh"]))
 }
 
-fn order<'a>(cli: &'a Cli, host: &str, environment: &Environment) -> Result<Order<'a>, Error> {
+fn order<'a>(
+    cli: &'a Cli,
+    host: &str,
+    policy: &Policy,
+    environment: &Environment,
+) -> Result<Order<'a>, Error> {
     let mut order = Order {
         arguments: Vec::new(),
         words: None,
@@ -183,13 +193,13 @@ fn order<'a>(cli: &'a Cli, host: &str, environment: &Environment) -> Result<Orde
             }
         }
         Command::Consult { web, request } => {
-            order.delegate("consult", request, host, environment)?;
+            order.delegate("consult", request, host, policy, environment)?;
             order.flag("--web", *web);
         }
         Command::Run {
             action: None,
             request: Some(request),
-        } => order.delegate("run", request, host, environment)?,
+        } => order.delegate("run", request, host, policy, environment)?,
         Command::Run {
             action: Some(action),
             ..
@@ -243,6 +253,7 @@ impl<'a> Order<'a> {
         command: &str,
         request: &'a Request,
         host: &str,
+        policy: &Policy,
         environment: &Environment,
     ) -> Result<(), Error> {
         if environment.is_worker {
@@ -260,7 +271,8 @@ impl<'a> Order<'a> {
         if let Some(id) = request.after {
             self.option("--after", Some(&id.to_string()));
         } else {
-            let directory = directory(request.directory.as_deref(), environment)?;
+            let given = request.directory.as_deref();
+            let directory = directory(given, host, policy, environment)?;
             self.option("--in", Some(&directory));
         }
         self.option("--limit", Some(&format!("{}s", request.limit.as_secs())));
@@ -276,24 +288,32 @@ fn address(name: &str, environment: &Environment) -> Option<String> {
     is_host(machine).then(|| format!("{name}@{machine}"))
 }
 
-/// The directory as the other machine has to look for it. A command begins in the home there, so one
-/// below the home here is named from there. Every other path stays as it was written: where a link leads
-/// here says nothing about the other machine.
-fn directory(given: Option<&Path>, environment: &Environment) -> Result<String, Error> {
+/// The directory as the other machine has to look for it: where the user says that it is there, or else
+/// at the same place below the home, where a command begins. Every other path stays as it was written:
+/// where a link leads here says nothing about the other machine.
+fn directory(
+    given: Option<&Path>,
+    host: &str,
+    policy: &Policy,
+    environment: &Environment,
+) -> Result<String, Error> {
     let here = environment.directory.clone().unwrap_or_default();
     let path = without_dots(&given.map_or_else(|| here.clone(), |it| here.join(it)));
+    if path.is_relative() {
+        let error = io::ErrorKind::InvalidFilename.into();
+        return Err(Error::NoDirectory(path, error));
+    }
     let written = environment.user_home.clone();
     let real = written.as_ref().and_then(|it| fs::canonicalize(it).ok());
     let mut homes = written.iter().chain(&real);
-    let below = homes.find_map(|home| path.strip_prefix(home).ok());
-    let there = match below {
-        Some(home) if home.as_os_str().is_empty() => Path::new("."),
-        Some(below) => below,
-        None => &path,
-    };
+    let there = policy.place(host, &path).unwrap_or_else(|| {
+        let below = homes.find_map(|home| path.strip_prefix(home).ok());
+        below.unwrap_or(&path).to_path_buf()
+    });
     match there.to_str() {
-        Some(name) if below.is_some() || path.is_absolute() => Ok(name.to_owned()),
-        _ => {
+        Some("") => Ok(".".to_owned()),
+        Some(name) => Ok(name.to_owned()),
+        None => {
             let error = io::ErrorKind::InvalidFilename.into();
             Err(Error::NoDirectory(path, error))
         }
@@ -326,6 +346,7 @@ fn send_mail(
         let reason = "a message to a project stays on this machine; send it to a session there";
         return Err(Error::Remote(reason.to_owned()));
     }
+    policy(host, environment)?;
     let mut order = Order {
         arguments: Vec::new(),
         words: Some(words),
@@ -340,7 +361,7 @@ fn send_mail(
     order.option("--to", Some(name));
     order.add("-");
     let call = Call {
-        ssh: &ssh(host, environment)?,
+        ssh: &ssh(environment)?,
         host,
         arguments: &order.arguments,
         input: Some(&text(words)?),

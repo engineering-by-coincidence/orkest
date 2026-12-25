@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{HOST, Pair, this_machine};
 use crate::harness::{agent, name, prompt, send};
@@ -220,6 +220,57 @@ fn outside_home_and_missing_remote_directories_are_handled() {
         "{}",
         missing.stderr
     );
+}
+
+#[test]
+fn a_folder_can_be_somewhere_else_on_the_other_machine() {
+    let pair = Pair::new();
+    install_remote_codex(&pair, &print(WORKERS[1].2));
+    let disk = pair.sandbox.path("disk/code");
+    let policy = json!({ "hosts": { HOST: {
+        "~/projects": disk,
+        "~/projects/tools": "~/bin",
+        "~/projects/all": "~",
+    } } });
+    pair.allow_raw(&policy.to_string());
+
+    let home = pair.sandbox.user_home();
+    let there = &pair.remote_home;
+    for (here, asked, there) in [
+        (
+            "projects/site",
+            format!("{}/site", disk.display()),
+            disk.join("site"),
+        ),
+        ("projects", disk.display().to_string(), disk.clone()),
+        ("projects/tools/a", "bin/a".to_owned(), there.join("bin/a")),
+        ("projects/all", ".".to_owned(), there.clone()),
+        // Only whole names count.
+        (
+            "projects-2",
+            "projects-2".to_owned(),
+            there.join("projects-2"),
+        ),
+    ] {
+        fs::create_dir_all(home.join(here)).unwrap();
+        fs::create_dir_all(&there).unwrap();
+        let task = [
+            "--on", HOST, "run", "--harness", "codex", "--model", "m-1", "Go.",
+        ];
+        let inside = pair.sandbox.prepare(&task).in_dir(&home.join(here)).run();
+        assert_eq!(inside.code, Some(0), "{here}: {}", inside.stderr);
+        let named = [&task[..], &["--in", here]].concat();
+        let named = pair.sandbox.prepare(&named).in_dir(&home).run();
+        assert_eq!(named.code, Some(0), "{here}: {}", named.stderr);
+        let sent = pair.ssh_args().pop().unwrap();
+        assert!(sent.contains(&format!("--in={asked}'")), "{here}: {sent}");
+        let real = fs::canonicalize(&there).unwrap().display().to_string();
+        let places = remote_worker_pds(&pair);
+        assert!(
+            places.ends_with(&[real.clone(), real]),
+            "{here}: {places:?}"
+        );
+    }
 }
 
 #[test]
