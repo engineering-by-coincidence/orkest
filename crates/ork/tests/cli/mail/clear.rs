@@ -299,6 +299,9 @@ fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
     );
     let _ = Command::new(&stand_in).status().unwrap();
 
+    // Whatever number the message gets, `NEW` has already read one with it.
+    let new_key = ork_sessions::key("codex", NEW);
+    let expected_id = occupy_read_numbers(&sandbox, &new_key, 5_000);
     let sending = agent(
         &sandbox,
         "codex",
@@ -319,9 +322,6 @@ fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
         ),
     );
 
-    // Pre-occupy the next 5,000 ms of message numbers in `NEW`'s read folder to force renumbering.
-    let new_key = ork_sessions::key("codex", NEW);
-    let expected_id = occupy_read_numbers(&sandbox, &new_key, 5_000);
     fs::write(&cleared, "").unwrap();
 
     let sent = sending.finish();
@@ -345,20 +345,25 @@ fn renumbering_during_clear_updates_the_wake_notice_marker_and_receipt() {
     );
 }
 
+/// Takes the numbers of the next messages. The sender waits only a few seconds for a recipient to wake
+/// up, so this has to be done before it starts: it takes numbers from the time when it will be done.
 fn occupy_read_numbers(sandbox: &Sandbox, mailbox: &str, span_ms: u64) -> String {
     let read_dir = sandbox.ork_home().join("mail").join(mailbox).join("read");
     fs::create_dir_all(&read_dir).expect("read directory can be created");
     let seed = sandbox.path("read-seed.json");
     fs::write(&seed, "{}").expect("seed file can be written");
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock is after 1970");
-    let now_ms = u64::try_from(elapsed.as_millis()).expect("milliseconds fit in u64");
-    for number in now_ms..=now_ms + span_ms {
+    let now_ms = || {
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH);
+        let elapsed = elapsed.expect("clock is after 1970").as_millis();
+        u64::try_from(elapsed).expect("milliseconds fit in u64")
+    };
+    let start = now_ms() + span_ms;
+    for number in start..=start + span_ms {
         fs::hard_link(&seed, read_dir.join(format!("{number:x}.json")))
             .expect("dummy read entry can be linked");
     }
-    format!("{:x}", now_ms + span_ms + 1)
+    wait_until("the first of these numbers", || now_ms() >= start);
+    format!("{:x}", start + span_ms + 1)
 }
 
 #[test]
