@@ -48,7 +48,8 @@ store or a harness.
    the user has named in `policy.json` can be reached: without that, an agent that may run `ork` could
    get around a rule that keeps it from `ssh`. Nobody can answer a question of `ssh`, so a connection
    that asks one fails. The rules of the machine where an agent works apply: its accounts, its
-   policy, its gate. A worker sees the checkout there, so what it needs has to be pushed first.
+   policy, its gate. A worker sees the checkout there, so what it needs has to be pushed first. That
+   is at the same place below the home, or where `policy.json` says that a folder is on that host.
 
 ## Commands
 

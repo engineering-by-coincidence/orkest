@@ -177,7 +177,7 @@ fn quiet_mail_user_mail_and_bidirectional_answers_work() {
     );
     write_policy(
         &pair.remote_home,
-        &json!({ "hosts": [machine] }).to_string(),
+        &json!({ "hosts": { machine.as_str(): {} } }).to_string(),
     );
     let reply = pair
         .there(&["mail", "send", &expected_from, "Linux build is green."])

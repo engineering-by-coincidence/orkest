@@ -148,10 +148,10 @@ request. A mistake in this file, such as a directory that does not exist, stops 
 `ork --on <host> ...` runs a command with the `ork` of another machine, through your own `ssh`:
 `status`, `quota`, `models`, `consult`, `run` with `follow` and `steer`, and `mail send`. Name the
 hosts that it may reach in `~/.config/ork/policy.json`, beside the directories and by the names that
-`ssh` knows:
+`ssh` knows, and where a folder of this machine is on each:
 
 ```json
-{ "hosts": ["builder"] }
+{ "hosts": { "builder": { "~/projects": "/data/code" }, "laptop": {} } }
 ```
 
 An agent that may run `ork` reaches these hosts even where a rule keeps it from `ssh`. A host that
@@ -161,7 +161,8 @@ agents must not reach does not belong in the file.
   `PATH` of a login shell. `ssh` has to get there without a question.
 - **Sandboxes.** They keep `ssh` from its keys and the network, so these commands have to run outside
   of one, like `ork run`. In Claude Code, that takes `ork --on *` in the same two places.
-- **Where a model works.** In the checkout there, at the same place below the home as the directory here;
+- **Where a model works.** In the checkout there: from `~/projects/site`, that is `/data/code/site` on
+  `builder`, and on `laptop`, for which the file names no folder, the same place below the home.
   `--in` names another one. It sees only what has been pushed and pulled.
 - **A run goes on there** when the connection breaks or you stop the command here, until it is done or
   its `--limit` is over. `ork --on builder status` shows it, and `ork --on builder run follow 3` its

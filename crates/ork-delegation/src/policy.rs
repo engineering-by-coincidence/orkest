@@ -20,8 +20,11 @@ pub struct Policy {
     file: PathBuf,
     exists: bool,
     directories: BTreeMap<PathBuf, Vec<Permit>>,
-    hosts: Vec<String>,
+    hosts: BTreeMap<String, Folders>,
 }
+
+/// Where folders of this machine are on another one. A path from the home there has no `/` in front.
+type Folders = BTreeMap<PathBuf, PathBuf>;
 
 /// Something that may be used. What it leaves out does not matter.
 #[derive(Debug, Deserialize)]
@@ -46,7 +49,7 @@ pub struct Refusal {
     file: PathBuf,
 }
 
-type Loaded = (BTreeMap<PathBuf, Vec<Permit>>, Vec<String>);
+type Loaded = (BTreeMap<PathBuf, Vec<Permit>>, BTreeMap<String, Folders>);
 
 /// Takes what the file lists as it comes. A map would drop one of two entries with the same name.
 struct Entries;
@@ -85,15 +88,26 @@ impl Policy {
 
     /// Refuses a host that is not listed under `"hosts"`.
     pub fn check_host(&self, host: &str) -> Result<(), Refusal> {
-        if self.hosts.iter().any(|allowed| allowed == host) {
+        if self.hosts.contains_key(host) {
             return Ok(());
         }
+        let hosts: Vec<_> = self.hosts.keys().map(String::as_str).collect();
         Err(Refusal {
             what: format!("the host {host}"),
             label: "allowed",
-            allowed: self.hosts.join(", "),
+            allowed: hosts.join(", "),
             file: self.file.clone(),
         })
+    }
+
+    /// Where a directory of this machine is on a host, if the user says that of a folder around it.
+    pub fn place(&self, host: &str, directory: &Path) -> Option<PathBuf> {
+        let folders = self.hosts.get(host)?;
+        // The closest folder counts.
+        let mut around = directory.ancestors();
+        let (here, there) = around.find_map(|it| folders.get_key_value(it))?;
+        let below = directory.strip_prefix(here).ok()?;
+        Some(there.components().chain(below.components()).collect())
     }
 
     /// Refuses an order that is not allowed in each of these places. Returns true when every
@@ -197,11 +211,7 @@ fn list(file: &Path, user_home: &Path) -> io::Result<Option<Loaded>> {
             if hosts.is_some() {
                 return Err(mistake(&"hosts", "another entry is about hosts"));
             }
-            let names: Vec<String> = serde_json::from_value(value)?;
-            if let Some(bad) = names.iter().find(|name| !is_host(name)) {
-                return Err(mistake(bad, "not a host name"));
-            }
-            hosts = Some(names);
+            hosts = Some(list_hosts(value, user_home)?);
             continue;
         }
         let mut permits: Vec<Permit> = serde_json::from_value(value)?;
@@ -215,12 +225,42 @@ fn list(file: &Path, user_home: &Path) -> io::Result<Option<Loaded>> {
             }
             permit.account = permit.account.take().map(|it| expand(&it, user_home));
         }
-        let directory = resolve(&expand(Path::new(&key), user_home))?;
+        // An entry without a directory would allow everything.
+        let directory = rooted(Path::new(&key), user_home)?;
+        let directory = real_directory(&directory).map_err(|error| at(&directory, &error))?;
         if directories.insert(directory, permits).is_some() {
             return Err(mistake(&key, "another entry is about the same directory"));
         }
     }
     Ok(Some((directories, hosts.unwrap_or_default())))
+}
+
+/// The hosts that may be reached, and where the user says that folders are there.
+fn list_hosts(value: Value, user_home: &Path) -> io::Result<BTreeMap<String, Folders>> {
+    let hosts: BTreeMap<String, Folders> = serde_json::from_value(value)?;
+    let read = |(host, folders): (String, Folders)| {
+        if is_host(&host) {
+            Ok((host, list_folders(&folders, user_home)?))
+        } else {
+            Err(mistake(&host, "not a host name"))
+        }
+    };
+    hosts.into_iter().map(read).collect()
+}
+
+fn list_folders(written: &Folders, user_home: &Path) -> io::Result<Folders> {
+    let mut folders = Folders::new();
+    for (here, there) in written {
+        // A command begins in the home there.
+        folders.insert(rooted(here, user_home)?, rooted(there, Path::new(""))?);
+    }
+    // A session names the directory that a link leads to.
+    for (here, there) in folders.clone() {
+        if let Ok(real) = fs::canonicalize(here) {
+            folders.entry(real).or_insert(there);
+        }
+    }
+    Ok(folders)
 }
 
 /// What is wrong with something in the file.
@@ -234,18 +274,19 @@ fn describe(harness: &str, model: Option<&str>, account: Option<&str>) -> String
     format!("{harness}{model}{account}")
 }
 
-/// A path as the user writes it, in which `~` stands for their home.
-fn expand(path: &Path, user_home: &Path) -> PathBuf {
-    let below = path.strip_prefix("~").map(|rest| user_home.join(rest));
+/// A path as the user writes it, in which `~` stands for the home.
+fn expand(path: &Path, home: &Path) -> PathBuf {
+    let below = path.strip_prefix("~").map(|rest| home.join(rest));
     below.unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The directory that a path leads to. An entry without one would allow everything.
-fn resolve(path: &Path) -> io::Result<PathBuf> {
-    if path.is_relative() {
-        return Err(mistake(&path.display(), "neither from / nor from ~"));
+/// The same for a path that must not depend on where somebody is.
+fn rooted(path: &Path, home: &Path) -> io::Result<PathBuf> {
+    if path.is_absolute() || path.starts_with("~") {
+        Ok(expand(path, home))
+    } else {
+        Err(mistake(&path.display(), "neither from / nor from ~"))
     }
-    real_directory(path).map_err(|error| at(path, &error))
 }
 
 fn fits(name: &str, pattern: &str) -> bool {

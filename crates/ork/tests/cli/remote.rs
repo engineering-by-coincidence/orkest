@@ -4,6 +4,7 @@ mod delegation;
 mod errors;
 mod mail;
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
@@ -45,10 +46,8 @@ impl Pair {
     }
 
     pub(super) fn allow_hosts(&self, hosts: &[&str]) -> PathBuf {
-        write_policy(
-            &self.sandbox.user_home(),
-            &json!({ "hosts": hosts }).to_string(),
-        )
+        let hosts: BTreeMap<_, _> = hosts.iter().map(|host| (host, json!({}))).collect();
+        self.allow_raw(&json!({ "hosts": hosts }).to_string())
     }
 
     pub(super) fn allow_raw(&self, text: &str) -> PathBuf {
@@ -238,15 +237,23 @@ fn bad_host_names_and_bad_policy_files_are_refused_before_ssh() {
     assert!(!pair.ssh_was_called());
 
     for (raw, expected) in [
-        (r#"{ "hosts": ["-bad"] }"#, "-bad: not a host name"),
+        (r#"{ "hosts": { "-bad": {} } }"#, "-bad: not a host name"),
         (
-            r#"{ "hosts": ["user@builder"] }"#,
+            r#"{ "hosts": { "user@builder": {} } }"#,
             "user@builder: not a host name",
         ),
-        (r#"{ "hosts": [""] }"#, ": not a host name"),
-        (r#"{ "hosts": "builder" }"#, "expected a sequence"),
+        (r#"{ "hosts": { "": {} } }"#, ": not a host name"),
+        (r#"{ "hosts": ["builder"] }"#, "expected a map"),
         (
-            r#"{ "hosts": ["builder"], "hosts": ["other"] }"#,
+            r#"{ "hosts": { "builder": { "projects": "/code" } } }"#,
+            "projects: neither from / nor from ~",
+        ),
+        (
+            r#"{ "hosts": { "builder": { "~/projects": "code" } } }"#,
+            "code: neither from / nor from ~",
+        ),
+        (
+            r#"{ "hosts": { "builder": {} }, "hosts": { "other": {} } }"#,
             "hosts: another entry is about hosts",
         ),
     ] {
