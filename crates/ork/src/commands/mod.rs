@@ -9,6 +9,7 @@ mod mcp;
 mod models;
 mod paths;
 pub(crate) mod quota;
+mod remote;
 mod setup;
 mod status;
 
@@ -20,18 +21,26 @@ use ork_harness::Task;
 use ork_home::Home;
 use ork_sessions::{Session, Sessions};
 
-use crate::cli::{Cli, Command, RunAction};
+use self::remote::Origin;
+use crate::cli::{Cli, Command, Request, RunAction};
 use crate::environment::{self, Caller, Environment};
 use crate::error::Error;
 use crate::output::{self, Format};
 
 pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Error> {
     let format = Format::from_json_flag(cli.json);
+    let origin = Origin::of(cli, environment)?;
+    if let Some(code) = remote::run(cli, format, environment)? {
+        return Ok(code);
+    }
     match &cli.command {
-        Command::Consult { web, request } => {
-            let is_answered = delegate::run(Kind::Consult, request, *web, format, environment)?;
-            Ok(success(is_answered))
-        }
+        Command::Consult { web, request } => Ok(success(delegate::run(
+            (Kind::Consult, *web),
+            request,
+            origin,
+            format,
+            environment,
+        )?)),
         Command::Focus { text } => {
             output::emit(&focus::run(text, environment)?, format)?;
             Ok(ExitCode::SUCCESS)
@@ -44,7 +53,7 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             Ok(ExitCode::SUCCESS)
         }
         Command::Mail { action } => {
-            let report = mail::run(action, environment)?;
+            let report = mail::run(action, origin, environment)?;
             output::emit(&report, format)?;
             let _ = report.into_taken().map(ork_mail::Taken::commit);
             Ok(ExitCode::SUCCESS)
@@ -75,20 +84,13 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             output::emit(&paths::run(environment)?, format)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Run { action, request } => {
-            let is_answered = match (action, request) {
-                (Some(RunAction::Follow { id }), _) => delegate::follow(*id, format, environment)?,
-                (Some(RunAction::Steer { id, text }), _) => {
-                    delegate::steer(*id, text, environment)?;
-                    true
-                }
-                (None, Some(request)) => {
-                    delegate::run(Kind::Run, request, false, format, environment)?
-                }
-                (None, None) => return Err(Error::NoText),
-            };
-            Ok(success(is_answered))
-        }
+        Command::Run { action, request } => run_task(
+            action.as_ref(),
+            request.as_ref(),
+            origin,
+            format,
+            environment,
+        ),
         Command::Setup { check, remove } => {
             let task = match (check, remove) {
                 (true, _) => Task::Check,
@@ -104,6 +106,28 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// Hands out a task, or does something about one. It fails if there is no answer.
+fn run_task(
+    action: Option<&RunAction>,
+    request: Option<&Request>,
+    origin: Origin<'_>,
+    format: Format,
+    environment: &Environment,
+) -> Result<ExitCode, Error> {
+    let is_answered = match (action, request) {
+        (Some(RunAction::Follow { id }), _) => delegate::follow(*id, origin, format, environment)?,
+        (Some(RunAction::Steer { id, text }), _) => {
+            delegate::steer(*id, text, origin, environment)?;
+            true
+        }
+        (None, Some(request)) => {
+            delegate::run((Kind::Run, false), request, origin, format, environment)?
+        }
+        (None, None) => return Err(Error::NoText),
+    };
+    Ok(success(is_answered))
 }
 
 fn success(it_is: bool) -> ExitCode {

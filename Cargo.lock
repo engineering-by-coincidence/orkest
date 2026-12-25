@@ -168,6 +168,7 @@ dependencies = [
  "ork-home",
  "ork-mail",
  "ork-quota",
+ "ork-remote",
  "ork-sessions",
  "ork-worktree",
  "rustix",
@@ -240,6 +241,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "ork-remote"
+version = "0.1.0"
 
 [[package]]
 name = "ork-sessions"

@@ -36,8 +36,9 @@ OpenCode and Kiro:
 - **Herdr.** In a terminal of Herdr, `ork` labels its terminals with what a session or a worker is
   doing.
 
-`--help` after any command lists its options, `--json` prints a report as JSON, and a `-` at the end of a
-text reads the rest from standard input.
+`--help` after any command lists its options, `--json` prints a report as JSON, `--on <host>` runs a
+command on [another machine](#use-another-machine), and a `-` at the end of a text reads the rest from
+standard input.
 
 Agents in Claude Code, Codex and Antigravity also get presence and mail as tools of an MCP server,
 `ork`. These work where a sandbox stops the commands; OpenCode and Kiro use the commands.
@@ -141,6 +142,34 @@ cannot tell the two apart there. `"credits": true` lets a Codex run spend bought
 account's allowance is used up; without it, such a run is refused at the start and stopped once its
 session log shows spending — the watch notices spending after it has begun, and cannot prevent the first
 request. A mistake in this file, such as a directory that does not exist, stops both commands everywhere.
+
+## Use another machine
+
+`ork --on <host> ...` runs a command with the `ork` of another machine, through your own `ssh`:
+`status`, `quota`, `models`, `consult`, `run` with `follow` and `steer`, and `mail send`. Name the
+hosts that it may reach in `~/.config/ork/policy.json`, beside the directories and by the names that
+`ssh` knows:
+
+```json
+{ "hosts": ["builder"] }
+```
+
+An agent that may run `ork` reaches these hosts even where a rule keeps it from `ssh`. A host that
+agents must not reach does not belong in the file.
+
+- **What the other machine needs.** The same version of `ork`, and the CLIs of the harnesses on the
+  `PATH` of a login shell. `ssh` has to get there without a question.
+- **Sandboxes.** They keep `ssh` from its keys and the network, so these commands have to run outside
+  of one, like `ork run`. In Claude Code, that takes `ork --on *` in the same two places.
+- **Where a model works.** In the checkout there, at the same place below the home as the directory here;
+  `--in` names another one. It sees only what has been pushed and pulled.
+- **A run goes on there** when the connection breaks or you stop the command here, until it is done or
+  its `--limit` is over. `ork --on builder status` shows it, and `ork --on builder run follow 3` its
+  answer.
+- **Mail.** `ork mail send <name>@builder '...'` writes to a session there; the MCP tools stay on this
+  machine. To answer, that machine needs a way back: `ssh` to this one by its host name, and that name
+  in its own `policy.json`. The sender does not hear of it when a session there ends without having
+  read a message.
 
 ## Develop
 

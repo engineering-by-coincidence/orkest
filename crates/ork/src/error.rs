@@ -43,6 +43,8 @@ pub(crate) enum Error {
         worker: Worker,
     },
     AllowanceUsedUp(String),
+    /// Something about another machine, or from there.
+    Remote(String),
     /// What helps instead, if anything does.
     Delegation(RunError, Option<String>),
     Gate(io::Error),
@@ -144,7 +146,7 @@ impl Error {
                 worker.program(),
                 worker.name()
             ),
-            Self::AllowanceUsedUp(reason) => write!(formatter, "{reason}"),
+            Self::AllowanceUsedUp(reason) | Self::Remote(reason) => write!(formatter, "{reason}"),
             Self::Delegation(error, way_out) => {
                 write!(formatter, "{error}")?;
                 let mut way_out = way_out.iter();

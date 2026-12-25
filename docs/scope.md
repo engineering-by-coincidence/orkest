@@ -1,8 +1,8 @@
 # Scope
 
-`ork` lets coding agents from different vendors work on one machine and one codebase without
-getting in each other's way. It does the seven things below and nothing else. Read this before
-adding a command, a store or a harness.
+`ork` lets coding agents from different vendors work on one codebase without getting in each
+other's way. It does the eight things below and nothing else. Read this before adding a command, a
+store or a harness.
 
 ## What ork does
 
@@ -42,6 +42,13 @@ adding a command, a store or a harness.
    names. Nothing is overwritten, and the agent is told what was copied.
 7. **Wiring.** One command installs the hooks and the MCP server into each harness it finds, checks
    them, and removes them again.
+8. **Other machines over SSH.** `ork --on <host> …` runs `status`, `quota`, `models`, `consult`,
+   `run` and `mail send` with the `ork` of another machine, through the user's own `ssh` setup. Mail
+   to `<name>@<host>` reaches a session there, and an answer comes back the same way. Only hosts that
+   the user has named in `policy.json` can be reached: without that, an agent that may run `ork` could
+   get around a rule that keeps it from `ssh`. Nobody can answer a question of `ssh`, so a connection
+   that asks one fails. The rules of the machine where an agent works apply: its accounts, its
+   policy, its gate. A worker sees the checkout there, so what it needs has to be pushed first.
 
 ## Commands
 
@@ -61,8 +68,9 @@ adding a command, a store or a harness.
 | `ork paths`        | Show where `ork` keeps its state.                                                |
 
 That is all twelve the gate allows. `--help` after any command lists its options, `--json` prints a
-report as JSON, and a `-` at the end of a text reads the rest from standard input. The MCP tools
-mirror `status`, `focus` and `mail`; they offer nothing a command lacks.
+report as JSON, `--on <host>` runs `status`, `quota`, `models`, `consult`, `run` and `mail send` on
+another machine over `ssh`, and a `-` at the end of a text reads the rest from standard input. The
+MCP tools mirror `status`, `focus` and `mail` on this machine; they offer nothing a command lacks.
 
 ## Rules that keep it small
 
@@ -79,10 +87,11 @@ mirror `status`, `focus` and `mail`; they offer nothing a command lacks.
   other session.
 - **Stores prune themselves.** Each store drops what has expired when it writes. There is no
   cleanup command.
-- **One machine.** Nothing is synchronised between hosts.
-- **Policy is a file.** Which harnesses, models and accounts a repository allows, and whether one
-  may spend credits, is configuration that `ork run` and `ork consult` read. It has no command of
-  its own.
+- **Each machine keeps its own state.** With `--on`, one asks the other and shows the answer. Nothing
+  is synchronised, and `ork` has no service, port or key of its own for it.
+- **Policy is a file.** Which harnesses, models and accounts a repository allows, whether one may
+  spend credits, and which hosts may be reached over `ssh`, is configuration that `ork` reads. It
+  has no command of its own.
 - **Quota is a reading.** `ork` picks no model, account or harness by it.
 - **Agents learn from `ork` what it is for.** Its hooks and tools tell them at the first prompt —
   and after compaction, except in Antigravity and Kiro, where no hook reaches the agent then —
@@ -134,21 +143,6 @@ against the real CLI:
   does not offer a CLI until this is shown;
 - which account a child process runs under. `ork run` and `ork consult` say which one they used
   and never switch it on their own.
-
-## Later
-
-Wanted, but not started. The pull request that builds a part moves it up to the lists above.
-
-- **Other machines over SSH.** `ork --on <host> …` runs the same command with the `ork` of another
-  machine, through the user's own `ssh` setup: `status`, `quota`, `models`, `consult`, `run` with
-  `follow` and `steer`, and `mail send`. A reply goes back the same way.
-  - One machine asks the other and shows the answer. Nothing is synchronised, and `ork` gets no
-    service, port or key of its own for it.
-  - The rules of the machine where the agent works apply: its accounts, its policy, its gate.
-  - Only hosts that the user has named in `policy.json` can be reached. Without that, an agent that
-    may run `ork` could get around a rule that keeps it from `ssh`.
-  - Nobody can answer `ssh` there, so a connection that asks for something fails and says what for.
-  - A worker sees the checkout on its own machine. What it needs has to be pushed first.
 
 ## What ork does not do
 
