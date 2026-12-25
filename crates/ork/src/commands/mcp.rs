@@ -160,6 +160,13 @@ impl Server<'_> {
                 focus::set(&home, &sessions, own, &text, self.environment)?.to_string()
             }
             (Tool::MailSend { to, text, quiet }, Some(own)) => {
+                if to.contains('@') {
+                    // Harnesses hear that these tools stay on this machine.
+                    let how = texts::send_elsewhere(&to, &self.environment.program);
+                    return Err(Error::Remote(format!(
+                        "this tool does not reach that: {how}"
+                    )));
+                }
                 desk(own).send(&to, &text, quiet)?.to_string()
             }
             (Tool::MailRead { wait }, Some(own)) => {

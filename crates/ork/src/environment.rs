@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ork_delegation::VARIABLE as RUN;
 use ork_harness::{Harness, Launcher, Places, Route, Worker, is_of_a_session};
 use rustix::process::{Pid, getsid};
+use rustix::system::uname;
 
 /// Set for a command that runs inside the gate, and for everything it starts: the process that holds
 /// the gate for it.
@@ -40,6 +41,8 @@ pub(crate) struct Environment {
     pub(crate) is_worker: bool,
     /// The name this binary was started by, for messages that tell someone to run it.
     pub(crate) program: String,
+    /// The name of this machine, without its domain and in lower case.
+    pub(crate) machine: String,
     /// True when the arguments ask for the hook, even if the rest of them make no sense.
     pub(crate) is_hook: bool,
     /// True when `ork hook kiro` was invoked, which must always exit 0.
@@ -111,6 +114,7 @@ impl Environment {
             program: Path::new(&program)
                 .file_name()
                 .map_or_else(|| "ork".into(), |name| name.to_string_lossy().into_owned()),
+            machine: machine(),
             is_hook,
             is_kiro_hook,
             callers: Harness::ALL.into_iter().filter_map(caller).collect(),
@@ -254,6 +258,11 @@ impl Environment {
             fs::canonicalize(&found).ok()? == fs::canonicalize(self.executable.as_ref()?).ok()?;
         is_this.then_some(found)
     }
+}
+
+fn machine() -> String {
+    let name = uname().nodename().to_string_lossy().to_lowercase();
+    name.split('.').next().unwrap_or_default().to_owned()
 }
 
 fn session_leader(parent: u32) -> Option<u32> {

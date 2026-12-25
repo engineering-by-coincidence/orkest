@@ -19,6 +19,24 @@ pub(crate) struct Cli {
     #[arg(long, global = true)]
     pub(crate) json: bool,
 
+    /// Do it on another machine, over SSH. The user names the hosts that can be reached.
+    #[arg(long, global = true, value_name = "HOST")]
+    pub(crate) on: Option<String>,
+
+    /// What the machine that asks calls this one. Set by the program there, as the next one is.
+    #[arg(long, global = true, hide = true, value_name = "HOST")]
+    pub(crate) asked_as: Option<String>,
+
+    /// The session that asks, and its machine.
+    #[arg(
+        long,
+        global = true,
+        hide = true,
+        value_name = "NAME@HOST",
+        requires = "asked_as"
+    )]
+    pub(crate) asked_by: Option<String>,
+
     #[command(subcommand)]
     pub(crate) command: Command,
 }

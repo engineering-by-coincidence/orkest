@@ -1,20 +1,23 @@
 //! ork run and ork consult: hand a task or a question to another model, through its own CLI.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+mod policy;
+
+use std::path::Path;
 use std::{fmt, io};
 
 use ork_delegation::{
-    Kind, Order, Policy, Record, Run, RunError, Runs, Steered, real_directory, verify_codex_log,
+    Kind, Order, Record, Run, RunError, Runs, Steered, real_directory, verify_codex_log,
 };
 use ork_harness::{Launcher, Worker};
 use ork_home::Home;
-use ork_sessions::{Session, Sessions, in_main_worktree, worktree};
+use ork_sessions::{Session, Sessions, worktree};
 use serde::Serialize;
 
-use crate::age::{age, until};
+use self::policy::{check_allowance, check_policy, watched_codex_home};
+use crate::age::age;
 use crate::cli::Request;
-use crate::commands::{home, quota, running, text};
+use crate::commands::remote::Origin;
+use crate::commands::{home, running, text};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::herdr;
@@ -39,9 +42,9 @@ struct Prepared {
 
 /// Lets a worker do what is requested, and shows its answer. False if there is none.
 pub(crate) fn run(
-    kind: Kind,
+    (kind, web): (Kind, bool),
     request: &Request,
-    web: bool,
+    origin: Origin<'_>,
     format: Format,
     environment: &Environment,
 ) -> Result<bool, Error> {
@@ -50,8 +53,8 @@ pub(crate) fn run(
     }
     let home = home(environment)?;
     let runs = Runs::new(home.root());
-    let program = &environment.program;
-    let mut prepared = prepare(kind, request, web, &home, &runs, environment)?;
+    let command = origin.command(&environment.program);
+    let mut prepared = prepare((kind, web), request, origin, (&home, &runs), environment)?;
     herdr::spawn_worker(
         &home,
         &prepared.run.record,
@@ -59,7 +62,7 @@ pub(crate) fn run(
         &prepared.task,
         environment,
     );
-    output::note(&introduction(&prepared.run.record, program));
+    output::note(&introduction(&prepared.run.record, &command));
     if let Some(note) = &prepared.credit_note {
         output::note(note);
     }
@@ -76,7 +79,7 @@ pub(crate) fn run(
         request.limit,
     );
     let report = Report {
-        answer: answer.map_err(|error| failure(error, &runs, program))?,
+        answer: answer.map_err(|error| failure(error, &runs, &command))?,
         record: prepared.run.record.clone(),
     };
     // Claude Code takes its usual effort when it does not know the one that it gets, and only says so on
@@ -90,36 +93,36 @@ pub(crate) fn run(
     if report.answer.is_some() || matches!(format, Format::Json) {
         output::emit(&report, format)?;
     }
-    output::note(&conclusion(&report.record, program));
+    output::note(&conclusion(&report.record, &command));
     Ok(report.answer.is_some())
 }
 
 fn prepare(
-    kind: Kind,
+    (kind, web): (Kind, bool),
     request: &Request,
-    web: bool,
-    home: &Home,
-    runs: &Runs,
+    origin: Origin<'_>,
+    (home, runs): (&Home, &Runs),
     environment: &Environment,
 ) -> Result<Prepared, Error> {
     let task = text(&request.text)?;
     if task.is_empty() {
         return Err(Error::NoText);
     }
+    let command = origin.command(&environment.program);
     let (launcher, mut order) = match request.after {
-        Some(id) => resume(id, runs, environment)?,
+        Some(id) => resume(id, runs, &command, environment)?,
         None => begin(kind, request, environment)?,
     };
     let continues_same = order.after.is_some() && order.kind == kind;
     order.kind = kind;
     order.web = kind == Kind::Consult && web;
     let caller = running(&Sessions::new(home.root()), environment);
-    order.caller = caller.as_ref().map(|own| own.name.clone());
+    let name = caller.as_ref().map(|own| own.name.as_str());
+    order.caller = origin.asked_by.or(name).map(str::to_owned);
     order.directory = real_directory(&order.directory)
-        .map_err(|error| Error::NoDirectory(order.directory.clone(), error))?;
+        .map_err(|error| no_directory(&order.directory, error, origin))?;
     let (allows_credits, policy_file) = check_policy(&order, environment)?;
-    let program = &environment.program;
-    let fail = |error| failure(error, runs, program);
+    let fail = |error| failure(error, runs, &command);
     if kind == Kind::Run
         && let Some((id, root)) = runs.active_in_worktree(&order.directory, worktree)
     {
@@ -155,7 +158,7 @@ fn prepare(
     let prompt = if continues_same {
         task.clone()
     } else {
-        texts::order(kind, files.as_deref(), &task, program)
+        texts::order(kind, files.as_deref(), &task, &environment.program)
     };
     run.set_prompt(&prompt)
         .map_err(RunError::Start)
@@ -174,11 +177,17 @@ fn prepare(
 }
 
 /// Shows what a worker does until it has ended. False if there is no answer.
-pub(crate) fn follow(id: u32, format: Format, environment: &Environment) -> Result<bool, Error> {
+pub(crate) fn follow(
+    id: u32,
+    origin: Origin<'_>,
+    format: Format,
+    environment: &Environment,
+) -> Result<bool, Error> {
     let runs = Runs::new(home(environment)?.root());
+    let command = origin.command(&environment.program);
     let find = || {
         let record = runs.find(id);
-        record.map_err(|error| failure(error, &runs, &environment.program))
+        record.map_err(|error| failure(error, &runs, &command))
     };
     find()?;
     let mut shown = Ok(());
@@ -198,12 +207,17 @@ pub(crate) fn follow(id: u32, format: Format, environment: &Environment) -> Resu
     if matches!(format, Format::Json) {
         output::emit(&report, format)?;
     }
-    output::note(&conclusion(&report.record, &environment.program));
+    output::note(&conclusion(&report.record, &command));
     Ok(report.answer.is_some())
 }
 
 /// Tells a worker something while it works.
-pub(crate) fn steer(id: u32, words: &[String], environment: &Environment) -> Result<(), Error> {
+pub(crate) fn steer(
+    id: u32,
+    words: &[String],
+    origin: Origin<'_>,
+    environment: &Environment,
+) -> Result<(), Error> {
     if environment.is_worker {
         return Err(Error::IsWorker);
     }
@@ -212,9 +226,10 @@ pub(crate) fn steer(id: u32, words: &[String], environment: &Environment) -> Res
     if text.is_empty() {
         return Err(Error::NoText);
     }
+    let command = origin.command(&environment.program);
     let steered = runs
         .steer(id, &texts::addition(&text))
-        .map_err(|error| failure(error, &runs, &environment.program))?;
+        .map_err(|error| failure(error, &runs, &command))?;
     let note = match steered {
         Steered::Arrived => format!("run {id} was interrupted, and goes on with that"),
         Steered::Interrupting => {
@@ -225,99 +240,14 @@ pub(crate) fn steer(id: u32, words: &[String], environment: &Environment) -> Res
     Ok(())
 }
 
-/// Refuses what the user does not allow to be used there, and reports whether policy allows
-/// spending bought credits.
-fn check_policy(order: &Order, environment: &Environment) -> Result<(bool, PathBuf), Error> {
-    let user_home = environment.user_home.as_deref();
-    let user_home = user_home.ok_or_else(|| io::Error::other("HOME is not an absolute path"));
-    let policy = user_home.and_then(Policy::read).map_err(Error::Policy)?;
-    let file = policy.file().to_path_buf();
-    if policy.exists()
-        && let Some(worktree) = ork_sessions::broken_worktree(&order.directory)
-    {
-        return Err(Error::BrokenWorktree {
-            worktree,
-            policy: file,
-        });
-    }
-    // A worktree can be anywhere, and still belongs to its repository.
-    let places = [&*order.directory, &in_main_worktree(&order.directory)];
-    let allows_credits = policy.check(order, &places).map_err(Error::NotAllowed)?;
-    Ok((allows_credits, file))
-}
-
-/// Checks the account's allowance before starting a worker. Returns a one-line note when going on
-/// spends bought credits that the policy allows, and whether a reading from the last hour had
-/// allowance left in every matching limit.
-fn check_allowance(
-    launcher: &Launcher,
-    order: &Order,
-    allows_credits: bool,
-    policy_file: &Path,
-    home: &Home,
-    environment: &Environment,
-) -> Result<(Option<String>, Option<Duration>), Error> {
-    let Some(reading) =
-        quota::reading_for(launcher.worker, launcher, &order.account, home, environment)
-    else {
-        return Ok((None, None));
+fn no_directory(directory: &Path, error: io::Error, origin: Origin<'_>) -> Error {
+    let error = Error::NoDirectory(directory.to_path_buf(), error);
+    let Some(host) = origin.asked_as else {
+        return error;
     };
-    let now = environment::now().as_secs();
-    let allowance_for = reading
-        .allowance_left_for(&order.model, now, 3600)
-        .map(Duration::from_secs);
-    let Some(exhausted) = reading.used_up(&order.model, now) else {
-        return Ok((None, allowance_for));
-    };
-    if exhausted.has_credits && allows_credits {
-        let note = format!(
-            "the {} allowance on the account of {} is used up; spending bought credits as allowed \
-             by policy",
-            exhausted.window, order.account
-        );
-        return Ok((Some(note), None));
-    }
-    let reset = exhausted
-        .resets
-        .filter(|time| *time > now)
-        .map_or_else(String::new, |time| {
-            format!(", and resets in {}", until(time - now))
-        });
-    let reason = if exhausted.has_credits {
-        format!(
-            "the {} allowance on the account of {} is used up{reset}; going on would spend its \
-             bought credits\nonly the user allows that, with \"credits\": true in {}",
-            exhausted.window,
-            order.account,
-            policy_file.display()
-        )
-    } else {
-        format!(
-            "the {} allowance on the account of {} is used up{reset}",
-            exhausted.window, order.account
-        )
-    };
-    Err(Error::AllowanceUsedUp(reason))
-}
-
-fn watched_codex_home(
-    launcher: &Launcher,
-    order: &Order,
-    allows_credits: bool,
-    environment: &Environment,
-) -> Option<PathBuf> {
-    let vars = Worker::Codex.account_variables();
-    if launcher.worker != Worker::Codex || allows_credits || vars.contains(&order.account.as_str())
-    {
-        return None;
-    }
-    let usual = || {
-        environment
-            .user_home
-            .as_ref()
-            .map(|h| h.join(Worker::Codex.usual_home()))
-    };
-    launcher.home.clone().or_else(usual)
+    Error::Remote(format!(
+        "on {host}, {error}\nif the checkout has another place there, name it with `--in <directory>`"
+    ))
 }
 
 fn check_model(worker: Worker, model: &str) -> Result<(), Error> {
@@ -381,9 +311,14 @@ fn begin(
 }
 
 /// Who goes on with an earlier run. That is the same session, so it has to be the same home.
-fn resume(id: u32, runs: &Runs, environment: &Environment) -> Result<(Launcher, Order), Error> {
+fn resume(
+    id: u32,
+    runs: &Runs,
+    command: &str,
+    environment: &Environment,
+) -> Result<(Launcher, Order), Error> {
     let order = runs.resume(id);
-    let order = order.map_err(|error| failure(error, runs, &environment.program))?;
+    let order = order.map_err(|error| failure(error, runs, command))?;
     let worker = Worker::from_name(&order.harness);
     let worker = worker.ok_or(Error::Delegation(RunError::Unknown(id), None))?;
     check_model(worker, &order.model)?;

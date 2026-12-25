@@ -23,6 +23,7 @@ mod opencode;
 mod paths;
 mod policy;
 mod quota;
+mod remote;
 mod run;
 mod sandbox;
 mod setup;

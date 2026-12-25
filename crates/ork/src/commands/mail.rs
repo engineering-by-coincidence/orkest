@@ -10,7 +10,7 @@ use ork_harness::Harness;
 use ork_home::Home;
 use ork_mail::{Letter, Mail, Message, ORK, Taken, USER};
 use ork_sessions::{Session, Sessions};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub(crate) use self::delivery::{FAVOUR, catch_up, start_again, take_letters};
 use self::delivery::{Postman, tell};
@@ -18,13 +18,14 @@ pub(crate) use self::ended::{
     end_session, finish_handovers, notify_ended, notify_ended_with, reconcile,
 };
 use crate::cli::MailAction;
+use crate::commands::remote::Origin;
 use crate::commands::{self, home, own};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::texts::{self, Access};
 
 /// Stands for every other session of the project.
-const PROJECT: &str = "project";
+pub(crate) const PROJECT: &str = "project";
 
 /// How often someone who waits looks into a mailbox.
 const PAUSE: Duration = Duration::from_millis(100);
@@ -72,18 +73,18 @@ impl Report {
 }
 
 /// What became of a message.
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Receipt {
-    to: String,
+    pub(crate) to: String,
     harness: String,
     id: String,
-    #[serde(skip)]
+    #[serde(skip, default)]
     mailbox: String,
     #[serde(flatten)]
     outcome: Outcome,
 }
 
-#[derive(Eq, PartialEq, Serialize)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase", tag = "outcome", content = "reason")]
 enum Outcome {
     /// The agent works, and reads it on the way.
@@ -102,7 +103,11 @@ enum Outcome {
     Ended,
 }
 
-pub(crate) fn run(action: &MailAction, environment: &Environment) -> Result<Report, Error> {
+pub(crate) fn run(
+    action: &MailAction,
+    origin: Origin<'_>,
+    environment: &Environment,
+) -> Result<Report, Error> {
     let home = home(environment)?;
     let sessions = Sessions::new(home.root());
     let access = Access::Command(&environment.program);
@@ -110,8 +115,10 @@ pub(crate) fn run(action: &MailAction, environment: &Environment) -> Result<Repo
         MailAction::Send { quiet, to, text } => {
             let (to, words) = send_arguments(to.as_deref(), text)?;
             let text = commands::text(words)?;
-            if !environment.is_worker && environment.session_variables().is_empty() {
-                return send_from_user(&home, to, &text, *quiet, environment);
+            let is_from_here = !environment.session_variables().is_empty();
+            if origin.asked_as.is_some() || (!environment.is_worker && !is_from_here) {
+                let from = origin.asked_by.unwrap_or(USER);
+                return send_from_outside(&home, from, to, &text, *quiet, environment);
             }
             let own = own(&sessions, environment)?;
             Desk::new(&home, own, access, environment).send(to, &text, *quiet)
@@ -135,7 +142,7 @@ pub(crate) fn run(action: &MailAction, environment: &Environment) -> Result<Repo
     }
 }
 
-fn send_arguments<'a>(
+pub(crate) fn send_arguments<'a>(
     to: Option<&'a str>,
     words: &'a [String],
 ) -> Result<(&'a str, &'a [String]), Error> {
@@ -148,8 +155,10 @@ fn send_arguments<'a>(
     }
 }
 
-fn send_from_user(
+/// Sends what the user says, or a session of another machine.
+fn send_from_outside(
     home: &Home,
+    from: &str,
     to: &str,
     text: &str,
     is_quiet: bool,
@@ -167,7 +176,7 @@ fn send_from_user(
         return Err(no_recipient(to, &open));
     };
     let letter = Letter {
-        from: USER,
+        from,
         harness: None,
         text,
         is_quiet,

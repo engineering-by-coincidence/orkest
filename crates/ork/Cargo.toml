@@ -16,6 +16,7 @@ ork-herdr = { workspace = true }
 ork-home = { workspace = true }
 ork-quota = { workspace = true }
 ork-mail = { workspace = true }
+ork-remote = { workspace = true }
 ork-sessions = { workspace = true }
 ork-worktree = { workspace = true }
 rustix = { workspace = true }

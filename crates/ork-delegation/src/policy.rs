@@ -2,23 +2,25 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::{fmt, fs, io, iter};
+use std::{fmt, fs, io};
 
 use ork_harness::Worker;
 use ork_home::at;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
+use serde_json::Value;
 
 use crate::{Order, real_directory};
 
 /// The file, in the home of the user.
 const FILE: &str = ".config/ork/policy.json";
 
-/// What may be used in a directory and below it. Where nothing is listed, everything may be.
+/// What may be used in a directory and below it, and which hosts may be reached.
 pub struct Policy {
     file: PathBuf,
     exists: bool,
     directories: BTreeMap<PathBuf, Vec<Permit>>,
+    hosts: Vec<String>,
 }
 
 /// Something that may be used. What it leaves out does not matter.
@@ -35,27 +37,41 @@ struct Permit {
     credits: bool,
 }
 
-/// An order that the user does not allow.
+/// An order or a host that the user does not allow.
 #[derive(Debug)]
 pub struct Refusal {
-    order: String,
-    directory: PathBuf,
-    permits: String,
+    what: String,
+    label: &'static str,
+    allowed: String,
     file: PathBuf,
 }
 
+type Loaded = (BTreeMap<PathBuf, Vec<Permit>>, Vec<String>);
+
 /// Takes what the file lists as it comes. A map would drop one of two entries with the same name.
 struct Entries;
+
+/// True when `name` is a host name as `ssh` knows it.
+pub fn is_host(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphanumeric())
+        && chars.all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '.' | '_' | '-'))
+}
 
 impl Policy {
     /// Reads the file, if there is one. A mistake in it is an error, because it could allow too much.
     pub fn read(user_home: &Path) -> io::Result<Self> {
         let file = user_home.join(FILE);
         let loaded = list(&file, user_home).map_err(|error| at(&file, &error))?;
+        let exists = loaded.is_some();
+        let (directories, hosts) = loaded.unwrap_or_default();
         Ok(Self {
             file,
-            exists: loaded.is_some(),
-            directories: loaded.unwrap_or_default(),
+            exists,
+            directories,
+            hosts,
         })
     }
 
@@ -65,6 +81,19 @@ impl Policy {
 
     pub fn exists(&self) -> bool {
         self.exists
+    }
+
+    /// Refuses a host that is not listed under `"hosts"`.
+    pub fn check_host(&self, host: &str) -> Result<(), Refusal> {
+        if self.hosts.iter().any(|allowed| allowed == host) {
+            return Ok(());
+        }
+        Err(Refusal {
+            what: format!("the host {host}"),
+            label: "allowed",
+            allowed: self.hosts.join(", "),
+            file: self.file.clone(),
+        })
     }
 
     /// Refuses an order that is not allowed in each of these places. Returns true when every
@@ -81,10 +110,11 @@ impl Policy {
             };
             if !permits.iter().any(|permit| permit.covers(order)) {
                 let permits: Vec<_> = permits.iter().map(ToString::to_string).collect();
+                let order = describe(&order.harness, Some(&order.model), Some(&order.account));
                 return Err(Refusal {
-                    order: describe(&order.harness, Some(&order.model), Some(&order.account)),
-                    directory: directory.clone(),
-                    permits: permits.join(", "),
+                    what: format!("{order} in {}", directory.display()),
+                    label: "allowed there",
+                    allowed: permits.join(", "),
                     file: self.file.clone(),
                 });
             }
@@ -98,14 +128,14 @@ impl Policy {
 }
 
 impl<'de> Visitor<'de> for Entries {
-    type Value = Vec<(PathBuf, Vec<Permit>)>;
+    type Value = Vec<(String, Value)>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("directories and what may be used there")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        iter::from_fn(|| map.next_entry().transpose()).collect()
+        std::iter::from_fn(|| map.next_entry().transpose()).collect()
     }
 }
 
@@ -129,23 +159,23 @@ impl fmt::Display for Permit {
 
 impl fmt::Display for Refusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let permits = match self.permits.as_str() {
-            "" => "nothing",
-            permits => permits,
+        let allowed = if self.allowed.is_empty() {
+            "nothing"
+        } else {
+            &self.allowed
         };
         write!(
             formatter,
-            "the user does not allow {} in {}\nallowed there: {permits}\nonly the user changes that, \
-             in {}",
-            self.order,
-            self.directory.display(),
+            "the user does not allow {}\n{}: {allowed}\nonly the user changes that, in {}",
+            self.what,
+            self.label,
             self.file.display()
         )
     }
 }
 
-/// What a file allows, by the directories that its paths lead to.
-fn list(file: &Path, user_home: &Path) -> io::Result<Option<BTreeMap<PathBuf, Vec<Permit>>>> {
+/// What a file allows, by the directories that its paths lead to and the hosts that it names.
+fn list(file: &Path, user_home: &Path) -> io::Result<Option<Loaded>> {
     let text = match fs::read(file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             // No file means no limits. A link that leads nowhere means that somebody wanted some.
@@ -161,22 +191,36 @@ fn list(file: &Path, user_home: &Path) -> io::Result<Option<BTreeMap<PathBuf, Ve
     let entries = reader.deserialize_map(Entries)?;
     reader.end()?;
     let mut directories = BTreeMap::new();
-    for (path, mut permits) in entries {
+    let mut hosts = None;
+    for (key, value) in entries {
+        if key == "hosts" {
+            if hosts.is_some() {
+                return Err(mistake(&"hosts", "another entry is about hosts"));
+            }
+            let names: Vec<String> = serde_json::from_value(value)?;
+            if let Some(bad) = names.iter().find(|name| !is_host(name)) {
+                return Err(mistake(bad, "not a host name"));
+            }
+            hosts = Some(names);
+            continue;
+        }
+        let mut permits: Vec<Permit> = serde_json::from_value(value)?;
         for permit in &mut permits {
             if Worker::from_name(&permit.harness).is_none() {
                 let names = Worker::ALL.map(Worker::name).join(", ");
-                let reason = format!("the harnesses are {names}");
-                return Err(mistake(&permit.harness, &reason));
+                return Err(mistake(
+                    &permit.harness,
+                    &format!("the harnesses are {names}"),
+                ));
             }
             permit.account = permit.account.take().map(|it| expand(&it, user_home));
         }
-        let directory = resolve(&expand(&path, user_home))?;
+        let directory = resolve(&expand(Path::new(&key), user_home))?;
         if directories.insert(directory, permits).is_some() {
-            let reason = "another entry is about the same directory";
-            return Err(mistake(&path.display(), reason));
+            return Err(mistake(&key, "another entry is about the same directory"));
         }
     }
-    Ok(Some(directories))
+    Ok(Some((directories, hosts.unwrap_or_default())))
 }
 
 /// What is wrong with something in the file.
@@ -216,7 +260,21 @@ fn fits(name: &str, pattern: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::fits;
+    use super::{fits, is_host};
+
+    #[test]
+    fn host_names_follow_ssh_rules() {
+        assert!(
+            ["builder", "gpu-01", "a.b_c-2", "9box", "Builder"]
+                .into_iter()
+                .all(is_host)
+        );
+        assert!(
+            !["", "-bad", ".dot", "_srv", "u@h", "a/b", "a b"]
+                .into_iter()
+                .any(is_host)
+        );
+    }
 
     #[test]
     fn a_star_stands_for_any_text() {

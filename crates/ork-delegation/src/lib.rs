@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::credits::verify_codex_log;
 pub use crate::look::Steered;
-pub use crate::policy::{Policy, Refusal};
+pub use crate::policy::{Policy, Refusal, is_host};
 
 /// Set for a worker, and for everything it starts. It holds the number of the run.
 pub const VARIABLE: &str = "ORK_RUN";
