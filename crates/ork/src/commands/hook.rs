@@ -32,7 +32,11 @@ struct Hook<'a> {
 
 /// Reads one event from standard input. No answer means that the harness carries on.
 pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Outcome, Error> {
-    let harness_home = environment.places().home(harness);
+    let places = environment.places();
+    let harness_home = places
+        .other(harness)
+        .map(Path::to_path_buf)
+        .or_else(|| places.home(harness));
     let context = EventContext {
         session_id: environment.caller_id(harness),
         home: harness_home.as_deref(),

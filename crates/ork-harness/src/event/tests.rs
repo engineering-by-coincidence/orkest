@@ -75,3 +75,46 @@ fn kiro_takes_plain_text_at_a_prompt_and_json_after_a_tool() {
     );
     assert!(!Harness::Kiro.can_keep_going(0));
 }
+
+#[test]
+fn codex_memory_consolidation_turns_are_not_sessions() {
+    let home = std::path::Path::new("/u/.codex");
+    let context = EventContext {
+        session_id: None,
+        home: Some(home),
+    };
+    let prompt = json!({
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "mem-1",
+        "cwd": "/u/.codex/memories/sub",
+    });
+    assert!(matches!(
+        Harness::Codex.event(prompt.to_string().as_bytes(), context),
+        Ok(super::Event::Other)
+    ));
+
+    let shell = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": "python3 consolidate.py" },
+        "session_id": "mem-1",
+        "cwd": "/u/.codex/memories",
+    });
+    match Harness::Codex
+        .event(shell.to_string().as_bytes(), context)
+        .unwrap()
+    {
+        super::Event::Command(cmd) => assert!(cmd.reader.is_none() && cmd.session.is_none()),
+        _ => panic!("expected command event"),
+    }
+
+    let real = json!({
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "real-1",
+        "cwd": "/u/work/memories",
+    });
+    assert!(matches!(
+        Harness::Codex.event(real.to_string().as_bytes(), context),
+        Ok(super::Event::Session(_))
+    ));
+}

@@ -234,7 +234,7 @@ impl Installation {
     fn remove(&self, part: Part, text: &str, ork: &Path) -> serde_json::Result<String> {
         match part {
             Part::Hooks => hooks::remove(self.harness, text, &hooks::command(self.harness, ork)),
-            Part::Server => servers::remove(text),
+            Part::Server => servers::remove(text, ork),
         }
     }
 
@@ -256,7 +256,7 @@ impl Installation {
         }
         let text = file::read(&self.file(part)).unwrap_or_default();
         let conflict = (part == Part::Server)
-            .then(|| servers::foreign_obstacle(task, &text))
+            .then(|| servers::foreign_obstacle(task, &text, programs.ork))
             .flatten();
         conflict.or_else(|| {
             let is_off = match part {

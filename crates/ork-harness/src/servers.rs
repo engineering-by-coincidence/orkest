@@ -23,7 +23,9 @@ const SERVERS: &str = "mcpServers";
 /// entry stays.
 pub(crate) fn install(harness: Harness, text: &str, ork: &Path) -> Result<String> {
     edit_servers(text, |layout, servers| {
-        let can_write = parsed(servers, NAME)?.as_ref().is_none_or(is_own_server);
+        let can_write = parsed(servers, NAME)?
+            .as_ref()
+            .is_none_or(|entry| is_own_server(entry, ork));
         if can_write {
             let mut own = Members::of(servers.get(NAME).unwrap_or("{}"))?;
             own.set("command", layout.value(3, &ork)?);
@@ -35,9 +37,11 @@ pub(crate) fn install(harness: Harness, text: &str, ork: &Path) -> Result<String
 }
 
 /// Takes the server out if it is ork's own, and leaves everything else as it was.
-pub(crate) fn remove(text: &str) -> Result<String> {
+pub(crate) fn remove(text: &str, ork: &Path) -> Result<String> {
     edit_servers(text, |_, servers| {
-        let drop_own = parsed(servers, NAME)?.as_ref().is_some_and(is_own_server);
+        let drop_own = parsed(servers, NAME)?
+            .as_ref()
+            .is_some_and(|entry| is_own_server(entry, ork));
         if drop_own {
             servers.retain(|name, _| name != NAME);
         }
@@ -65,13 +69,13 @@ fn edit_servers(
 }
 
 /// Reports an unrelated `ork` entry in a JSON server configuration.
-pub(crate) fn foreign_obstacle(task: Task, text: &str) -> Option<Obstacle> {
+pub(crate) fn foreign_obstacle(task: Task, text: &str, ork: &Path) -> Option<Obstacle> {
     if task == Task::Remove {
         return None;
     }
     let servers = Members::of(Members::of(text).ok()?.get(SERVERS)?).ok()?;
     let entry = parsed(&servers, NAME).ok()??;
-    (!is_own_server(&entry)).then_some(Obstacle::ForeignServer)
+    (!is_own_server(&entry, ork)).then_some(Obstacle::ForeignServer)
 }
 
 /// True when the user has switched the server off, which only Antigravity notes there.
@@ -85,15 +89,13 @@ pub(crate) fn is_off(text: &str) -> bool {
     is_off().unwrap_or_default()
 }
 
-/// True when an `ork` entry starts `ork` or `ork2` with `mcp` as its subcommand.
-fn is_own_server(entry: &Value) -> bool {
+/// True when an `ork` entry starts `ork`, or this binary, with `mcp` as its subcommand.
+fn is_own_server(entry: &Value, ork: &Path) -> bool {
     let cmd = entry
         .get("command")
         .and_then(Value::as_str)
         .and_then(|c| Path::new(c).file_name());
-    let is_ork = cmd
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| matches!(n, "ork" | "ork2"));
+    let is_ork = cmd.is_some_and(|n| n == "ork" || Some(n) == ork.file_name());
     let first = entry
         .get("args")
         .and_then(Value::as_array)
@@ -118,7 +120,7 @@ pub(crate) fn in_codex(
     let mut codex = AppServer::start(Command::new(codex).env("CODEX_HOME", home))?;
     let settings = codex.ask("config/read", &json!({}))?;
     let own = settings.pointer(&format!("/config/mcp_servers/{NAME}"));
-    let own_ok = own.is_none_or(is_own_server);
+    let own_ok = own.is_none_or(|entry| is_own_server(entry, ork));
     let (command, args) = (ork.to_string_lossy(), json!(arguments(Harness::Codex)));
     let vars = passed_on(own.filter(|_| own_ok), variables);
     let is_right = own_ok

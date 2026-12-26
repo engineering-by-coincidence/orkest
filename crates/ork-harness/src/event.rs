@@ -176,9 +176,12 @@ impl Harness {
         let line = text(event, command).filter(|_| is_shell)?.to_owned();
         let id = self.session_id(event, context);
         let sub_agent = id.and_then(|id| self.sub_agent(id, event));
+        let is_background = self.is_own_background(event, context);
         let reader = match self {
-            Self::ClaudeCode | Self::Codex | Self::OpenCode => id.filter(|_| sub_agent.is_none()),
-            Self::Antigravity | Self::Kiro => None,
+            Self::ClaudeCode | Self::Codex | Self::OpenCode if !is_background => {
+                id.filter(|_| sub_agent.is_none())
+            }
+            _ => None,
         };
         Some(Command {
             line,
@@ -205,6 +208,9 @@ impl Harness {
         event: &Value,
         context: EventContext<'_>,
     ) -> Option<SessionEvent> {
+        if self.is_own_background(event, context) {
+            return None;
+        }
         let id = self.session_id(event, context)?;
         let sub_agent = self.sub_agent(id, event);
         let is_own = sub_agent.is_none();
@@ -233,6 +239,15 @@ impl Harness {
             wait_for_window: self == Self::OpenCode
                 && event.get("wait_for_window") != Some(&json!(false)),
         })
+    }
+
+    /// True for a background run that the harness conducts in its own home rather than a session.
+    fn is_own_background(self, event: &Value, context: EventContext<'_>) -> bool {
+        self == Self::Codex
+            && context
+                .home
+                .zip(text(event, "/cwd"))
+                .is_some_and(|(home, cwd)| Path::new(cwd).starts_with(home.join("memories")))
     }
 
     fn model_and_effort(
