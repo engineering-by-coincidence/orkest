@@ -114,8 +114,9 @@ has changed.
     there, because its hooks do not know their terminal otherwise;
   - the quota of the agent in front and of all accounts, with balances and spending.
 - **Labels.** A hook that runs in a terminal of Herdr puts on it what the plugin shows there: name,
-  session, harness, model, effort, state, sub-agent count, caption and quota. Herdr carries labels
-  from one machine to another. `ork` puts no account, path or balance on a label itself; a caption
+  session, harness, model, effort, state, sub-agent count, caption and quota. A newer reading of an
+  account goes on all its sessions as soon as one of them works. Herdr carries labels from one
+  machine to another. `ork` puts no account, path or balance on a label itself; a caption
   is what an agent says or the first line of a task.
 - **Workers.** What `ork run` and `ork consult` start from a terminal of Herdr gets a terminal of
   its own below that of the caller, where one can watch the model think and work.

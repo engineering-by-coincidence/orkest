@@ -90,7 +90,7 @@ pub(crate) fn can_probe(harness: &str, account: &str, environment: &Environment)
     session_probe(harness, account, environment).is_some()
 }
 
-/// Detached background entry point: asks one session's account and renews its Herdr label.
+/// Detached background entry point: asks one session's account and renews the labels in Herdr.
 pub(crate) fn refresh_session(harness: Harness, session_id: &str, environment: &Environment) {
     let _ = setsid();
     let Ok(home) = home(environment) else {
@@ -110,11 +110,8 @@ pub(crate) fn refresh_session(harness: Harness, session_id: &str, environment: &
         || environment::now().as_secs(),
         |_| ask_cli(&probe, environment),
     );
-    if ran
-        && let Some(current) =
-            sessions.get(harness.name(), session_id, environment::now().as_secs())
-    {
-        crate::herdr::renew_label(&home, &sessions, &current, environment);
+    if ran {
+        crate::herdr::renew_quotas(&home, &sessions, &session, None, environment);
     }
 }
 

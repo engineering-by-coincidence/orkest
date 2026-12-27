@@ -34,7 +34,7 @@ pub(crate) fn after_step(
         );
     } else {
         clear_owned(environment, gone, Some(deadline));
-        refresh_if_due(home, sessions, harness, id, environment);
+        refresh_if_due(home, sessions, (harness, id), deadline, environment);
     }
 }
 
@@ -106,17 +106,18 @@ fn sync_session(
         deadline,
         environment,
     ) {
+        renew_quotas(home, sessions, &session, deadline, environment);
         maybe_refresh_quota(home, &session, environment);
     }
 }
 
-/// Checks whether a working session in Herdr needs a background quota refresh when its file on disk
-/// did not change on this step.
-pub(crate) fn refresh_if_due(
+/// Checks whether a working session in Herdr shows an old quota or needs a background refresh of it
+/// when its file on disk did not change on this step.
+fn refresh_if_due(
     home: &Home,
     sessions: &Sessions,
-    harness: &str,
-    id: &str,
+    (harness, id): (&str, &str),
+    deadline: Instant,
     environment: &Environment,
 ) {
     if environment.is_worker || environment.herdr.is_none() {
@@ -126,9 +127,39 @@ pub(crate) fn refresh_if_due(
     let Some(session) = sessions.get(harness, id, now) else {
         return;
     };
+    renew_quotas(home, sessions, &session, Some(deadline), environment);
     if Quota::new(home.root()).needs_background_refresh(harness, &session.account, now) {
         maybe_refresh_quota(home, &session, environment);
     }
+}
+
+/// Puts a new reading of the account of `session` on every open session of that account. Only one of
+/// them asks for it, and none does while something else on this machine keeps it fresh.
+pub(crate) fn renew_quotas(
+    home: &Home,
+    sessions: &Sessions,
+    session: &Session,
+    deadline: Option<Instant>,
+    environment: &Environment,
+) {
+    let Some(context) = &environment.herdr else {
+        return;
+    };
+    let (store, harness, account) = (Quota::new(home.root()), &session.harness, &session.account);
+    let Some(read) = store.read_since_labels(harness, account) else {
+        return;
+    };
+    // Noted first, so that a Herdr that does not answer holds up one step and not every one.
+    store.note_labels(harness, account, read);
+    let open = sessions
+        .open(environment::now().as_secs())
+        .unwrap_or_default();
+    let quotas = open
+        .iter()
+        .filter(|it| it.harness == *harness && it.account == *account)
+        .map(|it| (it.id.as_str(), quota_label(home, it).unwrap_or_default()))
+        .collect();
+    ork_herdr::renew_quotas(context, &quotas, deadline);
 }
 
 /// Updates a session's Herdr labels without spawning a background quota probe.
@@ -207,9 +238,7 @@ fn write_labels(
     let Some(context) = &environment.herdr else {
         return false;
     };
-    let quota = Quota::new(home.root())
-        .cached_for_model(&session.harness, &session.account, session.model.as_deref())
-        .and_then(|slice| serde_json::to_string(&slice).ok());
+    let quota = quota_label(home, session);
     let labels = SessionLabels {
         id: &session.id,
         replaced,
@@ -231,6 +260,12 @@ fn write_labels(
         |id| open.iter().any(|other| other.id == id),
         |id| open.iter().any(|other| other.id == id && other.is_busy()),
     )
+}
+
+fn quota_label(home: &Home, session: &Session) -> Option<String> {
+    Quota::new(home.root())
+        .cached_for_model(&session.harness, &session.account, session.model.as_deref())
+        .and_then(|slice| serde_json::to_string(&slice).ok())
 }
 
 fn maybe_refresh_quota(home: &Home, session: &Session, environment: &Environment) {

@@ -17,9 +17,10 @@ pub const TERMINAL_VARIABLE: &str = "HC_TERMINAL_ID";
 pub const SOCKET_VARIABLE: &str = "HC_TERMINAL_SOCKET";
 
 const SESSION_LABEL: &str = "ork.session";
+const QUOTA_LABEL: &str = "ork.quota";
 const SESSION_KEYS: [&str; 9] = [
     SESSION_LABEL, "ork.name", "ork.harness", "ork.model", "ork.effort", "ork.state", "ork.agents",
-    "ork.focus", "ork.quota",
+    "ork.focus", QUOTA_LABEL,
 ];
 
 /// Where the calling process sits in Herdr.
@@ -73,6 +74,22 @@ pub fn sync(
     let synced = sync_on(&mut core, context, session, &is_open, &is_working);
     clear_many_on(&mut core, context, gone_ids);
     synced
+}
+
+/// Puts the quota of each session in `quotas` on the terminal that carries it, and leaves the other
+/// labels alone. An empty one is taken off.
+pub fn renew_quotas(context: &Context, quotas: &BTreeMap<&str, String>, deadline: Option<Instant>) {
+    let mut core = Core::connect(&context.socket, deadline);
+    for terminal in core.list().unwrap_or_default() {
+        let Some(quota) = label_of(&terminal).and_then(|id| quotas.get(id)) else {
+            continue;
+        };
+        let shown = terminal.labels.get(QUOTA_LABEL);
+        if is_live(&terminal) && shown.map_or("", String::as_str) != quota {
+            let patch = BTreeMap::from([(QUOTA_LABEL.to_owned(), quota.clone())]);
+            let _ = core.label(&terminal.address, &patch);
+        }
+    }
 }
 
 /// Removes all session labels of `session_id` from any terminal that still carries it.
@@ -297,7 +314,7 @@ fn desired_session_labels<'a>(session: &'a SessionLabels<'a>) -> BTreeMap<&'stat
         ("ork.state", Some(session.state)),
         ("ork.agents", agents.as_deref()),
         ("ork.focus", session.focus),
-        ("ork.quota", session.quota),
+        (QUOTA_LABEL, session.quota),
     ];
     pairs
         .into_iter()
