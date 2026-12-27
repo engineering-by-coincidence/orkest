@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ork_harness::usage::Usage;
 use ork_home::{create_private, replace};
@@ -62,6 +62,30 @@ impl Quota {
         if let Ok(pid) = start() {
             let _ = replace(&pid_path, format!("{pid} {now}").as_bytes());
         }
+    }
+
+    /// When the saved reading of this account was made, if the labels in Herdr do not show it yet.
+    pub fn read_since_labels(&self, harness: &str, account: &str) -> Option<u64> {
+        let known = self.load();
+        let read = known
+            .iter()
+            .find(|it| it.account.harness == harness && it.account.account == account)?
+            .read?;
+        let shown = fs::read_to_string(self.labels_file(harness, account)).ok();
+        (shown.and_then(|it| it.parse().ok()) != Some(read)).then_some(read)
+    }
+
+    /// Notes which reading of this account the labels in Herdr show.
+    pub fn note_labels(&self, harness: &str, account: &str, read: u64) {
+        let _ = replace(
+            &self.labels_file(harness, account),
+            read.to_string().as_bytes(),
+        );
+    }
+
+    fn labels_file(&self, harness: &str, account: &str) -> PathBuf {
+        self.directory
+            .join(format!("{}.labels", refresh_tag(harness, account)))
     }
 
     /// Refreshes one account in isolation and merges its reading into `readings.json` without

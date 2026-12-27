@@ -9,6 +9,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::harness::{agent, event, name, prompt, stop};
+use crate::quota::{change_saved, claude, read as read_quota};
 use crate::support::{Run, Sandbox};
 use core::StandInCore;
 
@@ -301,4 +302,64 @@ fn codex_shared_server_labels_one_window_and_refuses_ambiguous_twins() {
     send_in(&solo, &solo_core, "t1", "codex", &second);
     assert_eq!(solo_core.labels("t1").get("ork.session").unwrap(), "cx-1");
     assert_eq!(solo_core.labels("t2").get("ork.session").unwrap(), "cx-2");
+}
+
+#[test]
+fn a_reading_that_something_else_asked_for_reaches_every_session_of_the_account() {
+    let sandbox = Sandbox::new();
+    let core = StandInCore::start(&sandbox);
+    for address in ["t1", "t2", "t3"] {
+        core.add_own_terminal(address, Path::new("/"));
+    }
+    claude(
+        &sandbox,
+        "Current session: 40% used\nCurrent week (Fable): 5% used",
+    );
+    read_quota(&sandbox, &[]);
+    for (terminal, id, model) in [
+        ("t1", "works", "claude-opus-4-7"),
+        ("t2", "rests", "claude-fable-5"),
+    ] {
+        let begins = event("UserPromptSubmit", id, json!({ "model": model }));
+        send_in(&sandbox, &core, terminal, "claude-code", &begins);
+    }
+    send_in(
+        &sandbox,
+        &core,
+        "t2",
+        "claude-code",
+        &stop("claude-code", "rests"),
+    );
+    send_in(
+        &sandbox,
+        &core,
+        "t3",
+        "codex",
+        &prompt("codex", "other", "/"),
+    );
+
+    // A widget keeps the reading fresh, so no session ever has a reason to ask for one itself.
+    change_saved(&sandbox, |saved| {
+        saved[0]["usage"]["pools"][0]["windows"][0]["left"] = json!(25.0);
+        saved[0]["read"] = json!(saved[0]["read"].as_u64().unwrap() + 1);
+    });
+    let step = event("PostToolUse", "works", Value::Null);
+    core.clear_calls();
+    send_in(&sandbox, &core, "t1", "claude-code", &step);
+
+    let patches = core.label_patches();
+    assert_eq!(patches.len(), 2, "{patches:?}");
+    for (terminal, labels) in &patches {
+        assert!(terminal != "t3" && labels.len() == 1, "{patches:?}");
+        assert!(
+            labels["ork.quota"].contains(r#""left":25.0"#),
+            "{patches:?}"
+        );
+        assert_eq!(labels["ork.quota"].contains("Fable"), terminal == "t2");
+    }
+
+    // The same reading is not sent again, and Herdr is not even asked.
+    core.clear_calls();
+    send_in(&sandbox, &core, "t1", "claude-code", &step);
+    assert_eq!(core.calls(), [] as [(String, Value); 0]);
 }

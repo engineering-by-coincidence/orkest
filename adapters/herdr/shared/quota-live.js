@@ -19,6 +19,10 @@ export function freshnessMs(provider) {
   return provider === "Agy" ? 660_000 : 300_000;
 }
 
+// A label from another machine is renewed when a session there works and its reading is ten minutes
+// old. The rest is time for the answer and for the next step of that session.
+const REMOTE_FRESH_MS = 900_000;
+
 // Exact port of `Pool::counts_for` in `crates/ork-quota/src/reading.rs`:
 // a pool without a name counts for every model; a named pool counts when at
 // least one alphabetic word of its name (excluding "and" / "or") appears in `model`.
@@ -93,7 +97,7 @@ export function remoteUsage(labels = {}, now = Date.now()) {
   const harness = labels["ork.harness"] || "";
   const model = labels["ork.model"] || "";
   const session = labels["ork.session"] || "";
-  const staleAt = readMs + freshnessMs(harnessLabel(harness));
+  const staleAt = readMs + REMOTE_FRESH_MS;
   const stale = now >= staleAt;
   let validUntil = expiresAt;
   const parts = [];

@@ -211,6 +211,21 @@ describe("shared pane-model, structured quota windows, remote isolation, and wal
     );
     assert.equal(remote.stale, false);
     assert.deepEqual(remote.windows, [{ unit: "2h", period: "5h", pct: 64 }]);
+
+    // A working session elsewhere asks again after ten minutes, so its label is not old before that.
+    const readMinutesAgo = (minutes) =>
+      remoteUsage(
+        {
+          "ork.harness": "codex",
+          "ork.quota": JSON.stringify({
+            read: nowSec - minutes * 60,
+            windows: [{ name: "weekly", minutes: 10_080, left: 45, resets: nowSec + 86_400 }],
+          }),
+        },
+        nowMs,
+      );
+    assert.equal(readMinutesAgo(12).label, "1d 45% left");
+    assert.equal(readMinutesAgo(16).label, "Stale · 1d 45% left");
   });
 
   it("matches unnamed pools always and named pools when a word of the name is in the model", () => {
