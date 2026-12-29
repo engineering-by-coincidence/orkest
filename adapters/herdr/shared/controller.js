@@ -270,7 +270,7 @@ export function markQuotaFailure(view) {
 export function refreshWhenShown(view, cx, visible) {
   const shown = view.isPanelShown();
   const resumed = visible && !view.wasWindowVisible;
-  const opened = shown && !view.wasPanelShown && view.isUsageOpen();
+  const opened = shown && !view.wasPanelShown && (view.coordination || view.isUsageOpen());
   view.wasWindowVisible = visible;
   view.wasPanelShown = shown;
   if (!resumed && !opened) return;
@@ -353,7 +353,7 @@ export function spawnQuotaRefreshFor(
 
 export function publishTelemetryFor(view, { setSharedFn, terminalsFn }) {
   const termList = terminalsFn();
-  const snapshot = buildTelemetrySnapshot(view.statusData, view.quotaAccounts, termList);
+  const snapshot = buildTelemetrySnapshot(view.statusData, view.quotaAccounts, termList, view.statusFailed);
   snapshot.quotaFailed = Boolean(view.quotaFailed);
   const quotaSource = view.quotaRaw === undefined ? undefined : view.quotaRaw;
   snapshot.byTerminal = Object.fromEntries(

@@ -256,7 +256,7 @@ describe("GPUI parity regression fixes", () => {
       seedWorld();
       const cx = createMockCx();
       const view = new ModClass();
-      view.init({ bare: true }, cx);
+      view.init({ bare: true, mode: "agents" }, cx);
       setChecking(false);
       const row = view.inbox().visible[0];
       view.selectAgent(row);
@@ -366,6 +366,7 @@ describe("GPUI parity regression fixes", () => {
       children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "ork" }] }],
     };
     resetHerdrStubs({
+      shared: { "ork.telemetry": { gateWait: { count: 2, asOf: Math.floor(Date.now() / 1000) } } },
       isChecking: true,
       layout: layoutTree,
       spaces: [
@@ -413,21 +414,18 @@ describe("GPUI parity regression fixes", () => {
     });
 
     const cx = createMockCx();
-    const plainTabs = new OrkTabs();
-    plainTabs.init({}, cx);
-    setChecking(false);
-    plainTabs.savePanel("sp-1", "ork");
-    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("ork.panels")), { "sp-1": "ork" });
-    plainTabs.close();
-
-    const ampTabs = new OrkAmpTabs();
-    ampTabs.init({}, cx);
-    ampTabs.savePanel("sp-1", "files");
-    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("ork.panels")), { "sp-1": "files" });
-    ampTabs.close();
+    for (const [Tabs, panel] of [[OrkTabs, "ork"], [OrkAmpTabs, "files"]]) {
+      const tabs = new Tabs();
+      tabs.init({}, cx);
+      setChecking(false);
+      assert.match(findElementById(tabs.render(cx), "panel-ork").attrs.tooltip, /2 waiting at the gate/u);
+      tabs.savePanel("sp-1", panel);
+      assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("ork.panels")), { "sp-1": panel });
+      tabs.close();
+    }
 
     const ork = new OrkMod();
-    ork.init({ bare: true }, cx);
+    ork.init({ bare: true, mode: "agents" }, cx);
     const orkTree = ork.render(cx);
     const waitingSection = ork.inbox().sections.find((s) => s.id === "waiting");
     const snoozeBtn = findElementById(orkTree, `snooze-${waitingSection.items[0].id}`);
@@ -439,7 +437,7 @@ describe("GPUI parity regression fixes", () => {
     ork.close();
 
     const amp = new OrkAmpMod();
-    amp.init({ bare: true }, cx);
+    amp.init({ bare: true, mode: "agents" }, cx);
     assert.equal(amp.openGroups.waiting, false);
     const ampSections = amp.inbox().sections;
     assert.ok(ampSections.some((s) => s.id === "snoozed"));

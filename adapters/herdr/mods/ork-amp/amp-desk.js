@@ -10,6 +10,8 @@ import { renderQuota } from "./amp-usage.js";
 import { renderUsageToggle } from "./amp-wallets.js";
 import {
   ampPal,
+  control,
+  renderQuietButton,
   drawer,
   FOLDED_HELPERS_KEY,
   GROUPS_STORAGE_KEY,
@@ -20,11 +22,12 @@ import {
   TYPE,
 } from "./amp-widgets.js";
 import { AMP_USAGE_DOCK_KEY } from "./shared/amp-palette.js";
+import { deskTabs, renderCoordination } from "./shared/coordination.js";
 import { parseJsonSafe } from "./shared/controller.js";
 import { destination, summarizeCounts } from "./shared/model.js";
 
 export function initAmpViewState(view, startProps, cx) {
-  view.isBare = startProps.bare === true;
+  view.initDesk(startProps);
   view.isUsageDock = startProps.role === "usage-dock";
   view.dockAnimTimer = null;
   view.dockAnimPx = null;
@@ -170,10 +173,10 @@ export function renderAmpDeskPanel(view, t) {
   const showSidebarUsage = !Boolean(shared(AMP_USAGE_DOCK_KEY)) || Boolean(view.overlayId);
   if (!showSidebarUsage && view.mode === "usage") view.mode = "agents";
 
-  const inbox = view.inbox();
-  view.followFocus(inbox);
-  const counts = summarizeCounts(inbox.rows);
-  const selected = view.inboxSelection(inbox);
+  const controls = { control, iconButton, GUTTER, TYPE, renderQuietButton };
+  const inbox = view.coordination ? null : view.inbox();
+  if (inbox) view.followFocus(inbox);
+  const selected = inbox && view.inboxSelection(inbox);
   const drawerHeight = Math.round(view.deckHeight * (selected ? 0.5 : 0.6));
   const p = ampPal(t);
 
@@ -182,7 +185,9 @@ export function renderAmpDeskPanel(view, t) {
     .text_color(t.foreground).text_size(TYPE.body).track_focus(view.focusHandle).tab_stop(true)
     .focus((style) => style.border_1().border_color(t.accent))
     .on_key_down((ev, keyCx) => view.handleKeyDown(ev, keyCx))
-    .child(renderHeader(view, t, counts)).when(view.statusFailed, (el) =>
+    .when(view.isBare || view.coordination, (el) => el.child(deskTabs(view, t, controls)))
+    .when(Boolean(inbox), (el) => el.child(renderHeader(view, t, summarizeCounts(inbox.rows))))
+    .when(view.statusFailed && !view.coordination, (el) =>
       el.child(
         div().px(GUTTER).pb(4).text_size(TYPE.meta).text_color(t.blocked)
           .child("Couldn’t refresh Orkest · session data may be stale"),
@@ -224,7 +229,9 @@ export function renderAmpDeskPanel(view, t) {
           view.deckWidth = nextW;
           sizeCx.notify();
         })
-        .child(v_flex().flex_1().min_h(0).overflow_hidden().child(renderInbox(view, t, inbox)))
+        .child(v_flex().flex_1().min_h(0).overflow_hidden().child(
+          inbox ? renderInbox(view, t, inbox) : renderCoordination(view, t, controls),
+        ))
         .when(showSidebarUsage, (el) =>
           el.child(
             drawer(view, "usage-drawer", view.mode === "usage" ? drawerHeight : 0).bg(t.surface)

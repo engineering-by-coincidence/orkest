@@ -2,9 +2,8 @@
 // Agents, mail, worker runs, and account quotas share a dock or floating view.
 
 import { InputState, ScrollHandle } from "gpui-base";
-import { View } from "gpui-kit";
+import { AgentDesk } from "./shared/desk.js";
 import {
-  agents,
   checking,
   exec,
   focused,
@@ -18,7 +17,6 @@ import {
   run,
   settings,
   spaces,
-  terminals,
 } from "herdr";
 
 import {
@@ -32,12 +30,9 @@ import {
   toggleGroupForView,
 } from "./inbox-view.js";
 import {
-  handleOrkKeyDown,
   refreshAllForView,
   refreshSelectedScreenForView,
   saveBalanceForView,
-  sendAgentMessageForView,
-  spawnNewAgentForView,
 } from "./ork-actions.js";
 import {
   followWorkerRun,
@@ -48,14 +43,14 @@ import {
   walletReadingFor,
 } from "./shared/controller.js";
 import { cleanText } from "./shared/identity.js";
-import { agentDirectory, destination, nextPollDelayMs } from "./shared/model.js";
+import { destination } from "./shared/model.js";
 import { DRAWER_MS, renderOrkRoot } from "./ui.js";
 import { renderQuota } from "./usage-view.js";
 
-export default class OrkMod extends View {
+export default class OrkMod extends AgentDesk {
   init(initialProps, cx) {
     const startProps = initialProps || props() || {};
-    this.isBare = startProps.bare === true;
+    this.initDesk(startProps);
     this.mode = destination(startProps.mode);
     this.reduceMotion = settings().reduce_motion === true;
     this.inspectorHeight = 0;
@@ -214,25 +209,6 @@ export default class OrkMod extends View {
     return this.mode === "usage" && this.isPanelShown();
   }
 
-  pollDelayMs() {
-    const hasActive = this.lastRows.some(
-      (row) => row.status === "working" || row.status === "blocked",
-    );
-    return nextPollDelayMs({
-      mode: this.isUsageOpen() ? "usage" : "agents",
-      hasActive,
-      hasFailure: Boolean(this.statusFailed && !this.statusData),
-      changed: this.pollChanged,
-      idleStep: this.pollBackoffStep,
-    });
-  }
-
-  refreshSoon(cx, { forceQuota = false } = {}) {
-    this.pollBackoffStep = 0;
-    this.pollChanged = false;
-    cx.spawn(async (asyncCx) => this.refreshAll(asyncCx, { forceQuota }));
-  }
-
   refreshAll(cx, opts) {
     return refreshAllForView(this, cx, opts);
   }
@@ -281,83 +257,6 @@ export default class OrkMod extends View {
     }
   }
 
-  activeSpace() {
-    const list = spaces();
-    return Array.isArray(list) ? list.find((s) => s.active) || null : null;
-  }
-
-  openNewAgentForm(scope) {
-    const target = scope || this.activeSpace();
-    this.launchId = target?.id || "";
-    if (target?.folder && !this.launchDirInput.value().trim()) {
-      this.launchDirInput.set_value(target.folder);
-    }
-    this.showMission = true;
-    this.menu = "";
-  }
-
-  selectAgent(item) {
-    const drafts = (this.drafts ??= new Map());
-    if (this.inboxKey) {
-      const text = this.inboxInput.value();
-      if (text) drafts.set(this.inboxKey, { text, mailOnly: this.mailOnly });
-      else drafts.delete(this.inboxKey);
-    }
-    this.selectedRow = item || null;
-    this.inspectorHeight = 0;
-    this.inboxKey = item?.key || "";
-    const draft = drafts.get(this.inboxKey);
-    this.moreActions = false;
-    this.composing = false;
-    this.screenRequest++;
-    this.screenLoading = false;
-    this.screenError = false;
-    this.inboxInput.set_value(draft?.text || "");
-    this.mailOnly = Boolean(draft?.mailOnly);
-    this.showScreen = false;
-    this.screenLines = [];
-    this.screenTerminal = "";
-  }
-
-  navigate(command) {
-    this.mode = destination(command);
-    if (this.mode === "agents") {
-      this.editingWallet = null;
-      if (command === "new-agent") {
-        this.openNewAgentForm(this.activeSpace());
-        return;
-      }
-      this.showMission = false;
-      this.launchId = this.allSpaces ? "" : this.scopeId || this.activeSpace()?.id || "";
-      this.menu = "";
-    }
-    if (["peers", "inbox"].includes(command)) {
-      this.allSpaces = true;
-      this.scopeId = "";
-      this.selectAgent(null);
-    }
-  }
-
-  directory(isGlobal = false) {
-    const space =
-      !isGlobal && this.scopeId
-        ? spaces().find((item) => item.id === this.scopeId)
-        : this.activeSpace();
-    if (!isGlobal && this.scopeId && !space) return { rows: [] };
-    if (!isGlobal && space?.id !== this.lastSpaceId) {
-      if (this.lastSpaceId && !this.allSpaces) this.selectAgent(null);
-      this.lastSpaceId = space?.id;
-    }
-    return agentDirectory({
-      space,
-      allSpaces: isGlobal || this.allSpaces,
-      terminals: terminals(),
-      panes: panes(),
-      agents: agents(),
-      peers: this.peers,
-    });
-  }
-
   focusSession(terminal) {
     focusSessionForView(this, terminal);
   }
@@ -399,14 +298,6 @@ export default class OrkMod extends View {
     this.screenError = false;
     if (this.showScreen) cx.spawn(async (asyncCx) => refreshSelectedScreenForView(this, asyncCx));
     cx.notify();
-  }
-
-  sendAgentMessage(cx) {
-    sendAgentMessageForView(this, cx);
-  }
-
-  spawnNewAgent(cx) {
-    spawnNewAgentForView(this, cx);
   }
 
   toggleUsage(open, cx) {
@@ -459,10 +350,6 @@ export default class OrkMod extends View {
 
   revealSelection(inbox, key = this.inboxKey) {
     revealSelectionForView(this, inbox, key);
-  }
-
-  handleKeyDown(event, cx) {
-    handleOrkKeyDown(this, event, cx);
   }
 
   render(cx) {

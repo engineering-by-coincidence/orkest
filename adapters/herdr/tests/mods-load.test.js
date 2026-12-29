@@ -251,7 +251,7 @@ describe("installed Herdr mods: load, init, render, and actions", () => {
 
     const cx = createMockCx();
     const ork = new OrkMod();
-    ork.init({ bare: true }, cx);
+    ork.init({ bare: true, mode: "agents" }, cx);
     setChecking(false);
     await ork.refreshAll(cx);
 

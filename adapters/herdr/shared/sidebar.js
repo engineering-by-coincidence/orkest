@@ -131,7 +131,6 @@ export function shownPanel(panel, body) {
 
 export function orkStatusSummary(list = terminals()) {
   let hasBlocked = false;
-  let hasWorking = false;
   for (const term of Array.isArray(list) ? list : []) {
     const labels = term?.labels;
     const isOrkOrAgent = Boolean(
@@ -148,7 +147,10 @@ export function orkStatusSummary(list = terminals()) {
           ? term.status?.state
           : term?.status || labels?.["ork.state"];
     if (st === "blocked") hasBlocked = true;
-    else if (st === "working") hasWorking = true;
   }
-  return { hasBlocked, hasWorking };
+  const gate = shared("ork.telemetry")?.gateWait;
+  const age = Date.now() - gate?.asOf * 1000;
+  const waiting = age >= 0 && age < 45_000 ? gate.count : 0;
+  const hint = ["Orkest", hasBlocked && "Needs attention", waiting && `${waiting} waiting at the gate`];
+  return { hasBlocked, waiting, hint: hint.filter(Boolean).join(" · ") };
 }

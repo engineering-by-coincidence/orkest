@@ -1,7 +1,7 @@
 // Attention inbox grouping, status counts, notification transitions, and poll backoff.
 // Zero `gpui-kit` or `herdr` imports so this module runs directly in Node tests.
 
-import { normalizeStatus } from "./identity.js";
+import { isRemoteTerminal, normalizeStatus } from "./identity.js";
 
 export function attentionInbox(rows, agents = [], snoozes = {}, now = Date.now()) {
   const byAddress = new Map(agents.map((agent) => [agent.address, agent]));
@@ -136,4 +136,29 @@ export function monitorRows(rows, status, query) {
       ].some((text) => text?.toLowerCase().includes(needle))
     );
   });
+}
+
+// A common project or branch does not mean the sessions use the same files.
+// Keep the original path for comparison. Display strings can be truncated.
+export function sharedCheckouts(sessions, rows) {
+  const local = new Map();
+  for (const row of rows) {
+    if (row.session && !isRemoteTerminal(row)) {
+      local.set(row.session, local.has(row.session) ? null : row);
+    }
+  }
+  const byTree = new Map();
+  for (const s of sessions) {
+    const row = local.get(s?.id);
+    if (!row || typeof s.worktree !== "string" || !s.worktree) continue;
+    // Outside Git the directory itself stands for both. A detached checkout still has its own project.
+    if (!s.branch && (!s.project || s.project === s.worktree)) continue;
+    if (normalizeStatus(s.state, s.asking) !== "working") continue;
+    const group = byTree.get(s.worktree) || { path: s.worktree, project: s.project, branch: s.branch, members: [] };
+    group.members.push(row);
+    byTree.set(s.worktree, group);
+    local.delete(s.id);
+  }
+  return [...byTree.values()].filter((g) => g.members.length > 1)
+    .sort((a, b) => b.members.length - a.members.length || a.path.localeCompare(b.path));
 }

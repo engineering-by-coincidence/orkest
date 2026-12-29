@@ -157,7 +157,7 @@ describe("running Herdr window findings", () => {
     seed();
     const cx = createMockCx();
     const ork = new OrkMod();
-    ork.init({ bare: true }, cx);
+    ork.init({ bare: true, mode: "agents" }, cx);
     setChecking(false);
     await ork.refreshAll(cx);
     const plainParent = ork.inbox().visible[0];
@@ -171,7 +171,7 @@ describe("running Herdr window findings", () => {
 
     seed();
     const amp = new OrkAmpMod();
-    amp.init({ bare: true }, cx);
+    amp.init({ bare: true, mode: "agents" }, cx);
     setChecking(false);
     amp.deckWidth = 360;
     amp.deckHeight = 600;
@@ -417,7 +417,7 @@ describe("running Herdr window findings", () => {
 
     const cx = createMockCx();
     const amp = new OrkAmpMod();
-    amp.init({ bare: true }, cx);
+    amp.init({ bare: true, mode: "agents" }, cx);
     setChecking(false);
     amp.selectAgent(amp.inbox().visible[0]);
     amp.composing = true;
