@@ -6,7 +6,6 @@
 import { h_flex, ScrollHandle, v_flex } from "gpui-base";
 import { div, image, View } from "gpui-kit";
 import {
-  agents,
   checking,
   window as herdrWindow,
   keys,
@@ -21,6 +20,7 @@ import {
   theme,
   updates,
 } from "herdr";
+import { visibleAgents as agents } from "./shared/restored.js";
 
 import { AgentList, groupedBySpace } from "./agents.js";
 import { formatShortcut, icon, SidebarMenu } from "./menus.js";

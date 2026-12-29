@@ -29,7 +29,7 @@ Keep `~/.local/bin` on your shell's `PATH`. The [setup notes](../README.md#insta
 trust decisions for each agent tool. Run `ork setup --check` to check your installation.
 
 In Herdr, choose **Settings → Look → Layout** and select **ork** or **ork-amp**.
-Click **Orkest** to open **Coordination**. **Directory** has session search, launch and messaging.
+Click **Orkest** to open **Coordination**. Choose **Message** to find a recipient or **New** to launch an agent.
 
 The [Mac menu bar app](../adapters/macos/README.md) and [Plasma widget](../adapters/plasma/README.md)
 are optional and have their own installers.

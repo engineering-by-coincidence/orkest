@@ -4,7 +4,6 @@
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import {
-  agents,
   focused,
   hc,
   window as herdrWindow,
@@ -16,6 +15,7 @@ import {
   spaces,
   terminals,
 } from "herdr";
+import { visibleAgents as agents } from "./shared/restored.js";
 
 import {
   appIcon,

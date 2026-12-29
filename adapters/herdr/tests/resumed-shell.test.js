@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { collectElementTexts, createMockCx, getHerdrCalls, resetHerdrStubs } from "./helpers/herdr-stubs.js";
 
 const { resumeInPane, resumeTarget } = await import("../shared/resume.js");
+const { confirmedPanes, visibleAgents } = await import("../shared/restored.js");
 const session = "12345678-1234-4abc-bdef-012345678901";
 const labels = { "ork.session": session, "ork.harness": "codex", "ork.name": "mars-demo" };
 const pane = { pane: "p1", terminal: "box/t1", cwd: "/repo", program: { name: "bash", shell: true } };
@@ -36,6 +37,11 @@ test("both headers recognize a live resume inside Bash and retire it when it exi
     await Promise.all(cx.spawned.slice(-1));
     assert.match(header(), /mars/i);
     assert.doesNotMatch(header(), /Resume|bash/i);
+    assert.equal(confirmedPanes()[0].program.key, "codex");
+    assert.equal(visibleAgents()[0].address, "box/t1");
+    term.foreground.pid++;
+    assert.equal(visibleAgents().length, 0);
+    term.foreground.pid--;
     assert.equal(getHerdrCalls().exec[0].opts.on, "box");
     const target = resumeTarget(pane, [term]);
     await resumeInPane(target, cx);
@@ -44,6 +50,8 @@ test("both headers recognize a live resume inside Bash and retire it when it exi
     cx.intervals.find((i) => i.ms >= 5000).fn(cx);
     await Promise.all(cx.spawned.slice(-1));
     assert.match(header(), /Resume mars/);
+    assert.equal(confirmedPanes()[0].program.name, "bash");
+    assert.equal(visibleAgents().length, 0);
     view.close();
   }
 });

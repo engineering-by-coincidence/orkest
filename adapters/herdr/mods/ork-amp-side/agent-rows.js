@@ -14,9 +14,9 @@ import {
 } from "./shared/amp-palette.js";
 import { ampChevron, ampLedPip, ampMiniStreamEq, ampStatusChip, applyListRow } from "./shared/amp-ui.js";
 
-const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
+const rank = { blocked: 4, done: 3, working: 2, live: 1.5, idle: 1 };
 export const urgency = (status) => rank[status] ?? 0;
-export const sections = { blocked: "NEEDS YOU", done: "DONE", working: "WORKING", idle: "IDLE" };
+export const sections = { blocked: "NEEDS YOU", done: "DONE", working: "WORKING", live: "LIVE", idle: "IDLE" };
 export const groupedBySpace = () => shared(AMP_AGENTS_SORT_KEY) === "grouped";
 
 // Keep the same title rules as the shipped Agents list.
@@ -128,6 +128,7 @@ export function mark(t, p, status, compact = false, streaming = false, id = "ag"
     }
     return slot.tooltip("Done").child(indicator);
   }
+  if (status === "live") return slot.tooltip("Session running").child(ampLedPip(t.muted));
   if (status === "idle") {
     const indicator = ampLedPip(p.ledOff, false, 5.5, 0.3);
     if (!compact) {
