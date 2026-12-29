@@ -3,29 +3,57 @@ import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { agents } from "herdr";
 import { parseJsonSafe } from "./controller.js";
-import { cleanText, formatRelativeAge, repoBasename } from "./identity.js";
+import { cleanText, formatRelativeAge, isRemoteTerminal, repoBasename } from "./identity.js";
 import { attentionInbox, sharedCheckouts } from "./inbox.js";
 
-export function deskTabs(view, t, { control, iconButton, GUTTER, TYPE }) {
-  const bar = h_flex().w_full().flex_none().items_center().px(GUTTER).py(6).gap(4).bg(t.chrome)
+export function coordinationBar(view, t, { iconButton, GUTTER, TYPE, renderQuietButton }) {
+  const bar = h_flex().w_full().flex_none().items_center().px(GUTTER).py(6).gap(5).bg(t.chrome)
     .border_b_1().border_color(t.border);
-  for (const [target, label, key] of [["inbox", "Coordination", 5], ["agents", "Directory", 1]]) {
-    const on = view.coordination === (target === "inbox");
-    bar.child(control("desk-" + target, t).h(26).px(8).rounded(3).flex().items_center()
-      .text_size(TYPE.meta).font_semibold().bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .accessibility_label(label + (on ? " selected" : "")).tooltip(label + " (" + key + ")")
-      .on_click((_ev, cx) => {
-        if (!on) view.navigate(target);
-        view.focusHandle.focus();
-        cx.notify();
-      }).child(label));
-  }
+  const action = (id, label, target, tip) => renderQuietButton(id, label, t, (_ev, cx) => {
+    view.navigate(target);
+    view.focusHandle.focus();
+    cx.notify();
+  }).accessibility_label(tip).tooltip(tip);
   if (view.coordination) {
-    bar.child(div().flex_1()).child(iconButton("coord-refresh", "ork/refresh", "Refresh status (R)", t,
-      (_ev, cx) => view.refreshSoon(cx), view.isRefreshing));
+    bar.child(div().min_w(0).flex_1().truncate().text_size(TYPE.body).font_semibold().child("Coordination"));
+    if (!view.statusData?.gate?.quiet) {
+      bar.child(action("coord-message", "Message", "peers", "Choose a recipient (1)"));
+      bar.child(action("coord-new", "New", "new-agent", "Launch an agent (2)"));
+    }
+  } else {
+    bar.child(action("desk-inbox", "‹ Coordination", "inbox", "Back to Coordination (5)"))
+      .child(div().flex_1());
+    if (view.inboxKey && !view.showMission) {
+      bar.child(action("coord-recipient", "Change", "peers", "Choose another recipient"));
+    }
   }
-  return bar;
+  return bar.child(iconButton("coord-refresh", "ork/refresh", "Refresh status (R)", t,
+    (_ev, cx) => view.refreshSoon(cx), view.isRefreshing));
+}
+
+// A picker is transient. Only the chosen session gets a card, with its own actions and draft.
+export function renderDeskAction(view, t, inbox, { GUTTER, TYPE, control, renderInput, renderInboxItem, renderNewAgentForm }) {
+  const body = v_flex().flex_1().min_h(0).w_full().px(GUTTER).py(6).gap(5).overflow_y_scrollbar();
+  if (view.showMission) return body.child(renderNewAgentForm(view, t));
+  const selected = view.inboxSelection(inbox);
+  if (selected) return body.child(renderInboxItem(view, t, selected, true));
+  if (view.inboxKey) return body.child(div().text_color(t.muted).child("Session no longer available."));
+  body.child(div().text_size(TYPE.body).font_semibold().child("Choose a recipient"))
+    .child(h_flex().w_full().flex_none().child(renderInput(view, view.agentSearch, t).accessibility_label("Find a recipient")));
+  const rows = inbox.rows.filter((row) => isRemoteTerminal(row)
+    ? row.terminal && row.kind !== "run" : row.session || row.terminal || row.runId != null);
+  if (!rows.length) body.child(div().text_color(t.muted).child("No matching sessions"));
+  for (const row of rows) {
+    const title = row.task || row.shortName || row.harness;
+    const detail = [row.machine || row.space || repoBasename(row.cwd), row.harness, row.shortName]
+      .filter((part) => part && part !== title).join(" · ");
+    body.child(control("recipient-" + row.id, t).flex().flex_col().items_start().w_full().flex_none().gap(2).px(6).py(6).rounded(4)
+      .hover((s) => s.bg(t.hover)).accessibility_label("Message " + title + " " + detail)
+      .on_click((_ev, cx) => view.inspectAgent(row, cx, true))
+      .child(div().w_full().truncate().text_size(TYPE.body).child(title))
+      .child(div().w_full().truncate().text_color(t.muted).text_size(TYPE.meta).child(detail)));
+  }
+  return body;
 }
 
 function duration(ms) {
@@ -66,6 +94,23 @@ export function renderCoordination(view, t, { GUTTER, TYPE, renderQuietButton })
     note(!view.statusFailed && !snapshot ? "Reading Orkest status…" : "Status unavailable. Refresh to retry.");
     return body;
   }
+  renderQuiet(view, t, entry, renderQuietButton);
+  const stamp = snapshot.gate?.handoff_ms;
+  if (stamp) {
+    const open = view.handoffVisible();
+    const label = view.readingHandoff ? "Reading…" : open ? "Hide" : "View";
+    entry("Resume points", formatRelativeAge(stamp), renderQuietButton("gate-notes", label, t,
+      (_ev, cx) => view.toggleHandoff(cx), { disabled: Boolean(view.readingHandoff) }));
+    if (open) {
+      const notes = view.handoff.sessions || [];
+      if (!notes.length) note("No open sessions at pause.");
+      for (const session of notes) {
+        const title = session.focus || session.name;
+        const where = [repoBasename(session.worktree), session.branch, session.harness, session.name].filter(Boolean).join(" · ");
+        entry(title, session.next || (session.active ? "Checkpoint pending" : "Idle at pause"), null, where);
+      }
+    }
+  }
   const { rows } = view.directory(true);
   const snoozes = parseJsonSafe(localStorage.getItem("ork.snoozes")) || {};
   const { waiting } = attentionInbox(rows, agents(), snoozes);
@@ -99,21 +144,50 @@ export function renderCoordination(view, t, { GUTTER, TYPE, renderQuietButton })
   return body;
 }
 
+function renderQuiet(view, t, entry, renderQuietButton) {
+  const { gate, sessions, runs } = view.statusData;
+  if (typeof gate?.is_taken !== "boolean") return;
+  const paused = gate.quiet?.mode === "paused";
+  const urgent = gate.quiet?.mode === "urgent";
+  if (urgent) {
+    entry("Urgent benchmark", "New work is deferred until this command exits");
+    return;
+  }
+  const button = renderQuietButton("gate-quiet", view.gateChanging ? "Saving…" : paused ? "Resume" : "Pause for reboot",
+    t, (_ev, cx) => view.changePause(!paused, cx), { disabled: Boolean(view.gateChanging || view.isRefreshing) });
+  if (!paused) {
+    entry("This machine", "Ask agents to save and stop", button);
+    return;
+  }
+  const pending = gate.quiet.pending || [];
+  const working = sessions.filter((s) => s.state === "working" || s.agents?.length).length;
+  const activity = [pending.length && pending.length + " missing notes", working && working + " working",
+    runs?.length && runs.length + " delegations", gate.is_taken && "gate occupied", gate.queue?.length && "queue draining"]
+    .filter(Boolean).join(" · ");
+  entry(activity ? "Paused · wrapping up" : "Paused · tracked work quiet",
+    activity || "Resume points saved locally", button);
+  for (const name of pending) {
+    const session = sessions.find((s) => s.name === name);
+    entry(session?.focus || name, "Waiting for " + [session?.harness, name].filter(Boolean).join(" · "));
+  }
+}
+
 function renderGate(view, t, { body, band, text, entry, heading, renderQuietButton }) {
   const { gate, now } = view.statusData;
   if (typeof gate?.is_taken !== "boolean") {
     heading("Build & test gate", "Unavailable");
   } else {
     const queue = Array.isArray(gate.queue) ? gate.queue : [];
-    const waitingLabel = queue.length ? queue.length + " waiting" : gate.is_taken ? "Running" : "Free";
-    heading("Build & test gate", waitingLabel, queue.length ? t.accent : t.muted);
+    const state = gate.sampling ? "Checking load" : "Running";
+    const waitingLabel = queue.length ? queue.length + " waiting" : gate.is_taken ? state : "Free";
+    heading("Build & test gate", gate.quiet && !gate.is_taken ? "Held" : waitingLabel, queue.length ? t.accent : t.muted);
     const job = (holder, detail, label, color) => {
       const title = cleanText(holder?.command) || "Command unavailable";
       const folder = repoBasename(holder?.directory);
       entry(detail && folder ? title + " · " + folder : title, detail || folder, text(label, color).flex_none(),
         [title, holder?.directory].filter(Boolean).join(" · "));
     };
-    if (gate.is_taken) job(gate.holder, "", "Running", t.working);
+    if (gate.is_taken) job(gate.holder, "", state, t.working);
     if (gate.companion) job(gate.companion, "", "Alongside", t.working);
     for (const ticket of view.fullQueue ? queue : queue.slice(0, 3)) {
       const reason = cleanText(ticket?.reason);

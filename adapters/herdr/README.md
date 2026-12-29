@@ -3,7 +3,7 @@
 Herdr Desktop integration for `ork`, shipping two workspace looks on one shared data and action
 layer (`adapters/herdr/shared/*.js`).
 
-### Coordination and Directory
+### Coordination
 
 Use the Herdr sidebar to find a terminal. The Orkest dock opens on **Coordination** across spaces.
 It shows requests for input, the local build and test gate, and worktrees with several active sessions.
@@ -14,9 +14,11 @@ The Orkest switch highlights queued checks and shows the count on hover. Request
 priority. The gate lists commands in order of elapsed wait. Reasons explain why each command is queued.
 History covers recent gated commands on this machine. It cannot attribute results to individual agents.
 
-Choose **Directory** to search, launch or message agents. **Inspect** selects one session in that
-directory, keeping unsent drafts with their recipients. With focus on the panel, press `5` for
-Coordination, `1` for Directory, `2` for a new agent, or `R` to refresh.
+**Message** opens a recipient search. **New** opens the launch form. **Inspect** opens one
+session with its actions and its own draft. With panel focus, press `5` to go back,
+`1` to pick a recipient, `2` for a new agent, or `R` to refresh.
+**Pause for reboot** requests checkpoints on this machine. Check waiting agents, running
+commands and [resume points](../../docs/quiet.md) before restarting. **Resume** allows new work.
 
 ### Plain Look (`layouts/ork.json`)
 

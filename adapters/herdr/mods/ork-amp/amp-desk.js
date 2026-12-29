@@ -22,7 +22,7 @@ import {
   TYPE,
 } from "./amp-widgets.js";
 import { AMP_USAGE_DOCK_KEY } from "./shared/amp-palette.js";
-import { deskTabs, renderCoordination } from "./shared/coordination.js";
+import { coordinationBar, renderCoordination } from "./shared/coordination.js";
 import { parseJsonSafe } from "./shared/controller.js";
 import { destination, summarizeCounts } from "./shared/model.js";
 
@@ -175,7 +175,7 @@ export function renderAmpDeskPanel(view, t) {
 
   const controls = { control, iconButton, GUTTER, TYPE, renderQuietButton };
   const inbox = view.coordination ? null : view.inbox();
-  if (inbox) view.followFocus(inbox);
+  if (inbox && !view.deskAction) view.followFocus(inbox);
   const selected = inbox && view.inboxSelection(inbox);
   const drawerHeight = Math.round(view.deckHeight * (selected ? 0.5 : 0.6));
   const p = ampPal(t);
@@ -185,8 +185,8 @@ export function renderAmpDeskPanel(view, t) {
     .text_color(t.foreground).text_size(TYPE.body).track_focus(view.focusHandle).tab_stop(true)
     .focus((style) => style.border_1().border_color(t.accent))
     .on_key_down((ev, keyCx) => view.handleKeyDown(ev, keyCx))
-    .when(view.isBare || view.coordination, (el) => el.child(deskTabs(view, t, controls)))
-    .when(Boolean(inbox), (el) => el.child(renderHeader(view, t, summarizeCounts(inbox.rows))))
+    .when(view.isBare || view.coordination || view.deskAction, (el) => el.child(coordinationBar(view, t, controls)))
+    .when(Boolean(inbox) && !view.deskAction, (el) => el.child(renderHeader(view, t, summarizeCounts(inbox.rows))))
     .when(view.statusFailed && !view.coordination, (el) =>
       el.child(
         div().px(GUTTER).pb(4).text_size(TYPE.meta).text_color(t.blocked)

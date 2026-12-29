@@ -137,6 +137,7 @@ export function isOrkPanelShown({
 function isMutationArgs(args) {
   return (
     (args[0] === "mail" && args[1] === "send") ||
+    (args[0] === "gate" && ["--pause", "--resume"].includes(args[1])) ||
     (args[0] === "run" && args[1] === "steer")
   );
 }
