@@ -3,11 +3,12 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ork_home::{create_private, replace};
 use serde::{Deserialize, Serialize};
 
+use crate::trends::{Completion, Event};
 use crate::{Gate, Holder, Policy, Sample, read, sign, taken};
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -31,14 +32,7 @@ impl Ticket {
         // Serialize publication and pruning so another writer never sees a new file unlocked.
         let writer = gate.open("history")?;
         writer.lock()?;
-        for entry in fs::read_dir(&directory)?.flatten() {
-            if entry.file_name().to_string_lossy().parse::<u32>().is_ok()
-                && let Ok(file) = File::open(entry.path())
-                && file.try_lock().is_ok()
-            {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
+        gate.reap_waiters();
         let path = directory.join(holder.pid.to_string());
         let mut file = File::options()
             .read(true)
@@ -112,6 +106,28 @@ impl Gate {
         queue
     }
 
+    /// A stale ticket proves the wait ended before admission, but not when or why.
+    /// Call only under the history lock so each interrupted waiter counts once.
+    fn reap_waiters(&self) {
+        let Ok(entries) = fs::read_dir(self.directory.join("waiting")) else {
+            return;
+        };
+        let mut count = 0;
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().parse::<u32>().is_ok()
+                && let Ok(mut file) = File::open(entry.path())
+                && file.try_lock().is_ok()
+                && read::<Waiting>(&mut file).is_some()
+                && fs::remove_file(entry.path()).is_ok()
+            {
+                count += 1;
+            }
+        }
+        if count > 0 {
+            let _ = self.append(now(), &Event::Interrupted { count });
+        }
+    }
+
     fn history(&self) -> Vec<Timing> {
         fs::read(self.directory.join("timings.json"))
             .ok()
@@ -131,9 +147,20 @@ impl Gate {
         })
     }
 
-    fn record(&self, timing: Timing) -> io::Result<()> {
+    fn record(&self, timing: Timing, finished_ms: u64) -> io::Result<()> {
         let writer = self.open("history")?;
         writer.lock()?;
+        self.reap_waiters();
+        let event = Event::Completed(Completion {
+            finished_ms,
+            policy: timing.policy,
+            wait_ms: timing.wait_ms,
+            run_ms: timing.run_ms,
+            success: timing.success,
+            joined: timing.joined,
+            reason: timing.reason.clone(),
+        });
+        let _ = self.append(timing.finished, &event);
         let mut runs = self.history();
         runs.drain(..runs.len().saturating_sub(39));
         runs.push(timing);
@@ -154,18 +181,22 @@ pub(crate) struct Measurement {
 }
 
 impl Measurement {
-    pub(crate) fn finish(&self, start: Instant, success: bool) {
+    pub(crate) fn finish(&self, finished: SystemTime, elapsed: Duration, success: bool) {
         let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
-        let _ = self.gate.record(Timing {
-            finished: now(),
-            policy: self.policy,
-            wait_ms: millis(self.wait),
-            run_ms: millis(start.elapsed()),
-            success,
-            joined: self.joined,
-            reason: self.reason.map(str::to_owned),
-            sample: self.sample,
-        });
+        let ended = finished.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let _ = self.gate.record(
+            Timing {
+                finished: ended.as_secs(),
+                policy: self.policy,
+                wait_ms: millis(self.wait),
+                run_ms: millis(elapsed),
+                success,
+                joined: self.joined,
+                reason: self.reason.map(str::to_owned),
+                sample: self.sample,
+            },
+            millis(ended),
+        );
     }
 }
 

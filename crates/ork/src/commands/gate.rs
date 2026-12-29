@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ork_gate::{Gate, Holder, Kind, Log, Turn};
 
+use crate::cli::GateOptions;
 use crate::commands::home;
 use crate::environment::{Environment, GATE_HELD};
 use crate::error::Error;
@@ -16,10 +17,19 @@ use crate::output;
 const NOTABLE_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) fn run(
-    command: &[OsString],
-    exclusive: bool,
+    options: &GateOptions,
+    format: output::Format,
     environment: &Environment,
 ) -> Result<ExitCode, Error> {
+    if options.stats {
+        let gate = Gate::new(home(environment)?.root());
+        let stats = gate
+            .stats(crate::environment::now().as_secs())
+            .map_err(Error::Look)?;
+        output::emit(&stats, format)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let command = &options.command;
     let words: Vec<_> = command
         .iter()
         .map(|word| word.to_string_lossy().into_owned())
@@ -36,7 +46,7 @@ pub(crate) fn run(
         // Waiting for itself would never end.
         return execute(command, holder, None, None);
     }
-    let policy = if exclusive || environment.shared_resource.is_some() {
+    let policy = if options.exclusive || environment.shared_resource.is_some() {
         ork_gate::Policy::Exclusive
     } else {
         ork_gate::Policy::for_command(&words)

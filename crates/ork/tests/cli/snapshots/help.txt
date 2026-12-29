@@ -62,14 +62,15 @@ Options:
 $ ork gate --help
 Queue a build, test or check. One independent focused test may run alongside it
 
-Usage: ork gate [OPTIONS] -- <COMMAND>...
+Usage: ork gate [OPTIONS] [-- <COMMAND>...]
 
 Arguments:
-  <COMMAND>...  The command and its arguments
+  [COMMAND]...  The command and its arguments
 
 Options:
-      --exclusive  Run alone, for example when measuring performance or using shared services
       --json       Print the report as JSON, if the command has one
+      --stats      Compare waits, failures and concurrent runtime over the last 90 days
+      --exclusive  Run alone, for example when measuring performance or using shared services
       --on <HOST>  Do it on another machine, over SSH. The user names the hosts that can be reached
   -h, --help       Print help
   -V, --version    Print version
