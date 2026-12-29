@@ -138,9 +138,7 @@ export function renderNewAgentForm(view, t) {
             "Cancel",
             t,
             (_ev, cx) => {
-              view.showMission = false;
-              view.menu = "";
-              view.focusHandle.focus();
+              view.cancelNewAgent();
               cx.notify();
             },
             { disabled: view.isSending },

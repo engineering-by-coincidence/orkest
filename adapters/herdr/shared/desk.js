@@ -1,7 +1,7 @@
 // The plain and AMP desks own the same navigation, selection, drafts and keyboard actions.
 import { View } from "gpui-kit";
 import { agents, closeOverlay, exec, hc, home, panes, run, spaces, terminals } from "herdr";
-import { deliverAgentMessage, launchHarnessTab, resolveSelectedRow } from "./controller.js";
+import { deliverAgentMessage, execOrkFor, launchHarnessTab, resolveSelectedRow, runOrkJsonFor } from "./controller.js";
 import { agentDirectory, destination, nextPollDelayMs } from "./model.js";
 
 export class AgentDesk extends View {
@@ -12,7 +12,7 @@ export class AgentDesk extends View {
 
   pollDelayMs() {
     const gate = this.statusData?.gate;
-    const hasActive = Boolean(gate?.is_taken || gate?.queue?.length) || this.lastRows.some(
+    const hasActive = Boolean(gate?.quiet || gate?.is_taken || gate?.queue?.length) || this.lastRows.some(
       (row) => row.status === "working" || row.status === "blocked",
     );
     return nextPollDelayMs({
@@ -33,6 +33,13 @@ export class AgentDesk extends View {
   activeSpace() {
     const list = spaces();
     return Array.isArray(list) ? list.find((s) => s.active) || null : null;
+  }
+
+  cancelNewAgent() {
+    if (this.deskAction) this.navigate("inbox");
+    this.showMission = false;
+    this.menu = "";
+    this.focusHandle.focus();
   }
 
   openNewAgentForm(scope) {
@@ -68,7 +75,64 @@ export class AgentDesk extends View {
     this.screenTerminal = "";
   }
 
+  changePause(paused, cx) {
+    if (this.gateChanging || this.isRefreshing) return;
+    this.handoff = null;
+    this.gateChanging = true;
+    cx.notify();
+    cx.spawn(async (asyncCx) => {
+      try {
+        const result = await execOrkFor(this, exec, home(), ["gate", paused ? "--pause" : "--resume", "--json"]);
+        if (result.code !== 0) this.setBanner(result.stderr?.trim() || "Gate change failed", "blocked");
+      } catch {
+        this.setBanner("Gate change unconfirmed. Check status before continuing.", "blocked");
+      } finally {
+        this.gateChanging = false;
+        if (!this.isDisposed) {
+          await this.refreshAll(asyncCx);
+          asyncCx.notify();
+        }
+      }
+    });
+  }
+
+  handoffVisible() {
+    const gate = this.statusData?.gate;
+    if (!this.handoff || this.handoff.since_ms !== gate?.handoff_ms) return false;
+    if (gate.quiet?.mode !== "paused") return true;
+    return this.handoff.paused && this.handoff.sessions.length === gate.quiet.total
+      && JSON.stringify(this.handoff.pending) === JSON.stringify(gate.quiet.pending);
+  }
+
+  toggleHandoff(cx) {
+    if (this.readingHandoff) return;
+    if (this.handoffVisible()) {
+      this.handoff = null;
+      cx.notify();
+      return;
+    }
+    this.readingHandoff = true;
+    cx.notify();
+    cx.spawn(async (asyncCx) => {
+      try {
+        this.handoff = await runOrkJsonFor(this, exec, home(), ["gate", "--handoff", "--json"]);
+        if (!this.handoff) this.setBanner("Could not read resume points.", "blocked");
+      } finally {
+        this.readingHandoff = false;
+        if (!this.isDisposed) asyncCx.notify();
+      }
+    });
+  }
+
   navigate(command) {
+    if (command === "inbox") this.deskAction = false;
+    else if (["new-agent", "peers", "agents"].includes(command) && (this.coordination || this.deskAction)) {
+      this.deskAction = true;
+      this.selectAgent(null);
+      this.statusFilter = "";
+      this.agentSearch.set_value("");
+      if (command === "agents") command = "peers";
+    }
     this.mode = destination(command);
     if (command === "inbox") {
       this.coordination = true;
@@ -96,7 +160,7 @@ export class AgentDesk extends View {
     }
   }
 
-  inspectAgent(row, cx) {
+  inspectAgent(row, cx, compose = false) {
     this.navigate("peers");
     this.statusFilter = "";
     this.agentSearch.set_value("");
@@ -107,10 +171,12 @@ export class AgentDesk extends View {
     const match = section && (section.visibleItems || section.items).find((item) => item.id === row.id);
     if (match && section.id !== "snoozed") {
       this.selectAgent(match);
+      this.composing = compose;
       this.openGroups[section.id] = true;
-      this.revealSelection(this.inbox());
-    } else this.setBanner("Session no longer visible. Refresh the directory.");
-    this.focusHandle.focus();
+      if (!this.deskAction) this.revealSelection(this.inbox());
+    } else this.setBanner("Session no longer visible. Refresh Coordination.");
+    if (this.composing) this.inboxInput.focus();
+    else this.focusHandle.focus();
     cx.notify();
   }
 
@@ -134,7 +200,15 @@ export class AgentDesk extends View {
     });
   }
 
+  canStartWork(cx) {
+    if (!this.statusData?.gate?.quiet) return true;
+    this.setBanner("This machine is paused. Check Coordination.", "blocked");
+    cx.notify();
+    return false;
+  }
+
   sendAgentMessage(cx) {
+    if (!this.canStartWork(cx)) return;
     const row = resolveSelectedRow(this, this.inbox());
     const text = this.inboxInput.value().trim();
     if (text.length > 2000) {
@@ -173,6 +247,7 @@ export class AgentDesk extends View {
   }
 
   spawnNewAgent(cx) {
+    if (!this.canStartWork(cx)) return;
     const prompt = this.missionInput.value().trim();
     if (prompt.length > 2000) {
       this.setBanner("Prompt exceeds 2,000 characters", "blocked");
@@ -192,6 +267,7 @@ export class AgentDesk extends View {
     });
     this.setBanner("Started in " + (target?.name || folder), "done");
     this.missionInput.set_value("");
+    if (this.deskAction) this.navigate("inbox");
     this.showMission = false;
     this.menu = "";
     this.focusHandle?.focus?.();
@@ -210,7 +286,7 @@ export class AgentDesk extends View {
       if (this.menu) this.menu = "";
       else if (this.moreActions) this.moreActions = false;
       else if (this.composing) this.composing = false;
-      else this.showMission = false;
+      else this.cancelNewAgent();
       this.focusHandle.focus();
       cx.notify();
       return;
@@ -254,12 +330,15 @@ export class AgentDesk extends View {
       } else if (this.showScreen) {
         this.toggleScreen(cx);
         cx.notify();
+      } else if (this.deskAction) {
+        this.navigate("inbox");
+        cx.notify();
       } else if (this.overlayId) {
         closeOverlay(this.overlayId);
       }
       return;
     }
-    if (!this.coordination) this.directoryKey(key, cx);
+    if (!this.coordination && !this.deskAction) this.directoryKey(key, cx);
   }
 
   directoryKey(key, cx) {

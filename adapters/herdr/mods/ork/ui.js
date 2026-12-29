@@ -5,7 +5,7 @@ import { Button, h_flex, Input, Toggle, v_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
 import { checking, closeOverlay, focused, window as herdrWindow, settings, terminals, theme } from "herdr";
 
-import { deskTabs, renderCoordination } from "./shared/coordination.js";
+import { coordinationBar, renderCoordination } from "./shared/coordination.js";
 import { refreshWhenShown } from "./shared/controller.js";
 import { activeTerminal, summarizeCounts } from "./shared/model.js";
 import { activeUsage } from "./shared/quota-live.js";
@@ -281,7 +281,7 @@ export function renderOrkRoot(view, cx, renderInboxFn, renderQuotaFn) {
   const t = theme();
   const controls = { control, iconButton, GUTTER, TYPE, renderQuietButton };
   const inbox = view.coordination ? null : view.inbox();
-  if (inbox) view.followFocus(inbox);
+  if (inbox && !view.deskAction) view.followFocus(inbox);
   const selected = inbox && view.inboxSelection(inbox);
   const drawerHeight = Math.round(view.deckHeight * (selected ? 0.5 : 0.6));
 
@@ -297,8 +297,8 @@ export function renderOrkRoot(view, cx, renderInboxFn, renderQuotaFn) {
     .tab_stop(true)
     .focus((style) => style.border_1().border_color(t.accent))
     .on_key_down((ev, keyCx) => view.handleKeyDown(ev, keyCx))
-    .when(view.isBare || view.coordination, (el) => el.child(deskTabs(view, t, controls)))
-    .when(Boolean(inbox), (el) => el.child(renderHeader(view, t, summarizeCounts(inbox.rows))))
+    .when(view.isBare || view.coordination || view.deskAction, (el) => el.child(coordinationBar(view, t, controls)))
+    .when(Boolean(inbox) && !view.deskAction, (el) => el.child(renderHeader(view, t, summarizeCounts(inbox.rows))))
     .when(view.statusFailed && !view.coordination, (el) =>
       el.child(
         div()

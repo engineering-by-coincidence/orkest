@@ -5,6 +5,7 @@ import { h_flex, Input, v_flex } from "gpui-base";
 import { div, svg } from "gpui-kit";
 import { settings, spaces } from "herdr";
 
+import { renderDeskAction } from "./shared/coordination.js";
 import { renderInboxItem } from "./amp-card.js";
 import { renderNewAgentForm } from "./amp-inspector.js";
 import {
@@ -17,6 +18,7 @@ import {
   GUTTER,
   monoFontFamily,
   renderDisclosureChevron,
+  renderInput,
   TYPE,
 } from "./amp-widgets.js";
 import { ampCountBadge, ampGrooves, applySectionBand } from "./shared/amp-ui.js";
@@ -199,6 +201,9 @@ function renderMonitorControls(view, t, inbox) {
 }
 
 export function renderInbox(view, t, inbox) {
+  if (view.deskAction) {
+    return renderDeskAction(view, t, inbox, { GUTTER, TYPE, control, renderInput, renderInboxItem, renderNewAgentForm });
+  }
   const selected = view.inboxSelection(inbox);
   return v_flex().flex_1().min_h(0).w_full().child(
       renderMonitorControls(view, t, inbox).when(

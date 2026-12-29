@@ -5,6 +5,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { div, svg } from "gpui-kit";
 import { agents, focused, panes, run, spaces } from "herdr";
 
+import { renderDeskAction } from "./shared/coordination.js";
 import { renderInboxItem, SNOOZES_STORAGE_KEY } from "./inbox-card.js";
 import { renderNewAgentForm } from "./inspector-view.js";
 import { parseJsonSafe } from "./shared/controller.js";
@@ -299,6 +300,9 @@ function renderMonitorControls(view, t) {
 }
 
 export function renderInbox(view, t, inbox) {
+  if (view.deskAction) {
+    return renderDeskAction(view, t, inbox, { GUTTER, TYPE, control, renderInput, renderInboxItem, renderNewAgentForm });
+  }
   const selected = view.inboxSelection(inbox);
   return v_flex()
     .flex_1()

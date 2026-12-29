@@ -321,6 +321,8 @@ describe("Herdr session delivery and worker steering safety", () => {
       setChecking(false);
       await view.refreshAll(cx);
       const shown = text();
+      assert.match(shown, /Coordination.*Message.*New/u);
+      assert.doesNotMatch(shown, /Directory/u);
       assert.match(shown, /Needs attention.*Confirm import/u);
       assert.match(shown, /4 waiting.*cargo test.*node --test.*low memory.*1m 19s/u);
       assert.match(shown, /Last check failed.*Wait 8s · Run 1s/u);
@@ -337,12 +339,26 @@ describe("Herdr session delivery and worker steering safety", () => {
       view.statusFilter = "blocked";
       click("inspect-tree" + row.id);
       assert.equal(view.inboxSelection(view.inbox()).session, "two");
+      assert.doesNotMatch(text(), /Fix storage|Recent completions|In progress|Choose a recipient/u);
       view.inboxInput.set_value("Draft kept");
       view.handleKeyDown({ key: "5" }, cx);
       assert.match(text(), /Shared worktrees/u);
       click("inspect-tree" + row.id);
       assert.equal(view.inboxInput.value(), "Draft kept");
       click("desk-inbox");
+      click("coord-message");
+      assert.match(text(), /Choose a recipient.*Check indexing/u);
+      view.agentSearch.set_value("indexing");
+      assert.doesNotMatch(text(), /Fix storage/u);
+      click("recipient-" + row.id);
+      assert.equal(view.inboxSelection(view.inbox()).session, "two");
+      assert.equal(view.inboxInput.value(), "Draft kept");
+      assert.ok(view.composing);
+      click("desk-inbox");
+      click("coord-new");
+      assert.ok(view.showMission);
+      click("cancel-start");
+      assert.ok(view.coordination);
       view.statusFailed = true;
       assert.match(text(), /Status unavailable/u);
       assert.doesNotMatch(text(), /cargo test|Fix storage/u);
@@ -350,9 +366,65 @@ describe("Herdr session delivery and worker steering safety", () => {
       view.statusData = { sessions: [], gate: { is_taken: false } };
       view.peers = [];
       assert.match(text(), /Free.*No worktree/u);
-      click("desk-agents");
-      assert.doesNotMatch(text(), /Build & test gate/u);
+      assert.match(text(), /Pause for reboot/u);
       assert.deepEqual(getHerdrCalls().hc, []);
+      view.close();
+    }
+  });
+
+  it("shows pending checkpoints, draining jobs, resume and temporary priority on both desks", async () => {
+    for (const Mod of [OrkMod, OrkAmpMod]) {
+      const changes = [];
+      const gate = { is_taken: false };
+      resetHerdrStubs({
+        isChecking: true,
+        exec: async (_bin, args) => {
+          if (args[0] === "gate") {
+            if (args[1] === "--handoff") {
+              return { code: 0, stdout: JSON.stringify({
+                since_ms: gate.handoff_ms, sessions: [{ name: "oak", focus: "Parse files", next: "Review pending changes" }],
+              }) };
+            }
+            changes.push(args[1]);
+            gate.handoff_ms = 1234;
+            gate.quiet = args[1] === "--pause" ? { mode: "paused", pending: ["oak"] } : null;
+          }
+          return { code: 0, stdout: JSON.stringify({ sessions: [], runs: [], gate }) };
+        },
+      });
+      const cx = createMockCx();
+      const view = new Mod();
+      view.init({ bare: true }, cx);
+      setChecking(false);
+      await view.refreshAll(cx);
+      const text = () => collectElementTexts(view.render(cx)).join(" | ");
+      assert.match(text(), /Pause for reboot/u);
+      view.changePause(true, cx);
+      view.changePause(true, cx);
+      await Promise.all(cx.spawned);
+      assert.match(text(), /wrapping up.*missing notes.*Resume.*oak/u);
+      assert.doesNotMatch(text(), /tracked work quiet|Pause for reboot|Free/u);
+      view.statusData.gate.quiet.pending = [];
+      view.statusData.gate.is_taken = true;
+      assert.match(text(), /gate occupied/u);
+      view.statusData.gate.is_taken = false;
+      assert.match(text(), /tracked work quiet/u);
+      view.changePause(false, cx);
+      await Promise.all(cx.spawned);
+      assert.deepEqual(changes, ["--pause", "--resume"]);
+      assert.match(text(), /Pause for reboot/u);
+      assert.doesNotMatch(text(), /Review pending changes/u);
+      view.toggleHandoff(cx);
+      await Promise.all(cx.spawned);
+      assert.match(text(), /Parse files.*Review pending changes/u);
+      view.toggleHandoff(cx);
+      assert.doesNotMatch(text(), /Review pending changes/u);
+      view.statusData.gate.quiet = { mode: "urgent" };
+      view.statusData.gate.is_taken = true;
+      view.statusData.gate.sampling = true;
+      assert.match(text(), /Urgent benchmark/u);
+      assert.match(text(), /Checking load/u);
+      assert.doesNotMatch(text(), /Pause for reboot|wrapping up|Running/u);
       view.close();
     }
   });
