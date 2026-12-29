@@ -148,6 +148,10 @@ fn a_killed_waiter_does_not_leave_a_phantom_job() {
     assert!(!marker.exists());
     release(first, &main);
     assert_eq!(next.finish().code, Some(0));
+    assert_eq!(
+        super::stats::report(&sandbox)["periods"][0]["interrupted_waiters"],
+        1
+    );
 }
 
 #[test]
@@ -190,6 +194,10 @@ fn timings_are_bounded_and_keep_arguments_and_paths_private() {
     }
     let recent = status(&sandbox)["recent"].take();
     assert_eq!(recent["runs"], 40);
+    assert_eq!(
+        super::stats::report(&sandbox)["periods"][0]["exclusive"]["failures"],
+        41
+    );
     assert_eq!(recent["failures"], 40);
     assert!(recent["run_ms"].as_u64().unwrap() > 0);
     let history = fs::read_to_string(sandbox.ork_home().join("gate/timings.json")).unwrap();

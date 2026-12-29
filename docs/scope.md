@@ -22,10 +22,10 @@ store or a harness.
 3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
    at a time across the machine. One focused test in an independent checkout can join when CPU
    and memory permit. `--exclusive` reserves the gate for one command. The gate reports waiters
-   and retains the last 40 local timings without arguments or paths. A hook refuses a heavy
-   command started outside the gate. It knows
-   whole runs of the tools that the [README](../README.md) names, and Cargo's check and clippy are
-   light on purpose. The gate takes nothing but tests, builds and checks, which it knows by name. A
+   and retains 40 detailed timings and 90 days of local trends without arguments or paths. A hook
+   refuses a heavy command started outside the gate. It knows whole runs of the tools that the
+   [README](../README.md) names. Cargo's check and clippy are light on purpose.
+   The gate takes nothing but tests, builds and checks, which it knows by name. A
    user who lets agents use it without being asked allows what a project's own tests can do.
 4. **Delegation.** A session hands a bounded task, or a question, to another vendor's CLI and gets
    the result back, with a record of what ran. A question can be looked up on the web if the caller
@@ -64,7 +64,7 @@ store or a harness.
 | `ork status`       | Sessions, gate holders and queue, and running delegations. JSON includes timings. |
 | `ork focus`        | Set this session's one-line caption.                                             |
 | `ork mail`         | Send, read, wait for and acknowledge mail.                                       |
-| `ork gate`         | Queue a check with `ork gate [--exclusive] -- <command>`.                        |
+| `ork gate`         | Queue a check with `ork gate [--exclusive] -- <command>` or see `--stats`.       |
 | `ork run`          | Run a bounded task on another harness and model; follow it or steer it.          |
 | `ork consult`      | Ask another model for a review or an investigation, in its CLI's no-write mode.  |
 | `ork models`       | List the exact model identifiers each installed CLI offers.                      |
@@ -170,6 +170,9 @@ includes totals and the last result under `gate.recent`. The last 40 records in
 `gate/timings.json` under the ork home contain durations in milliseconds, completion time, policy,
 outcome and any admission sample. These local measurements omit names, paths, arguments and output.
 The separate command logs still contain the command's output.
+
+[`ork gate --stats`](gate-stats.md) compares queue and run times, failures and actual overlap.
+The gate keeps 90 UTC days of measurements in `gate/trends`. Nothing is uploaded.
 
 ## What ork does not do
 

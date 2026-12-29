@@ -58,14 +58,7 @@ pub(crate) enum Command {
         text: Vec<String>,
     },
     /// Queue a build, test or check. One independent focused test may run alongside it.
-    Gate {
-        /// Run alone, for example when measuring performance or using shared services.
-        #[arg(long)]
-        exclusive: bool,
-        /// The command and its arguments.
-        #[arg(last = true, required = true)]
-        command: Vec<OsString>,
-    },
+    Gate(GateOptions),
     /// Answer a harness hook. Harnesses call this; people do not.
     Hook {
         /// The harness that calls: claude-code, codex, antigravity, opencode or kiro.
@@ -126,6 +119,19 @@ pub(crate) enum Command {
     },
     /// Show which sessions are open, what others do for them, and who is inside the gate.
     Status,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct GateOptions {
+    /// Compare waits, failures and concurrent runtime over the last 90 days.
+    #[arg(long, conflicts_with_all = ["exclusive", "command"])]
+    pub(crate) stats: bool,
+    /// Run alone, for example when measuring performance or using shared services.
+    #[arg(long)]
+    pub(crate) exclusive: bool,
+    /// The command and its arguments.
+    #[arg(last = true, required_unless_present = "stats")]
+    pub(crate) command: Vec<OsString>,
 }
 
 /// What a session wants from another harness.

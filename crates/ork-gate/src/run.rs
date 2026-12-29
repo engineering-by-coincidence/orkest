@@ -68,10 +68,12 @@ pub fn run(
         turn.watch(&child);
     }
     let status = child.wait()?;
+    let elapsed = start.elapsed();
+    let finished = std::time::SystemTime::now();
     let measurement = turn.as_mut().and_then(|turn| turn.measurement.take());
     drop(turn);
     if let Some(measurement) = measurement {
-        measurement.finish(start, status.success());
+        measurement.finish(finished, elapsed, status.success());
     }
     let (senders, threads): (Vec<_>, Vec<_>) = pumps.into_iter().unzip();
     for sender in senders {

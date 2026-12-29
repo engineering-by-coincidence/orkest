@@ -12,6 +12,7 @@ mod run;
 mod schedule;
 mod shell;
 mod tools;
+mod trends;
 
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -29,6 +30,7 @@ pub use crate::kind::{Kind, heavy, kind, summary, unexpected_task};
 pub use crate::logs::Log;
 pub use crate::policy::Policy;
 pub use crate::run::{Streams, run};
+pub use crate::trends::Report;
 
 /// Runs beside the command and shares the lock, so that the gate stays shut until the command has
 /// ended, even if this process is killed. Ctrl-C reaches all three, so this ignores it, and the
