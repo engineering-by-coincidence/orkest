@@ -68,7 +68,7 @@ export function paneContext(source, focus, list, panes = []) {
 
 export function isAgentPane(paneInfo, labels = {}) {
   const program = paneInfo?.program;
-  if (program?.shell) return false;
+  if (program?.shell) return Boolean(paneInfo.status && paneInfo.app);
   const name = labels["ork.name"];
   return Boolean(
     program?.agent ||

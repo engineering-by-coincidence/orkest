@@ -1,7 +1,7 @@
 // Resume the exact native conversation in its pane, setting `ork.session` immediately.
 import { Button } from "gpui-base";
 import { div } from "gpui-kit";
-import { focused, hc, notify, panes, run, terminals } from "herdr";
+import { checking, exec, focused, hc, notify, panes, run, terminals, window } from "herdr";
 
 import { buildLaunchArgv, canonicalHarness } from "./identity.js";
 
@@ -38,7 +38,7 @@ export function resumeArgs(harness, session) {
 }
 
 export function resumeTarget(pane, list) {
-  if (!pane?.program?.shell || pane.status || pane.program.agent) return null;
+  if (!pane?.program?.shell || pane.status || pane.program.agent || pane.checkingResume) return null;
   const term = list.find((item) => item.address === pane.terminal);
   if (!term || term.status || term.program?.agent || term.state !== "live") return null;
   const match = /^(?:([\w][\w.-]*)\/)?(t[\da-z]+)$/u.exec(term.address);
@@ -62,6 +62,9 @@ export function resumeTarget(pane, list) {
   return {
     pane: pane.pane,
     terminal: term.address,
+    pid: term.foreground?.pid || term.pid,
+    machine: machine || null,
+    harness: args[0],
     session,
     name,
     cwd,
@@ -86,6 +89,61 @@ export function resumeTarget(pane, list) {
   };
 }
 
+// A restored shell without job control can own the foreground group while it
+// waits for Codex. Check the direct child on that machine. Return only a bit.
+const PROBE = String.raw`
+  children=$(pgrep -P "$1" -x codex) || { [ "$?" = 1 ] || exit 1; echo 0; exit; }
+  table=$(ps -ww -p "$(echo "$children" | paste -sd, -)" -o ppid= -o comm= -o args=) || exit 1
+  printf '%s\n' "$table" | awk -v parent="$1" -v id="$2" '
+    $1 == parent && $2 ~ /(^|\/)codex$/ && $3 ~ /(^|\/)codex$/ {
+      if (($4 == "resume" && $5 == id) || ($4 == "--no-daemon" && $5 == "resume" && $6 == id)) found=1
+    }
+    END { print found+0 }'
+`;
+
+function canProbe(target) {
+  return Number.isSafeInteger(target?.pid) && target.pid > 0 && target.harness === "codex";
+}
+
+async function running(target) {
+  const result = await exec("/bin/sh", ["-c", PROBE, "ork", String(target.pid), target.session],
+    { on: target.machine, timeout: 2500 }).catch(() => null);
+  const flag = result?.stdout?.trim();
+  return result?.code === 0 && /^[01]$/.test(flag) ? flag === "1" : null;
+}
+
+export function stopShellCheck(view) {
+  view.shellCheck?.timer.cancel();
+  view.shellCheck = null;
+}
+
+export function checkShell(view, cx, pane, list) {
+  const target = cx && !checking() && pane?.program?.shell && resumeTarget(pane, list);
+  const key = canProbe(target) ? JSON.stringify([target.terminal, target.pid, target.session]) : null;
+  if (view.shellCheck?.key !== key && view.shellCheck) stopShellCheck(view);
+  if (!key) return pane;
+  if (!view.shellCheck) {
+    const check = { key, busy: false };
+    const refresh = (ctx) => {
+      if (check.busy || window()?.visible === false) return;
+      check.busy = true;
+      ctx.spawn(async (asyncCx) => {
+        const live = await running(target);
+        check.busy = false;
+        if (view.shellCheck !== check || check.live === live) return;
+        check.live = live;
+        asyncCx.notify();
+      });
+    };
+    check.timer = cx.timer.every(6000, refresh);
+    view.shellCheck = check;
+    refresh(cx);
+  }
+  if (!view.shellCheck.live) return { ...pane, checkingResume: view.shellCheck.live !== false };
+  return { ...pane, app: "codex", resumed: true,
+    program: { key: "codex", name: "Codex", agent: true, shell: false, icon: "icons/codex.svg" } };
+}
+
 function current(target) {
   const source = panes().find((pane) => pane.pane === target.pane);
   const focus = focused();
@@ -93,7 +151,7 @@ function current(target) {
   const next = resumeTarget(source, terminals());
   return next?.terminal === target.terminal &&
     next.session === target.session &&
-    next.cwd === target.cwd
+    next.cwd === target.cwd && next.harness === target.harness
     ? next
     : null;
 }
@@ -114,6 +172,14 @@ export async function resumeInPane(target, cx) {
   launching.set(next.terminal, Date.now());
   cx.notify();
   try {
+    if (canProbe(next)) {
+      const live = await running(next);
+      const fresh = current(next);
+      if (live !== false || !fresh || fresh.existing || fresh.pid !== next.pid) {
+        notify({ title: live ? "Already running in this pane" : "Couldn’t verify the session. Try again.", level: "warning" });
+        return;
+      }
+    }
     const result = await hc(next.args);
     if (result.code !== 0) throw new Error("Launch failed");
     const { address } = JSON.parse(result.stdout);
