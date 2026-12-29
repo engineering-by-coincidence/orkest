@@ -4,8 +4,8 @@
 ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, Codex, Antigravity,
 OpenCode and Kiro:
 
-- **The gate.** `ork gate -- <command>` runs one heavy command at a time across the machine. On Linux
-  one [independent focused test](docs/scope.md#sharing-the-gate) can join it when CPU and memory permit.
+- **The gate.** `ork gate -- <command>` runs one heavy command at a time in queue order. On Linux
+  and macOS one [focused test](docs/scope.md#sharing-the-gate) can join when CPU and memory permit.
   Use [`--benchmark` for timings, `--exclusive` for shared services and `--pause` before reboot](docs/quiet.md).
   [`ork gate --stats`](docs/gate-stats.md) compares wait times, overlap and failures across weeks.
   A hook refuses a heavy command that an agent starts outside the gate, including a whole run of
@@ -98,8 +98,8 @@ Five things are yours to do, because they are decisions about trust:
   Codex, put `prefix_rule(pattern = ["ork", ["consult", "run"]], decision = "allow")` into a file under
   `~/.codex/rules`. In Antigravity, allow `command(ork consult)` and `command(ork run)`.
 
-A session that is already open is listed from its next prompt on. In Codex, only one that starts after
-the setup is. The tools are there in a session that starts after the setup.
+Existing sessions appear at the next prompt. Codex and MCP tools need a new session after setup.
+After an upgrade, `ork setup --check` can flag MCP servers to reconnect when idle.
 
 Commands in a sandbox take turns too. If they may not write to `~/.cache/ork`, those who wait see no
 name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWrite` in Claude Code's
@@ -113,7 +113,7 @@ name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWri
 
 Check `git status` and `ork status` before editing. For independent work alongside another writer or
 unrelated local changes, use a separate Git worktree and pass its path to `ork run --in`. Coordinate
-changes to the same files by mail. A read-only review can stay in the checkout it needs to inspect.
+changes to the same files by mail. See [parallel work and review](docs/parallel-work.md).
 
 A registered linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart`
 in Claude Code and OpenCode, or at the first prompt in Codex, Antigravity and Kiro — and before `ork run`
