@@ -19,6 +19,21 @@ session with its actions and its own draft. With panel focus, press `5` to go ba
 `1` to pick a recipient, `2` for a new agent, or `R` to refresh.
 **Pause for reboot** requests checkpoints on this machine. Check waiting agents, running
 commands and [resume points](../../docs/quiet.md) before restarting. **Resume** allows new work.
+When an agent needs input, the Orkest switch and its request light up. Click anywhere
+on the request to inspect that session. Reduced motion keeps the highlight steady.
+
+### Remote previews
+
+In a Herdr space connected through Core, **Ctrl-click** on Linux or **Cmd-click** on macOS
+on a path such as `./screenshots/result.png` or `/tmp/report.html`. Use an absolute path
+or include a directory. A plain `ssh` command inside a local shell gives Herdr no machine
+to fetch from. Local links keep their usual behavior.
+
+Both layouts use local `hc` to fetch just the clicked file (under 8 MiB). PNG, JPEG, WebP
+and GIF open inside Herdr. HTML opens in the local browser as a sandboxed static report.
+Use inline styles and embedded images. Scripts and external assets are blocked.
+Closing the preview discards the private copy. A crash can leave it under
+`.ork-preview.*` in the Herdr app folder.
 
 ### Plain Look (`layouts/ork.json`)
 

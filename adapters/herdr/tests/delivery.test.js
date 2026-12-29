@@ -324,6 +324,11 @@ describe("Herdr session delivery and worker steering safety", () => {
       assert.match(shown, /Coordination.*Message.*New/u);
       assert.doesNotMatch(shown, /Directory/u);
       assert.match(shown, /Needs attention.*Confirm import/u);
+      assert.doesNotMatch(shown, /Inspect/u);
+      click("inspect-request" + view.directory(true).rows.find((r) => r.session === "ask").id);
+      assert.equal(view.inboxSelection(view.inbox()).session, "ask");
+      view.handleKeyDown({ key: "5" }, cx);
+      assert.match(text(), /Needs attention/u);
       assert.match(shown, /4 waiting.*cargo test.*node --test.*low memory.*1m 19s/u);
       assert.match(shown, /Last check failed.*Wait 8s · Run 1s/u);
       assert.match(shown, /Avg wait 3s · Avg run 30s/u);

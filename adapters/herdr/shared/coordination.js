@@ -3,7 +3,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { agents } from "herdr";
 import { parseJsonSafe } from "./controller.js";
-import { cleanText, formatRelativeAge, isRemoteTerminal, repoBasename } from "./identity.js";
+import { cleanText, formatRelativeAge, isRemoteTerminal, mixColors, repoBasename } from "./identity.js";
+import { attentionGlow } from "./attention.js";
 import { attentionInbox, sharedCheckouts } from "./inbox.js";
 
 export function coordinationBar(view, t, { iconButton, GUTTER, TYPE, renderQuietButton }) {
@@ -65,7 +66,29 @@ function duration(ms) {
   return minutes < 60 ? minutes + "m " + seconds % 60 + "s" : Math.floor(minutes / 60) + "h " + minutes % 60 + "m";
 }
 
-export function renderCoordination(view, t, { GUTTER, TYPE, renderQuietButton }) {
+function attentionCard(view, t, row, { control, GUTTER, TYPE }) {
+  const title = row.attention || row.task || "Waiting for input";
+  const about = [row.machine || row.space || repoBasename(row.cwd), row.harness, row.shortName];
+  const detail = [...new Set(about.filter((label) => label && label !== title))].join(" · ");
+  const ink = mixColors(t.foreground, t.blocked, 0.55);
+  const card = control("inspect-request" + row.id, t).relative().w_full().flex_none().flex().items_center()
+    .px(13).py(11).gap(10).rounded(10).bg(t.surface).border_1().border_color(mixColors(t.border, t.blocked, 0.62))
+    .hover((s) => s.bg(t.hover).border_color(t.blocked)).accessibility_label("Inspect " + title + " " + detail)
+    .tooltip(title).on_click((_ev, cx) => view.inspectAgent(row, cx))
+    .child(attentionGlow(t.blocked, 9))
+    .child(v_flex().min_w(0).flex_1().gap(4)
+      .child(h_flex().items_center().gap(7).text_size(TYPE.meta).text_color(ink)
+        .child(div().size(8).rounded_full().bg(t.blocked))
+        .child(div().flex_1().font_semibold().truncate().child("Needs attention"))
+        .child(formatRelativeAge(row.since)))
+      .child(div().w_full().text_size(TYPE.title + 1).font_semibold().text_color(t.foreground).truncate().child(title))
+      .child(div().w_full().text_size(TYPE.meta).text_color(t.muted).truncate().child(detail)))
+    .child(div().text_size(22).text_color(ink).child("›"));
+  return div().w_full().flex_none().px(GUTTER).pt(GUTTER).child(card);
+}
+
+export function renderCoordination(view, t, controls) {
+  const { GUTTER, TYPE, renderQuietButton } = controls;
   const body = v_flex().id("coordination").w_full().flex_1().min_h(0).overflow_y_scrollbar().pb(GUTTER);
   const text = (value, color = t.foreground, tip = value) =>
     div().min_w(0).truncate().text_size(TYPE.meta).text_color(color).tooltip(tip).child(value);
@@ -84,16 +107,15 @@ export function renderCoordination(view, t, { GUTTER, TYPE, renderQuietButton })
     if (extra) line.child(extra);
     body.child(line);
   }
-  function inspect(row, group, title, detail) {
-    entry(title, detail, renderQuietButton("inspect-" + group + row.id, "Inspect", t,
-      (_ev, cx) => view.inspectAgent(row, cx)).accessibility_label("Inspect " + title));
-  }
-
   const snapshot = view.statusData;
   if (view.statusFailed || !snapshot || !Array.isArray(snapshot.sessions)) {
     note(!view.statusFailed && !snapshot ? "Reading Orkest status…" : "Status unavailable. Refresh to retry.");
     return body;
   }
+  const { rows } = view.directory(true);
+  const snoozes = parseJsonSafe(localStorage.getItem("ork.snoozes")) || {};
+  const { waiting } = attentionInbox(rows, agents(), snoozes);
+  for (const row of waiting) body.child(attentionCard(view, t, row, controls));
   renderQuiet(view, t, entry, renderQuietButton);
   const stamp = snapshot.gate?.handoff_ms;
   if (stamp) {
@@ -109,16 +131,6 @@ export function renderCoordination(view, t, { GUTTER, TYPE, renderQuietButton })
         const where = [repoBasename(session.worktree), session.branch, session.harness, session.name].filter(Boolean).join(" · ");
         entry(title, session.next || (session.active ? "Checkpoint pending" : "Idle at pause"), null, where);
       }
-    }
-  }
-  const { rows } = view.directory(true);
-  const snoozes = parseJsonSafe(localStorage.getItem("ork.snoozes")) || {};
-  const { waiting } = attentionInbox(rows, agents(), snoozes);
-  if (waiting.length) {
-    heading("Needs attention", String(waiting.length), t.blocked);
-    for (const row of waiting) {
-      const about = [row.machine || row.space || repoBasename(row.cwd), row.harness, formatRelativeAge(row.since)];
-      inspect(row, "request", row.attention || row.task || "Waiting for input", about.filter(Boolean).join(" · "));
     }
   }
 
@@ -138,7 +150,10 @@ export function renderCoordination(view, t, { GUTTER, TYPE, renderQuietButton })
     entry(name + " · " + branch, group.members.length + " active sessions", button, group.path);
     if (!expanded) continue;
     for (const row of group.members) {
-      inspect(row, "tree", row.task || row.harness, [row.harness, row.modelShort].filter(Boolean).join(" · "));
+      const title = row.task || row.harness;
+      entry(title, [row.harness, row.modelShort].filter(Boolean).join(" · "),
+        renderQuietButton("inspect-tree" + row.id, "Inspect", t, (_ev, cx) => view.inspectAgent(row, cx))
+          .accessibility_label("Inspect " + title));
     }
   }
   return body;
