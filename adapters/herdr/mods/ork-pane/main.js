@@ -229,9 +229,9 @@ export default class OrkPane extends View {
                       .child(model),
                   ),
                 )
-                .when(available >= 390 && Boolean(effort), (inner) =>
+                .when(available >= 300 && Boolean(effort), (inner) =>
                   inner.child(
-                    renderEffortBadge(identity.effortLevel, effort, headerBackground, t),
+                    renderEffortBadge(identity.effortLevel, effort, headerBackground, t, available < 390),
                   ),
                 ),
             ),

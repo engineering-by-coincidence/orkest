@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AMP_THEME_KEY,
   AMP_PHOSPHOR_KEY,
   AMP_PHOSPHOR_PRESETS,
   ampMonoFont,
@@ -66,7 +67,7 @@ describe("amp-palette pure functions and theme recognition", () => {
       const p = ampPalette(subtle, presetId);
       assert.match(p.lcdPhosphor, /^#[0-9a-f]{6}$/iu);
       assert.match(p.lcdPeak, /^#[0-9a-f]{6}$/iu);
-      assert.equal(p.effortTiers.length, 4);
+      assert.equal(p.effortTiers.length, 8);
     }
 
     assert.notEqual(
@@ -105,6 +106,20 @@ describe("amp-palette pure functions and theme recognition", () => {
       (k) => bus.get(k),
     );
     assert.notEqual(amberResolved.lcdPhosphor, published.palette.lcdPhosphor);
+  });
+
+  it("refreshes cached effort colors when a running window has fewer levels", () => {
+    const theme = loadTheme("ork-amp-subtle");
+    const bus = new Map();
+    const read = (k) => bus.get(k);
+    const publish = () => publishAmpTheme(theme, {}, read, (k, v) => bus.set(k, v));
+    const current = publish();
+    const old = structuredClone(read(AMP_THEME_KEY));
+    old.palette.effortTiers.length = 4;
+    bus.set(AMP_THEME_KEY, old);
+    assert.deepEqual(resolveAmpPalette(theme, {}, read).effortTiers, current.palette.effortTiers);
+    publish();
+    assert.deepEqual(read(AMP_THEME_KEY).palette.effortTiers, current.palette.effortTiers);
   });
 
   it("recognizes ork-amp-silver, ork-amp-subtle, ork-amp-amber, and ork-amp layouts", () => {

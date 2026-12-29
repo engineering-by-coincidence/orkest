@@ -274,8 +274,8 @@ export function ampPalette(t = {}, phosphorPreset = "default") {
       done: mix(lcdBg, done, 0.1),
     },
     effortTiers: isLight
-      ? ["#5c697a", "#3d4a5c", "#1b2430", "#a65900"]
-      : ["#7e8ea3", "#9fb2c7", "#d8e4f0", lcdPeak],
+      ? ["#576577", "#47586d", "#33455b", "#1b2430", "#08559e", "#924600", "#7120a1", "#00635c"]
+      : ["#97a6ba", "#acbcd0", "#c1cfe0", "#d8e4f0", "#8bc5ff", lcdPeak, "#dda6ff", "#68e2cf"],
     ledOff: isLight ? mix(border, "#000000", 0.18) : mix(border, chrome, 0.15),
     cardBg: isLight ? mix(raised, "#ffffff", 0.18) : surface,
     cardBorder: isLight ? border : mix(border, canvas, 0.25),
@@ -291,11 +291,16 @@ export function resolveAmpPhosphor(readShared) {
   return typeof raw === "string" && Object.hasOwn(AMP_PHOSPHOR_PRESETS, raw) ? raw : "default";
 }
 
+// Shared state survives a plugin reload even when the theme name and font stay the same.
+function hasEffortColors(theme) {
+  return theme?.palette?.effortTiers?.length === 8;
+}
+
 export function resolveAmpPalette(t, cfg, readShared = null) {
   const phosphor = resolveAmpPhosphor(readShared);
   if (typeof readShared === "function") {
     const live = readShared(AMP_THEME_KEY);
-    if (live?.palette && live.themeKey === ampThemeKey(t, cfg, phosphor)) return live.palette;
+    if (hasEffortColors(live) && live.themeKey === ampThemeKey(t, cfg, phosphor)) return live.palette;
   }
   return ampPalette(t, phosphor);
 }
@@ -313,14 +318,14 @@ export function publishAmpTheme(t, cfg, readShared, writeShared) {
   const themeKey = ampThemeKey(t, cfg, phosphor);
   const current = readShared(AMP_THEME_KEY);
   const cached = themeCache.get(themeKey);
-  if (cached && current?.sig === cached.sig) {
+  if (cached && current?.sig === cached.sig && hasEffortColors(current)) {
     return cached.result;
   }
   const palette = ampPalette(t, phosphor);
   const mono = ampMonoFont(cfg);
   const tokens = AMP_TOKENS;
   const sig = `${themeKey}::${AMP_TOKENS_SIG}`;
-  if (current?.sig !== sig) {
+  if (current?.sig !== sig || !hasEffortColors(current)) {
     writeShared(AMP_THEME_KEY, { sig, themeKey, mono, phosphor, palette, tokens });
   }
   const result = { palette, mono, phosphor, tokens };

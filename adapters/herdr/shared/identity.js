@@ -36,18 +36,11 @@ export const MARTIAN_COLOR_KEYS = Object.freeze([
   "ansi1",
 ]);
 
-export const EFFORT_LEVELS = Object.freeze({
-  high: { label: "high", level: 3 },
-  low: { label: "low", level: 1 },
-  max: { label: "max", level: 4 },
-  med: { label: "med", level: 2 },
-  medium: { label: "med", level: 2 },
-  minimal: { label: "min", level: 1 },
-  none: { label: "none", level: 0 },
-  persistent: { label: "persist", level: 4 },
-  ultra: { label: "max", level: 4 },
-  xhigh: { label: "xhigh", level: 4 },
-});
+const EFFORT_NAMES = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+export const EFFORT_LEVELS = Object.freeze(Object.fromEntries(
+  EFFORT_NAMES.map((label, level) => [label, { label, level }]),
+));
+const EFFORT_SUFFIX = new RegExp(`(?:[\\s([\\-])(${EFFORT_NAMES.join("|")}|med)[)\\]]?\\s*$`, "iu");
 
 export const LAUNCH_HARNESSES = Object.freeze([
   Object.freeze({
@@ -58,7 +51,7 @@ export const LAUNCH_HARNESSES = Object.freeze([
     takesModel: true,
     takesEffort: true,
     takesPrompt: true,
-    efforts: Object.freeze(["low", "medium", "high", "max"]),
+    efforts: Object.freeze(["low", "medium", "high", "xhigh", "max"]),
   }),
   Object.freeze({
     id: "codex",
@@ -67,7 +60,7 @@ export const LAUNCH_HARNESSES = Object.freeze([
     takesModel: true,
     takesEffort: true,
     takesPrompt: true,
-    efforts: Object.freeze(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]),
+    efforts: Object.freeze(EFFORT_NAMES.slice(1)),
   }),
   Object.freeze({
     id: "antigravity",
@@ -94,7 +87,7 @@ export const LAUNCH_HARNESSES = Object.freeze([
     takesModel: true,
     takesEffort: true,
     takesPrompt: false,
-    efforts: Object.freeze(["low", "medium", "high"]),
+    efforts: Object.freeze(["low", "medium", "high", "xhigh", "max"]),
   }),
 ]);
 
@@ -243,8 +236,7 @@ export function compactModelLabel(rawModel) {
   return text
     .replace(/^claude-/iu, "")
     .replace(/-\d{8}$/u, "")
-    .replace(/\s*[\s([](none|low|medium|high|xhigh|max|minimal|ultra|persistent)[)\]]?\s*$/iu, "")
-    .replace(/-(none|low|medium|high|xhigh|max|minimal|ultra|persistent)$/iu, "");
+    .replace(EFFORT_SUFFIX, "").trim();
 }
 
 export function parseAgentIdentity(fullName, rawModel = "", rawEffort = "") {
@@ -254,11 +246,9 @@ export function parseAgentIdentity(fullName, rawModel = "", rawEffort = "") {
   let effortKey = cleanText(rawEffort, 20).toLowerCase();
 
   if (model) {
-    const effortWord = "none|minimal|low|medium|high|xhigh|max|ultra|persistent";
-    const suffixRe = new RegExp(`(?:[\\s([](${effortWord})[)\\]]?|-(${effortWord}))\\s*$`, "iu");
-    const suffixMatch = suffixRe.exec(model);
+    const suffixMatch = EFFORT_SUFFIX.exec(model);
     if (suffixMatch) {
-      effortKey ||= (suffixMatch[1] || suffixMatch[2] || "").toLowerCase();
+      effortKey ||= suffixMatch[1].toLowerCase();
       model = model.slice(0, suffixMatch.index).trim();
     }
   }
@@ -279,7 +269,9 @@ export function parseAgentIdentity(fullName, rawModel = "", rawEffort = "") {
     }
   }
 
-  const effortInfo = EFFORT_LEVELS[effortKey] || { label: "", level: 0 };
+  if (effortKey === "med") effortKey = "medium";
+  const effortInfo = Object.hasOwn(EFFORT_LEVELS, effortKey)
+    ? EFFORT_LEVELS[effortKey] : { label: effortKey, level: 0 };
   return {
     shortName,
     isMartian,

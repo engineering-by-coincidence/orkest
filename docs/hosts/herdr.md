@@ -54,6 +54,29 @@ altogether when nothing changed. Non-`ork` labels on the terminal are untouched.
 path or balance on a label itself; `ork.focus` is what an agent says with `ork focus` or the first
 line of a task.
 
+### Effort in a pane
+
+Both skins show one through seven filled bars for minimal, low, medium, high, xhigh, max and
+ultra. An open circle means none and two linked circles mean persistent. Compact panes put
+the name in the tooltip. An explicit effort wins over a model suffix. An unfamiliar value
+keeps its name without a guessed level. The launch menu lists options across models in each
+harness. Check `ork models <harness>` for the levels a particular model offers.
+
+### Restoring an interrupted session
+
+On an explicit Claude Code resume within ten minutes of closing, `ork` fills in a missing
+model or effort from the last report for that conversation and account. The private
+`sessions/*.resume` file records the session ID, account and home, timestamp, model and effort.
+After a kill without a closing event the ten minutes start at the last state change. A new
+model discards the old effort. A fresh start, a different home or an account identified by a
+credential variable gets no saved settings. Reopening consumes the file and session pruning
+removes expired files. These values affect what `ork` reports, never the launch arguments.
+
+When a restored shell is still waiting for Codex or Claude Code, the pane checks for a direct
+child resuming the exact session on that machine. Only the match result returns to Herdr.
+**Show** needs a single matching live agent. **Resume** checks the shell again before starting
+a child and verifies the child's parent, machine, harness and session before showing it.
+
 ### `ork.quota`
 
 `ork.quota` comes from the cached reading in `quota/readings.json`; no hook ever waits for a vendor

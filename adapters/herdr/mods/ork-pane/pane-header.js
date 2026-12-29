@@ -5,6 +5,7 @@ import { Button, h_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
 import { home, run, terminals } from "herdr";
 
+import { effortIcon } from "./shared/effort.js";
 import { channels, contrastInk, formatFolderPath } from "./shared/identity.js";
 import { isAgentPane, paneContext, resolvePaneStatus } from "./shared/pane-model.js";
 import { resumeButton, resumeTarget } from "./shared/resume.js";
@@ -50,27 +51,13 @@ export function renderUsageButton(paneId, reading, t) {
     .child(div().max_w(252).truncate().child(label));
 }
 
-export function renderEffortBadge(level, label, background, t) {
-  if (!level) return div().text_size(PRIMARY).text_color(t.muted).child(label);
-  const isMax = label === "max";
-  const palette =
-    contrastInk(channels(background)) === 0
-      ? ["#00634d", "#154fa3", "#804200", "#a32648"]
-      : ["#6ae1bd", "#80beff", "#ffc366", "#ff8f9c"];
-  const ink = isMax ? "#211834" : palette[level - 1];
-  const bars = h_flex()
-    .items_end()
-    .gap(1.5)
-    .h(11)
-    .children(
-      [4, 6, 8, 10].map((height, index) =>
-        div()
-          .w(2)
-          .h(height)
-          .rounded(1)
-          .bg(index < level ? ink : `${ink}38`),
-      ),
-    );
+export function renderEffortBadge(level, label, background, t, compact = false) {
+  const isMax = label === "max" && !compact;
+  const palette = contrastInk(channels(background)) === 0
+    ? ["#47586d", "#00634d", "#154fa3", "#804200", "#a32648", "#924600", "#7120a1", "#00635c"]
+    : ["#acbcd0", "#6ae1bd", "#80beff", "#ffc366", "#ff8f9c", "#ffcf75", "#dda6ff", "#68e2cf"];
+  const ink = isMax ? "#211834" : palette[level - 1] || t.muted;
+  const icon = effortIcon(level, label, ink);
   return h_flex()
     .relative()
     .flex_none()
@@ -80,14 +67,17 @@ export function renderEffortBadge(level, label, background, t) {
     .gap(5)
     .rounded(5)
     .tooltip(`Effort: ${label}`)
+    .accessibility_label(`Effort: ${label}`)
     .when(isMax, (el) =>
       el
         .w(58)
         .child(image("mods/ork-pane/max-sheen.svg").absolute().top(0).left(0).w(58).h(20)),
     )
     .when(!isMax, (el) => el.px(6).border_1().border_color(`${ink}55`).bg(`${ink}18`))
-    .child(bars)
-    .child(div().text_size(PRIMARY).font_semibold().text_color(ink).child(label));
+    .when(Boolean(icon), (el) => el.child(icon))
+    .when(!compact || !icon, (el) =>
+      el.child(div().text_size(PRIMARY).font_semibold().text_color(ink).child(label)),
+    );
 }
 
 export function appendZoomPill(container, paneId, paneInfo, allPanes, t) {
