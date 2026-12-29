@@ -1,23 +1,28 @@
 // Pure pane context, shell-child restoration, agent-pane detection, and status priority helpers.
 // Zero `gpui-kit` or `herdr` imports so this module runs directly in Node tests.
 
-// Herdr exposes `shown` only for the focused pane. Other panes still report the
-// displayed app alongside the underlying shell's terminal and program.
-function restoredChild(source, host, list) {
+import { canonicalHarness } from "./identity.js";
+
+// Herdr exposes `shown` only for the focused pane. An unfocused pane can report
+// just the host shell, even while displaying its one resumed child.
+function restoredChild(source, host, list, panes) {
   const session = host?.labels?.["ork.session"];
-  if (!source?.program?.shell || !source.app || !session) return null;
+  if (!source?.program?.shell || !session) return null;
+  const app = canonicalHarness(source.app || host.labels["ork.harness"]);
+  if (!app) return null;
   const matches = list.filter(
     (term) =>
       term.parent === source.terminal &&
       term.state === "live" &&
       term.labels?.["ork.session"] === session &&
-      (!term.report?.app || term.report.app === source.app),
+      !panes.some((pane) => pane.terminal === term.address) &&
+      (term.report?.app ? canonicalHarness(term.report.app) === app : Boolean(source.app)),
   );
   return matches.length === 1 ? matches[0] : null;
 }
 
 // A replacement belongs only to its host pane. A floating peek has no pane.
-export function paneContext(source, focus, list) {
+export function paneContext(source, focus, list, panes = []) {
   const host = source?.terminal ? list.find((item) => item.address === source.terminal) : null;
   let liveTerm;
   if (source && focus?.pane === source.pane) {
@@ -25,7 +30,7 @@ export function paneContext(source, focus, list) {
       liveTerm = list.find((item) => item.address === focus.shown);
     }
   } else {
-    liveTerm = restoredChild(source, host, list);
+    liveTerm = restoredChild(source, host, list, panes);
   }
   if (!liveTerm) return { paneInfo: source, liveTerm: host };
   // Resume assigns `ork.session` right away. Carry over only identity until the

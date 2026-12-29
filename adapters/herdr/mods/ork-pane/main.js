@@ -49,7 +49,7 @@ export default class OrkPane extends View {
     const paneId = props()?.pane;
     const allPanes = panes();
     const source = allPanes.find((item) => item.pane === paneId);
-    const { paneInfo, liveTerm } = paneContext(source, focused(), terminals());
+    const { paneInfo, liveTerm } = paneContext(source, focused(), terminals(), allPanes);
     if (!paneInfo) return div();
 
     const base = theme();

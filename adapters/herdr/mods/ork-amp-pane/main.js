@@ -284,7 +284,7 @@ export default class AmpPane extends View {
     const paneId = props()?.pane;
     const allPanes = panes();
     const source = allPanes.find((item) => item.pane === paneId);
-    const { paneInfo, liveTerm } = paneContext(source, focused(), terminals());
+    const { paneInfo, liveTerm } = paneContext(source, focused(), terminals(), allPanes);
     this.displayedPane = paneInfo;
     if (!paneInfo) return div();
 
