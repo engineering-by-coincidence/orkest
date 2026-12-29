@@ -56,7 +56,9 @@ so nothing has to be added to project instruction files.
 
 ## Install
 
-Needs git, the Rust toolchain named in `rust-toolchain.toml`, and `~/.local/bin` on your `PATH`.
+[Download Orkest for macOS or Linux](docs/downloads.md) with the Herdr plugin and a prebuilt `ork`.
+
+To build from source, put `~/.local/bin` on `PATH` and install git and the Rust version in `rust-toolchain.toml`.
 
 ```sh
 git clone https://github.com/engineering-by-coincidence/orkest && cd orkest
