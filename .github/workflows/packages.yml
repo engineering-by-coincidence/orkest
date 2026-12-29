@@ -94,6 +94,20 @@ jobs:
           for mod in ork ork-amp; do
             cmp adapters/herdr/shared/coordination.js "$HOME/.config/herdr-app/mods/$mod/shared/coordination.js"
           done
+          # Stand in for the remote transport and exercise each OS's own shell and file utilities.
+          (
+            cd "$HOME/.config/herdr-app"
+            printf '%s\n' '#!/bin/sh' 'test "$3" = box || exit 1' 'shift 6' 'exec "$@"' > "$HOME/.local/bin/hc"
+            chmod +x "$HOME/.local/bin/hc"
+            printf 'GIF89a\001\000\001\000\200\000\000\000\000\000\377\377\377,\000\000\000\000\001\000\001\000\000\002\002D\001\000;' > 'a b.gif'
+            helper=mods/ork-preview/fetch.sh
+            result=$(sh "$helper" box "$PWD" "./a b.gif")
+            cmp 'a b.gif' "${result%% *}"
+            echo '<h1>Report</h1><script>alert(1)</script>' > test.html
+            report=$(sh "$helper" box "$PWD" test.html)
+            grep -q '<iframe sandbox .*&lt;script&gt;' "$report"
+            if grep -q '<script>' "$report"; then exit 1; fi
+          )
           sh install.sh
           changes=$(sh adapters/herdr/install.sh --check --ork "$HOME/.local/bin/ork")
           test -z "$changes"
