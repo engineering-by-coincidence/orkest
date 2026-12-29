@@ -107,47 +107,17 @@ fn cpu_pressure(busy: u64) -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn pressure() -> io::Result<Option<String>> {
-    use std::process::Command;
+    use crate::capacity::mac::{Load, load};
 
-    // The first top report averages since boot. Read the second interval only.
-    let top = Command::new("/usr/bin/top")
-        .args(["-l", "2", "-s", "1", "-n", "0"])
-        .env("LC_ALL", "C")
-        .output()?;
-    let memory = Command::new("/usr/sbin/sysctl")
-        .args(["-n", "kern.memorystatus_vm_pressure_level"])
-        .output()?;
-    if !top.status.success() || !memory.status.success() {
-        return Err(defer("host load unavailable"));
-    }
-    let busy = std::str::from_utf8(&top.stdout)
-        .ok()
-        .and_then(mac_busy)
-        .ok_or_else(|| defer("CPU load unavailable"))?;
-    Ok(match memory.stdout.trim_ascii() {
-        b"1" => cpu_pressure(busy),
-        b"2" | b"4" => Some("memory pressure".to_owned()),
-        _ => return Err(defer("memory pressure unavailable")),
+    Ok(match load().map_err(defer)? {
+        Load::Busy(busy) => cpu_pressure(busy),
+        Load::MemoryPressure => Some("memory pressure".to_owned()),
     })
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn mac_busy(top: &str) -> Option<u64> {
-    let mut samples = top.lines().filter(|line| line.starts_with("CPU usage:"));
-    samples.next()?;
-    let idle = samples
-        .next()?
-        .trim_end()
-        .strip_suffix("% idle")?
-        .split_whitespace()
-        .next_back()?;
-    let (whole, _) = idle.split_once('.').unwrap_or((idle, ""));
-    100_u64.checked_sub(whole.parse().ok()?)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cpu_pressure, mac_busy, settle};
+    use super::{cpu_pressure, settle};
 
     #[test]
     fn brief_lulls_do_not_qualify_and_pressure_resets_the_window() {
@@ -155,17 +125,5 @@ mod tests {
         assert!(run(&[0, 20, 21, 5, 5]).is_err());
         assert!(run(&[50, 10, 19, 20]).is_ok());
         assert!(settle(std::iter::once(Err(std::io::Error::other("unavailable")))).is_err());
-    }
-
-    #[test]
-    fn mac_load_requires_the_second_interval() {
-        let first = "CPU usage: 99.0% user, 0% sys, 1% idle";
-        assert_eq!(mac_busy(first), None);
-        assert_eq!(
-            mac_busy(&format!(
-                "{first}\nCPU usage: 5% user, 2% sys, 93.0% idle  "
-            )),
-            Some(7)
-        );
     }
 }

@@ -30,7 +30,7 @@ fn javascript_tests(context: &Context, node: &OsStr) -> bool {
         say("test: node is not installed; left out the adapter tests");
         return true;
     }
-    let mut arguments = vec!["--test"];
+    let mut arguments = vec!["--test", "--test-concurrency=2"];
     arguments.extend(files.iter().map(String::as_str));
     process::run(context, node, &arguments, &[])
 }
@@ -111,7 +111,7 @@ mod tests {
         assert!(javascript_tests(&context, fake_node.as_os_str()));
         assert_eq!(
             fs::read_to_string(&seen).unwrap(),
-            "--test\nadapters/herdr/tests/sample.test.js\nadapters/other/tests/more.test.js\n"
+            "--test\n--test-concurrency=2\nadapters/herdr/tests/sample.test.js\nadapters/other/tests/more.test.js\n"
         );
 
         let failing_node = dir.join("failing-node");

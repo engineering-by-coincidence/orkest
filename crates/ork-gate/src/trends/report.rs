@@ -21,6 +21,7 @@ struct Period {
     end_exclusive_utc_s: u64,
     active_days: usize,
     interrupted_waiters: usize,
+    waited_behind: usize,
     overlap_ms: u64,
     all: Outcomes,
     shared: Outcomes,
@@ -146,6 +147,7 @@ impl Data<'_> {
                 .map(Completion::day)
                 .collect::<BTreeSet<_>>()
                 .len(),
+            waited_behind: rows.iter().filter(|r| r.waited_behind).count(),
             interrupted_waiters: self
                 .lost
                 .iter()
@@ -297,6 +299,13 @@ impl Period {
                 value(group.p50_run_ms),
                 value(group.p95_run_ms),
                 value(group.p95_turnaround_ms)
+            )?;
+        }
+        if self.waited_behind > 0 {
+            writeln!(
+                f,
+                "\nCompleted commands that waited behind another queued command: {}",
+                self.waited_behind
             )?;
         }
         if !self.blockers.is_empty() {

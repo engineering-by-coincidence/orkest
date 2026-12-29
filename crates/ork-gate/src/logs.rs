@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How many runs keep their output.
 const KEPT: usize = 40;
+const BYTES: u64 = 256 * 1024 * 1024;
 
 pub struct Log {
     pub path: PathBuf,
@@ -33,14 +34,50 @@ fn prune(directory: &Path) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    let mut paths: Vec<_> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| is_log(path))
+        .collect();
     paths.sort_unstable();
-    let excess = (paths.len() + 1).saturating_sub(KEPT);
-    // A build can still be writing after many short checks have come and gone.
-    let finished = paths
+    let mut count = paths.len() + 1;
+    // A live log occupies a slot but its final size is unknown until the next rotation.
+    let mut finished: Vec<_> = paths
+        .into_iter()
+        .filter_map(|path| {
+            let file = File::open(&path).ok()?;
+            file.try_lock_shared().ok()?;
+            Some((path, file.metadata().ok()?.len()))
+        })
+        .collect();
+    // A single oversized output cannot fit. Remove it before sacrificing smaller runs.
+    finished.sort_by_key(|(_, size)| *size <= BYTES);
+    let mut bytes = finished
         .iter()
-        .filter(|path| File::open(path).is_ok_and(|file| file.try_lock_shared().is_ok()));
-    for path in finished.take(excess) {
-        let _ = fs::remove_file(path);
+        .map(|(_, size)| u128::from(*size))
+        .sum::<u128>();
+    for (path, size) in finished {
+        if count <= KEPT && bytes <= u128::from(BYTES) {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            count -= 1;
+            bytes -= u128::from(size);
+        }
     }
+}
+
+fn is_log(path: &Path) -> bool {
+    let Some((stamp, pid)) = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".log"))
+        .and_then(|name| name.split_once('-'))
+    else {
+        return false;
+    };
+    stamp.len() == 12
+        && stamp.bytes().all(|b| b.is_ascii_digit())
+        && pid.parse::<u32>().is_ok_and(|n| pid == n.to_string())
 }

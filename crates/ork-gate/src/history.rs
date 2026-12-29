@@ -1,4 +1,4 @@
-//! Live waiters and a bounded local record. Neither can decide who enters.
+//! Live waiters in publication order and a bounded local record of completed commands.
 
 use std::fs::{self, File};
 use std::io;
@@ -15,6 +15,7 @@ use crate::{Gate, Holder, Policy, Sample, read, sign, taken};
 pub struct Waiting {
     pub holder: Holder,
     pub since: u64,
+    order: u64,
     pub reason: String,
 }
 
@@ -33,6 +34,8 @@ impl Ticket {
         let writer = gate.open("history")?;
         writer.lock()?;
         gate.reap_waiters();
+        // Only live tickets matter. A drained queue starts over without a persistent counter.
+        let order = gate.queue().last().map_or(1, |t| t.order.saturating_add(1));
         let path = directory.join(holder.pid.to_string());
         let mut file = File::options()
             .read(true)
@@ -44,6 +47,7 @@ impl Ticket {
         let waiting = Waiting {
             holder: holder.clone(),
             since: now(),
+            order,
             reason: reason.to_owned(),
         };
         sign(&mut file, &waiting)?;
@@ -54,8 +58,12 @@ impl Ticket {
         })
     }
 
-    pub(crate) fn update(&mut self, reason: &str) {
-        if self.waiting.reason != reason {
+    pub(crate) fn update(&mut self, gate: &Gate, reason: &str) {
+        // No admission decision can see a ticket between truncation and rewrite.
+        if self.waiting.reason != reason
+            && let Ok(writer) = gate.open("history")
+            && writer.try_lock().is_ok()
+        {
             reason.clone_into(&mut self.waiting.reason);
             let _ = sign(&mut self.file, &self.waiting);
         }
@@ -76,6 +84,8 @@ struct Timing {
     run_ms: u64,
     success: bool,
     joined: bool,
+    #[serde(default)]
+    waited_behind: bool,
     reason: Option<String>,
     sample: Option<Sample>,
 }
@@ -102,7 +112,7 @@ impl Gate {
                 taken(&file).ok()?.then(|| read(&mut file))?
             })
             .collect();
-        queue.sort_by_key(|ticket| (ticket.since, ticket.holder.pid));
+        queue.sort_by_key(|ticket| ticket.order);
         queue
     }
 
@@ -158,6 +168,7 @@ impl Gate {
             run_ms: timing.run_ms,
             success: timing.success,
             joined: timing.joined,
+            waited_behind: timing.waited_behind,
             reason: timing.reason.clone(),
         });
         let _ = self.append(timing.finished, &event);
@@ -176,6 +187,7 @@ pub(crate) struct Measurement {
     pub policy: Policy,
     pub wait: Duration,
     pub joined: bool,
+    pub waited_behind: bool,
     pub reason: Option<&'static str>,
     pub sample: Option<Sample>,
 }
@@ -192,6 +204,7 @@ impl Measurement {
                 run_ms: millis(elapsed),
                 success,
                 joined: self.joined,
+                waited_behind: self.waited_behind,
                 reason: self.reason.map(str::to_owned),
                 sample: self.sample,
             },
