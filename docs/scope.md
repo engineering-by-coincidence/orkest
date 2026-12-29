@@ -21,7 +21,10 @@ store or a harness.
    having read its message.
 3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
    at a time across the machine. One focused test in an independent checkout can join when CPU
-   and memory permit. `--exclusive` reserves the gate for one command. The gate reports waiters
+   and memory permit. `--exclusive` reserves the gate for one command. Benchmarks also wait for
+   a quiet host. An urgent benchmark asks agents to yield and takes the next free turn.
+   A reboot pause holds new work and keeps a private handoff under `gate/` with session
+   locations, focus and confirmed next steps. See [quiet time](quiet.md). The gate reports waiters
    and retains 40 detailed timings and 90 days of local trends without arguments or paths. A hook
    refuses a heavy command started outside the gate. It knows whole runs of the tools that the
    [README](../README.md) names. Cargo's check and clippy are light on purpose.
@@ -46,7 +49,7 @@ store or a harness.
 7. **Wiring.** One command installs the hooks and the MCP server into each harness it finds, checks
    them, and removes them again.
 8. **Other machines over SSH.** `ork --on <host> …` runs `status`, `quota`, `models`, `consult`,
-   `run` and `mail send` with the `ork` of another machine, through the user's own `ssh` setup. Mail
+   `run`, `gate --handoff` and `mail send` through the user's own `ssh` setup. Mail
    to `<name>@<host>` reaches a session there, and an answer comes back the same way. Only hosts that
    the user has named in `policy.json` can be reached: without that, an agent that may run `ork` could
    get around a rule that keeps it from `ssh`. Nobody can answer a question of `ssh`, so a connection
@@ -64,7 +67,7 @@ store or a harness.
 | `ork status`       | Sessions, gate holders and queue, and running delegations. JSON includes timings. |
 | `ork focus`        | Set this session's one-line caption.                                             |
 | `ork mail`         | Send, read, wait for and acknowledge mail.                                       |
-| `ork gate`         | Queue a check with `ork gate [--exclusive] -- <command>` or see `--stats`.       |
+| `ork gate`         | Queue checks or benchmarks, pause for reboot, collect handoffs or see `--stats`. |
 | `ork run`          | Run a bounded task on another harness and model; follow it or steer it.          |
 | `ork consult`      | Ask another model for a review or an investigation, in its CLI's no-write mode.  |
 | `ork models`       | List the exact model identifiers each installed CLI offers.                      |
