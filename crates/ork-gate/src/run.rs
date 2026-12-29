@@ -58,6 +58,7 @@ pub fn run(
         stdout.try_clone()?
     };
     // This takes both pipes with it. The output does not end while one is open for writing here.
+    let start = Instant::now();
     let mut child = at_low_priority(command)
         .env(variable.0, variable.1)
         .stdout(stdout)
@@ -67,7 +68,11 @@ pub fn run(
         turn.watch(&child);
     }
     let status = child.wait()?;
+    let measurement = turn.as_mut().and_then(|turn| turn.measurement.take());
     drop(turn);
+    if let Some(measurement) = measurement {
+        measurement.finish(start, status.success());
+    }
     let (senders, threads): (Vec<_>, Vec<_>) = pumps.into_iter().unzip();
     for sender in senders {
         // One pump can be busy with a slow reader for long. The other one has to hear this at once.

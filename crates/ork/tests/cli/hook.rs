@@ -282,6 +282,7 @@ fn every_harness_tells_what_ork_is_for_once_at_first_prompt_and_not_for_workers(
 fn assert_ork2_guide(harness: &str, text: &str) {
     for part in [
         "`ork2 gate -- <command>`",
+        "`--exclusive`",
         "`ork2 run`",
         "`ork2 consult`",
         "`ork2 models`",

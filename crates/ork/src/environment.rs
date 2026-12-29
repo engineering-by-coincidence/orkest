@@ -37,6 +37,7 @@ pub(crate) struct Environment {
     pub(crate) directory: Option<PathBuf>,
     pub(crate) herdr: Option<ork_herdr::Context>,
     pub(crate) gate_held: Option<u32>,
+    pub(crate) shared_resource: Option<&'static str>,
     /// True for an agent that ork has started, and for its hooks.
     pub(crate) is_worker: bool,
     /// The name this binary was started by, for messages that tell someone to run it.
@@ -145,6 +146,12 @@ impl Environment {
             executable: std::env::current_exe().ok(),
             directory: std::env::current_dir().ok(),
             herdr,
+            shared_resource: [
+                "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "VIRTUAL_ENV", "DATABASE_URL",
+                "PYTEST_ADDOPTS",
+            ]
+            .into_iter()
+            .find(|name| std::env::var_os(name).is_some()),
             gate_held: text(GATE_HELD).and_then(|process| process.parse().ok()),
             is_worker: std::env::var_os(RUN).is_some(),
             parent,

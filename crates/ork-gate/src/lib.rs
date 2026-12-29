@@ -1,11 +1,15 @@
 //! One heavy command at a time, across every session on the machine.
 //!
-//! The gate is a lock on one file. The operating system releases it when nobody holds it any more,
-//! so a crash cannot leave the gate shut.
+//! A second lock can admit one independent, focused check. The operating system releases
+//! both locks on exit, so a crash cannot leave the gate shut.
 
+mod capacity;
+mod history;
 mod kind;
 mod logs;
+mod policy;
 mod run;
+mod schedule;
 mod shell;
 mod tools;
 
@@ -18,8 +22,12 @@ use std::process::{Child, Command, Stdio};
 use ork_home::{at, create_private};
 use serde::{Deserialize, Serialize};
 
+pub use crate::capacity::Sample;
+use crate::history::Measurement;
+pub use crate::history::{Recent, Waiting};
 pub use crate::kind::{Kind, heavy, kind, summary, unexpected_task};
 pub use crate::logs::Log;
+pub use crate::policy::Policy;
 pub use crate::run::{Streams, run};
 
 /// Runs beside the command and shares the lock, so that the gate stays shut until the command has
@@ -43,6 +51,7 @@ done
 "#;
 
 /// The gate of one ork home.
+#[derive(Clone)]
 pub struct Gate {
     directory: PathBuf,
 }
@@ -68,6 +77,12 @@ impl fmt::Display for Holder {
 pub struct Inside {
     pub is_taken: bool,
     pub holder: Option<Holder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub companion: Option<Holder>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<Waiting>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recent: Option<Recent>,
 }
 
 /// The right to run a heavy command. It ends when this value is dropped, or with the command if this
@@ -75,6 +90,8 @@ pub struct Inside {
 pub struct Turn {
     lock: File,
     watch: Option<Child>,
+    sharing: Option<File>,
+    measurement: Option<Measurement>,
 }
 
 impl Gate {
@@ -86,53 +103,50 @@ impl Gate {
 
     /// Creates the lock file. A command in a sandbox may not be able to, and can still use it.
     pub fn prepare(&self) -> io::Result<()> {
-        self.open().map(drop)
+        self.open("lock").map(drop)
     }
 
-    /// Waits until nobody else is inside, then enters. Calls `waiting` once if there is a wait,
-    /// with the current holder when it is known.
-    pub fn enter(&self, holder: &Holder, waiting: impl FnOnce(Option<Holder>)) -> io::Result<Turn> {
-        let mut lock = self.open()?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                waiting(read(&mut lock));
-                lock.lock()?;
+    /// Checks both turns without trusting a name left by a dead process.
+    fn holders(&self) -> io::Result<Inside> {
+        let mut inside = Inside::default();
+        for name in ["lock", "check"] {
+            let path = self.directory.join(name);
+            let mut lock = match File::open(&path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                lock => lock.map_err(|error| at(&path, &error))?,
+            };
+            if !taken(&lock)? {
+                continue;
             }
-            Err(TryLockError::Error(error)) => return Err(error),
+            inside.is_taken = true;
+            if inside.holder.is_none() {
+                inside.holder = read(&mut lock);
+            } else {
+                inside.companion = read(&mut lock);
+            }
         }
-        // The turn does not depend on this. Without it, those who wait see no name.
-        let _ = sign(&mut lock, holder);
-        Ok(Turn { lock, watch: None })
+        Ok(inside)
     }
 
-    /// Looks who is inside, without waiting for a turn.
+    pub fn holds(&self, pid: u32) -> bool {
+        self.holders().is_ok_and(|inside| {
+            inside.is_taken
+                && (inside.holder.is_none_or(|h| h.pid == pid)
+                    || inside.companion.is_some_and(|h| h.pid == pid))
+        })
+    }
+
     pub fn inside(&self) -> io::Result<Inside> {
-        let path = self.lock();
-        let mut lock = match File::open(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Inside::default()),
-            lock => lock.map_err(|error| at(&path, &error))?,
-        };
-        // A lock that is free is taken by this, and given back when the file closes right after.
-        match lock.try_lock_shared() {
-            // A holder that was killed leaves its name, so that alone means nothing.
-            Ok(()) => Ok(Inside::default()),
-            Err(TryLockError::WouldBlock) => Ok(Inside {
-                is_taken: true,
-                holder: read(&mut lock),
-            }),
-            Err(TryLockError::Error(error)) => Err(at(&path, &error)),
-        }
+        Ok(Inside {
+            queue: self.queue(),
+            recent: self.recent(),
+            ..self.holders()?
+        })
     }
 
-    fn lock(&self) -> PathBuf {
-        self.directory.join("lock")
-    }
-
-    /// Opens the lock file, which it creates if need be. A sandbox that forbids both still lets
-    /// the file be read, and that is enough to lock it.
-    fn open(&self) -> io::Result<File> {
-        let path = self.lock();
+    /// A sandbox that forbids writing can still lock a file it can read.
+    fn open(&self, name: &str) -> io::Result<File> {
+        let path = self.directory.join(name);
         // Without the directory, opening the file fails and says why.
         let _ = create_private(&self.directory);
         OpenOptions::new()
@@ -147,6 +161,8 @@ impl Gate {
 
     /// A new file for the output of one run. The oldest ones are removed.
     pub fn log(&self) -> io::Result<Log> {
+        let writer = self.open("history")?;
+        writer.lock()?;
         let directory = self.directory.join("logs");
         create_private(&directory)?;
         Log::create(&directory)
@@ -172,6 +188,8 @@ impl Turn {
 
 impl Drop for Turn {
     fn drop(&mut self) {
+        // Revoke sharing before handing the primary lock to its successor.
+        drop(self.sharing.take());
         // The next holder writes its own entry; this only keeps a stale one from being shown.
         let _ = self.lock.set_len(0);
         // This releases it for the one that watches too, so nobody has to wait for that.
@@ -182,13 +200,22 @@ impl Drop for Turn {
     }
 }
 
-fn sign(lock: &mut File, holder: &Holder) -> io::Result<()> {
+fn taken(file: &File) -> io::Result<bool> {
+    match file.try_lock_shared() {
+        Ok(()) => file.unlock().map(|()| false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn sign(lock: &mut File, holder: &impl Serialize) -> io::Result<()> {
     lock.set_len(0)?;
     lock.rewind()?;
     lock.write_all(&serde_json::to_vec(holder)?)
 }
 
-fn read(lock: &mut File) -> Option<Holder> {
+fn read<T: serde::de::DeserializeOwned>(lock: &mut File) -> Option<T> {
+    lock.rewind().ok()?;
     let mut text = String::new();
     lock.read_to_string(&mut text).ok()?;
     serde_json::from_str(&text).ok()
