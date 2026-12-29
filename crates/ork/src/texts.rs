@@ -65,14 +65,13 @@ impl<'a> Access<'a> {
 }
 
 /// The same advice reaches hook-only agents and clients that use MCP.
-const CHECKOUT: &str = "Before editing, check `git status` and who shares this checkout. \
-    Use a separate worktree for parallel edits or unrelated local changes. Agree on overlapping edits first. \
-    Pass its path to workers with `--in`. Review in place if read-only.";
+const CHECKOUT: &str = "Check `git status` and peers. Agree on overlaps. For parallel edits or dirty trees \
+    use a separate worktree per repo rules or in ignored .worktrees/. Pass `--in` to workers. Review read-only in place.";
 
-const ISOLATE: &str = "Add `--exclusive` for timing or shared services.";
+const ISOLATE: &str =
+    "`--exclusive` for shared services, `--benchmark` for timings. If deferred (75), retry later.";
 
-const TOPIC: &str = "Use a short, non-sensitive topic for focus, chat titles and the first line of delegations. \
-    Keep user titles. Leave Ork names out.";
+const TOPIC: &str = "Use a short safe topic for focus, titles and delegation openers. Keep user titles. Omit Ork names.";
 
 /// What an agent reads that has the tools of the MCP server, before it calls one.
 pub(crate) fn instructions(access: Access<'_>) -> String {
@@ -101,10 +100,9 @@ pub(crate) fn instructions(access: Access<'_>) -> String {
 pub(crate) fn guide(access: Access<'_>) -> String {
     let program = access.program();
     format!(
-        "Use `{program} gate -- <command>` for full tests and builds. {ISOLATE} \
-         `{program} run` delegates edits, `{program} consult` asks questions, `{program} models` lists models, \
-         `{program} quota` shows quotas. Coordinate via {} and {}. \
-         {CHECKOUT} {TOPIC} See `{program} <command> --help`.",
+        "Full tests/builds use `{program} gate -- <command>`. {ISOLATE} \
+         Delegate via `{program} run`, ask via `{program} consult`. See `{program} models`, `{program} quota`, \
+         `{program} <command> --help`. Coordinate via {} and {}. {CHECKOUT} {TOPIC}",
         access.describe("status", "status"),
         access.send("<name>"),
     )

@@ -120,6 +120,7 @@ impl Postman<'_> {
             return Outcome::Woken;
         }
         let reason = match session.state {
+            _ if quiet(self.home) => "quiet time is active",
             _ if is_quiet => "quiet messages start no turn",
             _ if message.is_quiet => "it has got many from you in the last minutes",
             State::Working | State::Idle if session.is_asking() => return Outcome::Asking,
@@ -152,6 +153,9 @@ pub(crate) fn take_letters(
     besides: usize,
     is_wanted: impl Fn(&Message) -> bool,
 ) -> Result<(Option<String>, Option<Taken>), Error> {
+    if quiet(home) {
+        return Ok((None, None));
+    }
     let taken = Mail::new(home.root())
         .take(mailbox, besides, is_wanted)
         .map_err(Error::Mailbox)?;
@@ -170,6 +174,9 @@ pub(crate) fn catch_up(
     environment: &Environment,
 ) -> Vec<String> {
     let gone_ids = reconcile_ids(home, Some(own), Some(deadline), environment);
+    if quiet(home) {
+        return gone_ids;
+    }
     let (sessions, mail) = (Sessions::new(home.root()), Mail::new(home.root()));
     let mut pending = mail.take_over();
     let mut open = None;
@@ -202,6 +209,9 @@ pub(crate) fn start_again(
     deadline: Instant,
     environment: &Environment,
 ) -> Result<(), Error> {
+    if quiet(home) {
+        return Ok(());
+    }
     let (mail, mailbox) = (Mail::new(home.root()), own.key());
     let unread = mail.unread(&mailbox).map_err(Error::Mailbox)?;
     let Some(msg) = unread.iter().find(|it| !it.is_quiet) else {
@@ -215,6 +225,12 @@ pub(crate) fn start_again(
         mail.leave(&mailbox, &msg.id).map_err(Error::Mailbox)?;
     }
     Ok(())
+}
+
+pub(super) fn quiet(home: &Home) -> bool {
+    ork_gate::Gate::new(home.root())
+        .quiet()
+        .is_ok_and(|q| q.is_some())
 }
 
 /// Tells an idle session about a message, which makes it read that.

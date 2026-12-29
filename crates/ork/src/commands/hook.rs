@@ -2,12 +2,11 @@
 
 mod helpers;
 
-use std::io;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ork_harness::{Answer, Command, Event, EventContext, Harness, Moment, Phase, SessionEvent};
+use ork_harness::{Answer, Command, Event, Harness, Moment, Phase, SessionEvent};
 use ork_home::Home;
 use ork_mail::{Mail, Taken};
 use ork_sessions::{Effort, Recorded, Session, Sessions, Sighting, State, SubAgent, SubAgents};
@@ -32,18 +31,7 @@ struct Hook<'a> {
 
 /// Reads one event from standard input. No answer means that the harness carries on.
 pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Outcome, Error> {
-    let places = environment.places();
-    let harness_home = places
-        .other(harness)
-        .map(Path::to_path_buf)
-        .or_else(|| places.home(harness));
-    let context = EventContext {
-        session_id: environment.caller_id(harness),
-        home: harness_home.as_deref(),
-    };
-    let event = harness
-        .event(io::stdin().lock(), context)
-        .map_err(Error::Event)?;
+    let event = helpers::event(harness, environment)?;
     let deadline = Instant::now() + mail::FAVOUR;
     let (moment, text, title, taken) = match event {
         Event::Command(command) => return on_command(harness, &command, deadline, environment),
@@ -65,6 +53,15 @@ pub(crate) fn run(harness: Harness, environment: &Environment) -> Result<Outcome
         }
         Event::Other => return Ok((None, None)),
     };
+    if moment != Moment::Stop
+        && let Some(notice) = helpers::quiet_notice(environment, false)
+    {
+        // A pause may have arrived while we read mail. Return any unseen letters to the inbox.
+        return Ok((
+            harness.answer(moment, Some(&notice), title.as_deref()),
+            None,
+        ));
+    }
     Ok((
         harness.answer(moment, text.as_deref(), title.as_deref()),
         taken,
@@ -81,6 +78,9 @@ fn on_command(
     prepare_gate(environment);
     let program = &environment.program;
     let answer = |letters: Option<&str>| harness.answer(Moment::Command, letters, None);
+    if let Some(reason) = helpers::yield_command(command, environment) {
+        return Ok((Some(Answer::Json(harness.refusal(&reason))), None));
+    }
     if let Some(heavy) = ork_gate::heavy(&command.line, program) {
         if !environment.is_worker
             && let Ok(ctx) = Hook::new(harness, deadline, environment)
@@ -465,6 +465,7 @@ impl<'a> Hook<'a> {
 
     /// Copies missing worktree files on first sighting, or takes the note saved when the session opened.
     fn on_prompt(&self, recorded: &Recorded, current_title: Option<&str>) -> Result<Step, Error> {
+        super::gate::note_prompt(&self.home, &recorded.session);
         // Only replace our own call sign. Leave native automatic titles and user titles alone.
         let session = &recorded.session;
         let title = if current_title == Some(session.name.as_str()) {

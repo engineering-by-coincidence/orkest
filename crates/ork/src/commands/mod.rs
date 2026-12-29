@@ -30,6 +30,9 @@ use crate::output::{self, Format};
 pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Error> {
     let format = Format::from_json_flag(cli.json);
     let origin = Origin::of(cli, environment)?;
+    if let Some(code) = hold_delegation(&cli.command, environment)? {
+        return Ok(code);
+    }
     if let Some(code) = remote::run(cli, format, environment)? {
         return Ok(code);
     }
@@ -58,10 +61,7 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             let _ = report.into_taken().map(ork_mail::Taken::commit);
             Ok(ExitCode::SUCCESS)
         }
-        Command::Mcp { harness } => {
-            mcp::run(*harness, environment)?;
-            Ok(ExitCode::SUCCESS)
-        }
+        Command::Mcp { harness } => mcp::run(*harness, environment).map(|()| ExitCode::SUCCESS),
         Command::Models { harness } => {
             let report = models::run(*harness, environment)?;
             output::emit(&report, format)?;
@@ -128,6 +128,22 @@ fn run_task(
         (None, None) => return Err(Error::NoText),
     };
     Ok(success(is_answered))
+}
+
+fn hold_delegation(
+    command: &Command,
+    environment: &Environment,
+) -> Result<Option<ExitCode>, Error> {
+    if matches!(
+        command,
+        Command::Consult { .. } | Command::Run { action: None, .. }
+    ) && let Some(quiet) = ork_gate::Gate::new(home(environment)?.root())
+        .quiet()
+        .map_err(Error::Look)?
+    {
+        return Ok(Some(gate::deferred(quiet.reason())));
+    }
+    Ok(None)
 }
 
 fn success(it_is: bool) -> ExitCode {

@@ -93,7 +93,7 @@ MCP tools mirror `status`, `focus` and `mail` on this machine; they offer nothin
 - **A coordinator is a session, not a subsystem.** It reads `ork status` and sends mail like any
   other session.
 - **Stores prune themselves.** Each store drops what has expired when it writes. There is no
-  cleanup command.
+  cleanup command. Operator handoffs remain until the user retires them.
 - **Each machine keeps its own state.** With `--on`, one asks the other and shows the answer. Nothing
   is synchronised, and `ork` has no service, port or key of its own for it.
 - **Policy is a file.** Which harnesses, models and accounts a repository allows, whether one may
@@ -112,7 +112,8 @@ removes it and leaves the user's settings alone; the one for Herdr also keeps fi
 has changed.
 
 - **Herdr** is where people use `ork` most. Its desktop plugin, plain or with the Winamp skin, has:
-  - all sessions with their sub-agents, what they do and who needs the user, on this machine and on
+  - Coordination for pending decisions, shared worktrees, gate activity and reboot pauses, plus
+    access to sessions with their sub-agents, what they do and who needs the user, here and on
     others that Herdr is connected to;
   - a message to an agent, typed into its terminal when it is idle and sent as mail when it is not;
   - a new agent, launchers for new tabs, and a button that resumes a conversation in its pane. For

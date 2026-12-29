@@ -122,15 +122,40 @@ pub(crate) enum Command {
 }
 
 #[derive(Args, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap validates the mutually exclusive gate flags before dispatch"
+)]
+#[command(group(clap::ArgGroup::new("control")
+    .args(["stats", "pause", "resume", "handoff", "checkpoint"])
+    .conflicts_with_all(["command", "exclusive", "benchmark", "urgent"])))]
 pub(crate) struct GateOptions {
     /// Compare waits, failures and concurrent runtime over the last 90 days.
-    #[arg(long, conflicts_with_all = ["exclusive", "command"])]
+    #[arg(long)]
     pub(crate) stats: bool,
-    /// Run alone, for example when measuring performance or using shared services.
+    /// Ask sessions to save their next step and hold new work until --resume.
+    #[arg(long)]
+    pub(crate) pause: bool,
+    /// Allow new work again and keep the last handoff.
+    #[arg(long)]
+    pub(crate) resume: bool,
+    /// Show the latest resume points, including sessions still waiting to check in.
+    #[arg(long)]
+    pub(crate) handoff: bool,
+    /// Save this session's resume point during a pause.
+    #[arg(long, value_name = "NEXT_STEP")]
+    pub(crate) checkpoint: Option<String>,
+    /// Run alone, for example when using shared services.
     #[arg(long)]
     pub(crate) exclusive: bool,
+    /// Wait up to 30s for exclusive access and a quiet host. Exit 75 if deferred.
+    #[arg(long)]
+    pub(crate) benchmark: bool,
+    /// Ask agents to yield the next turn for this benchmark. Still check host load.
+    #[arg(long)]
+    pub(crate) urgent: bool,
     /// The command and its arguments.
-    #[arg(last = true, required_unless_present = "stats")]
+    #[arg(last = true, required_unless_present = "control")]
     pub(crate) command: Vec<OsString>,
 }
 

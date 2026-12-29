@@ -187,6 +187,7 @@ pub(crate) fn notify_ended_with(
             && !notice.is_quiet
             && sender.state == State::Idle
             && !sender.is_asking()
+            && !super::delivery::quiet(home)
             && let Err(error) = tell(sender, notice, sessions, &mail, deadline, environment)
             && !error.is_final()
         {

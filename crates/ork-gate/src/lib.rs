@@ -3,11 +3,13 @@
 //! A second lock can admit one independent, focused check. The operating system releases
 //! both locks on exit, so a crash cannot leave the gate shut.
 
+mod benchmark;
 mod capacity;
 mod history;
 mod kind;
 mod logs;
 mod policy;
+mod quiet;
 mod run;
 mod schedule;
 mod shell;
@@ -23,12 +25,14 @@ use std::process::{Child, Command, Stdio};
 use ork_home::{at, create_private};
 use serde::{Deserialize, Serialize};
 
+pub use crate::benchmark::Plan;
 pub use crate::capacity::Sample;
 use crate::history::Measurement;
 pub use crate::history::{Recent, Waiting};
-pub use crate::kind::{Kind, heavy, kind, summary, unexpected_task};
+pub use crate::kind::{Kind, during_pause, heavy, kind, summary, unexpected_task};
 pub use crate::logs::Log;
 pub use crate::policy::Policy;
+pub use crate::quiet::{Checkpoint, Handoff, Quiet};
 pub use crate::run::{Streams, run};
 pub use crate::trends::Report;
 
@@ -77,6 +81,12 @@ impl fmt::Display for Holder {
 /// Whether somebody is inside the gate. One whose sandbox forbids writing leaves no name.
 #[derive(Debug, Default, Serialize)]
 pub struct Inside {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sampling: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<Quiet>,
     pub is_taken: bool,
     pub holder: Option<Holder>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -139,7 +149,11 @@ impl Gate {
     }
 
     pub fn inside(&self) -> io::Result<Inside> {
+        let handoff = self.handoff()?;
         Ok(Inside {
+            sampling: self.reserved("sampling")?,
+            handoff_ms: handoff.since_ms,
+            quiet: self.quiet_for(&handoff)?,
             queue: self.queue(),
             recent: self.recent(),
             ..self.holders()?
