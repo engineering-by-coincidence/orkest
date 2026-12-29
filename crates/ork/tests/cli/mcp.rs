@@ -135,7 +135,7 @@ fn a_client_learns_what_there_is() {
             "{text}"
         );
         for command in [
-            "`gate -- <command>`", "`run`", "`consult`", "`models`", "`quota`",
+            "`gate -- <command>`", "`--exclusive`", "`run`", "`consult`", "`models`", "`quota`",
         ] {
             assert!(
                 text.contains(command),

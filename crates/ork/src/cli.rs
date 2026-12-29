@@ -57,8 +57,11 @@ pub(crate) enum Command {
         #[arg(required = true)]
         text: Vec<String>,
     },
-    /// Run a heavy command when no other one is running.
+    /// Queue a build, test or check. One independent focused test may run alongside it.
     Gate {
+        /// Run alone, for example when measuring performance or using shared services.
+        #[arg(long)]
+        exclusive: bool,
         /// The command and its arguments.
         #[arg(last = true, required = true)]
         command: Vec<OsString>,

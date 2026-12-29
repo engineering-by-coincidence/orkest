@@ -77,6 +77,17 @@ impl fmt::Display for Status {
         if !rows.is_empty() {
             writeln!(formatter, "{}", Table(rows))?;
         }
+        for entry in &self.gate.queue {
+            let age = self.now.saturating_sub(entry.since);
+            writeln!(
+                formatter,
+                "gate queue: {age}s, {} — {}",
+                entry.reason, entry.holder
+            )?;
+        }
+        if let Some(holder) = &self.gate.companion {
+            writeln!(formatter, "gate check: {holder}")?;
+        }
         match (self.gate.is_taken, &self.gate.holder) {
             (false, _) => write!(formatter, "gate: free"),
             (true, None) => write!(formatter, "gate: taken"),

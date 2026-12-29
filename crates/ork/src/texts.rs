@@ -69,6 +69,8 @@ const CHECKOUT: &str = "Before editing, check `git status` and who shares this c
     Use a separate worktree for parallel edits or unrelated local changes. Agree on overlapping edits first. \
     Pass its path to workers with `--in`. Review in place if read-only.";
 
+const ISOLATE: &str = "Add `--exclusive` for timing or shared services.";
+
 const TOPIC: &str = "Use a short, non-sensitive topic for focus, chat titles and the first line of delegations. \
     Keep user titles. Leave Ork names out.";
 
@@ -88,7 +90,7 @@ pub(crate) fn instructions(access: Access<'_>) -> String {
          you are idle, so end your turn instead of waiting for an answer.{reason} {CHECKOUT} `{program}` also has \
          commands that this server has no tool for: `gate -- <command>` for full test runs and builds, \
          `run` and `consult` to hand a task or a question to another model, `models` for their exact \
-         names, and `quota` for what is left of each account (`{program} <command> --help`).",
+         names, and `quota` for what is left of each account (`{program} <command> --help`). {ISOLATE}",
         access.describe("focus '...'", "focus"),
         access.describe("status", "status"),
         access.send("<name>")
@@ -99,9 +101,9 @@ pub(crate) fn instructions(access: Access<'_>) -> String {
 pub(crate) fn guide(access: Access<'_>) -> String {
     let program = access.program();
     format!(
-        "`{program}` coordinates agents. Use `{program} gate -- <command>` for full tests and builds. \
-         `{program} run` delegates edits, `{program} consult` asks a question, `{program} models` lists \
-         model names and `{program} quota` shows allowances. Use {} and {} to coordinate. \
+        "Use `{program} gate -- <command>` for full tests and builds. {ISOLATE} \
+         `{program} run` delegates edits, `{program} consult` asks questions, `{program} models` lists models, \
+         `{program} quota` shows quotas. Coordinate via {} and {}. \
          {CHECKOUT} {TOPIC} See `{program} <command> --help`.",
         access.describe("status", "status"),
         access.send("<name>"),

@@ -18,11 +18,12 @@ impl Log {
         let seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
-        // Names sort by age. Only the holder of the gate creates one, so they do not collide.
+        // Names sort by age. Two simultaneous turns have different process ids.
         let path = directory.join(format!("{seconds:012}-{}.log", std::process::id()));
         // This comes first. The new one sorts before the others when the clock was set back.
         prune(directory);
         let file = File::create(&path)?;
+        file.try_lock()?;
         Ok(Self { path, file })
     }
 }
@@ -35,7 +36,11 @@ fn prune(directory: &Path) {
     let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort_unstable();
     let excess = (paths.len() + 1).saturating_sub(KEPT);
-    for path in paths.iter().take(excess) {
+    // A build can still be writing after many short checks have come and gone.
+    let finished = paths
+        .iter()
+        .filter(|path| File::open(path).is_ok_and(|file| file.try_lock_shared().is_ok()));
+    for path in finished.take(excess) {
         let _ = fs::remove_file(path);
     }
 }

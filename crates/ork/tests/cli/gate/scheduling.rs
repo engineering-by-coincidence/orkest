@@ -1,0 +1,218 @@
+//! Exercise real locks with predictable capacity, even on a one-CPU test runner.
+
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use ork_gate::{Gate, Holder, Policy, Sample};
+use serde_json::Value;
+
+use crate::support::{Running, Sandbox, wait_until};
+
+const SPARE: Sample = Sample {
+    processors: 8,
+    busy_percent: 20,
+    available_mib: 8192,
+};
+
+fn run(sandbox: &Sandbox, directory: &Path, exclusive: bool) -> Running {
+    sandbox.script(
+        "bin/cargo",
+        "echo > started; while [ -e Cargo.toml ] && [ ! -e release ]; do /bin/sleep 0.01; done",
+    );
+    fs::write(directory.join("Cargo.toml"), "").expect("manifest");
+    let mut args = vec!["gate"];
+    if exclusive {
+        args.push("--exclusive");
+    }
+    args.extend(["--", "cargo", "test"]);
+    let first = sandbox.prepare(&args).in_dir(directory).start();
+    wait_until("the first command to run", || {
+        directory.join("started").exists()
+    });
+    first
+}
+
+fn release(first: Running, directory: &Path) {
+    fs::write(directory.join("release"), "").expect("release");
+    assert_eq!(first.finish().code, Some(0));
+}
+
+fn status(sandbox: &Sandbox) -> Value {
+    let report = sandbox.ork(&["status", "--json"]);
+    assert_eq!(report.code, Some(0), "{}", report.stderr);
+    serde_json::from_str::<Value>(&report.stdout)
+        .expect("valid status")
+        .get_mut("gate")
+        .expect("gate status")
+        .take()
+}
+
+fn check(directory: PathBuf) -> Holder {
+    Holder {
+        directory,
+        pid: 22,
+        command: "cargo test".into(),
+    }
+}
+
+#[test]
+fn a_focused_check_can_outlive_its_host_and_still_excludes_a_third_command() {
+    let sandbox = Sandbox::new();
+    let (main, second) = sandbox.repository();
+    let first = run(&sandbox, &main, false);
+    let gate = Gate::new(&sandbox.ork_home());
+    let turn = gate
+        .enter(
+            &check(second),
+            Policy::Focused,
+            ork_sessions::worktree,
+            || Ok(SPARE),
+            |_| panic!("independent check was blocked"),
+        )
+        .unwrap();
+    let both = status(&sandbox);
+    assert_eq!(both["holder"]["pid"], first.id());
+    assert_eq!(both["companion"]["pid"], 22);
+    assert!(sandbox.ork(&["status"]).stdout.contains("gate check:"));
+    fs::write(sandbox.path("check.sh"), "echo ran").unwrap();
+    let echo = || sandbox.prepare(&["gate", "--", "/bin/sh", "check.sh"]);
+    let nested = echo().env("ORK_GATE_HELD", "22").run();
+    assert_eq!(nested.stdout, "ran\n");
+    let third = echo().start();
+    wait_until("the third to queue", || {
+        status(&sandbox)["queue"][0]["holder"]["pid"] == third.id()
+    });
+    release(first, &main);
+    wait_until("the remaining check", || {
+        status(&sandbox)["queue"][0]["reason"] == "finishing check"
+    });
+    assert_eq!(status(&sandbox)["holder"]["pid"], 22);
+    drop(turn);
+    assert_eq!(third.finish().stdout, "ran\n");
+    assert_eq!(status(&sandbox)["is_taken"], false);
+}
+
+#[test]
+fn conflicts_and_explicit_exclusivity_show_up_in_the_queue() {
+    for reason in [
+        "exclusive holder", "same checkout", "shared directory", "exclusive command",
+    ] {
+        let sandbox = Sandbox::new();
+        let (main, mut second) = sandbox.repository();
+        let first = run(&sandbox, &main, reason == "exclusive holder");
+        if reason == "same checkout" {
+            second = main.join("src");
+        }
+        if reason == "shared directory" {
+            fs::create_dir(main.join(".venv")).unwrap();
+            symlink(main.join(".venv"), second.join(".venv")).unwrap();
+        }
+        let mut job = sandbox
+            .prepare(&["gate", "--", "cargo", "test", "private_filter"])
+            .in_dir(&second);
+        if reason == "exclusive command" {
+            job = job.env("CARGO_TARGET_DIR", main.join("target"));
+        }
+        let waiting = job.start();
+        wait_until("queue entry", || status(&sandbox)["queue"].is_array());
+        let report = sandbox.ork(&["status"]).stdout;
+        assert!(report.contains(reason), "{report}");
+        assert!(!report.contains("private_filter"));
+        assert!(!status(&sandbox).to_string().contains("private_filter"));
+        assert!(!second.join("started").exists());
+        release(first, &main);
+        assert_eq!(waiting.finish().code, Some(0));
+        let done = status(&sandbox);
+        assert_eq!(done["recent"]["runs"], 2);
+        assert_eq!(done["recent"]["last"]["reason"], reason);
+        assert!(done["queue"].is_null());
+    }
+}
+
+#[test]
+fn a_killed_waiter_does_not_leave_a_phantom_job() {
+    let sandbox = Sandbox::new();
+    let (main, _) = sandbox.repository();
+    let first = run(&sandbox, &main, true);
+    let waiting = sandbox.prepare(&["gate", "--", "cargo", "build"]).start();
+    wait_until("the queue", || status(&sandbox)["queue"].is_array());
+    let marker = sandbox
+        .ork_home()
+        .join("gate/waiting")
+        .join(waiting.id().to_string());
+    drop(waiting);
+    assert!(status(&sandbox)["queue"].is_null());
+    let next = sandbox.prepare(&["gate", "--", "cargo", "build"]).start();
+    wait_until("the next waiter", || status(&sandbox)["queue"].is_array());
+    assert!(!marker.exists());
+    release(first, &main);
+    assert_eq!(next.finish().code, Some(0));
+}
+
+#[test]
+fn pressure_is_rechecked_while_the_primary_is_still_running() {
+    let sandbox = Sandbox::new();
+    let (main, second) = sandbox.repository();
+    let first = run(&sandbox, &main, false);
+    let gate = Gate::new(&sandbox.ork_home());
+    let check = check(second);
+    let turn = gate
+        .enter(
+            &check,
+            Policy::Focused,
+            ork_sessions::worktree,
+            || {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static BUSY: AtomicBool = AtomicBool::new(true);
+                let mut sample = SPARE;
+                if BUSY.swap(false, Ordering::Relaxed) {
+                    sample.busy_percent = 95;
+                }
+                Ok(sample)
+            },
+            |_| assert_eq!(status(&sandbox)["queue"][0]["reason"], "CPU busy"),
+        )
+        .unwrap();
+    assert!(gate.holds(check.pid));
+    drop(turn);
+    assert_eq!(status(&sandbox)["holder"]["pid"], first.id());
+    release(first, &main);
+}
+
+#[test]
+fn timings_are_bounded_and_keep_arguments_and_paths_private() {
+    let sandbox = Sandbox::new();
+    fs::write(sandbox.path("check.sh"), "/bin/sleep 0.001; exit 3").unwrap();
+    for _ in 0..41 {
+        let run = sandbox.ork(&["gate", "--", "/bin/sh", "check.sh", "secret"]);
+        assert_eq!(run.code, Some(3));
+    }
+    let recent = status(&sandbox)["recent"].take();
+    assert_eq!(recent["runs"], 40);
+    assert_eq!(recent["failures"], 40);
+    assert!(recent["run_ms"].as_u64().unwrap() > 0);
+    let history = fs::read_to_string(sandbox.ork_home().join("gate/timings.json")).unwrap();
+    assert!(!history.contains("secret") && !history.contains('/') && !history.contains("check.sh"));
+}
+
+#[test]
+fn rotation_keeps_the_output_of_a_build_still_running() {
+    let sandbox = Sandbox::new();
+    let (main, _) = sandbox.repository();
+    let first = run(&sandbox, &main, false);
+    let active = super::logs(&sandbox).pop().unwrap();
+    for index in 0..40 {
+        fs::write(
+            active.with_file_name(format!("999999999999-{index}.log")),
+            "",
+        )
+        .unwrap();
+    }
+    let gate = Gate::new(&sandbox.ork_home());
+    let another = gate.log().unwrap();
+    assert!(active.is_file());
+    assert!(another.path.is_file());
+    assert_eq!(super::logs(&sandbox).len(), 40);
+    release(first, &main);
+}

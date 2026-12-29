@@ -1,4 +1,4 @@
-//! ork gate: run a heavy command when no other one is running.
+//! ork gate: schedule a build, test or check.
 
 use std::ffi::OsString;
 use std::os::unix::process::ExitStatusExt;
@@ -15,7 +15,11 @@ use crate::output;
 /// A shorter wait is not worth a line.
 const NOTABLE_WAIT: Duration = Duration::from_secs(1);
 
-pub(crate) fn run(command: &[OsString], environment: &Environment) -> Result<ExitCode, Error> {
+pub(crate) fn run(
+    command: &[OsString],
+    exclusive: bool,
+    environment: &Environment,
+) -> Result<ExitCode, Error> {
     let words: Vec<_> = command
         .iter()
         .map(|word| word.to_string_lossy().into_owned())
@@ -32,7 +36,12 @@ pub(crate) fn run(command: &[OsString], environment: &Environment) -> Result<Exi
         // Waiting for itself would never end.
         return execute(command, holder, None, None);
     }
-    let turn = enter(&gate, &words, environment);
+    let policy = if exclusive || environment.shared_resource.is_some() {
+        ork_gate::Policy::Exclusive
+    } else {
+        ork_gate::Policy::for_command(&words)
+    };
+    let turn = enter(&gate, &words, policy, environment);
     let log = turn.as_ref().and_then(|_| gate.log().ok());
     let code = execute(command, std::process::id(), turn, log.as_ref())?;
     if let Some(log) = log {
@@ -48,21 +57,30 @@ pub(crate) fn run(command: &[OsString], environment: &Environment) -> Result<Exi
 /// variable alone means nothing: something that a command has left in the background keeps it.
 fn holder(gate: &Gate, environment: &Environment) -> Option<u32> {
     let process = environment.gate_held?;
-    let inside = gate.inside().ok()?;
-    let is_it = inside.holder.is_none_or(|holder| holder.pid == process);
-    (inside.is_taken && is_it).then_some(process)
+    gate.holds(process).then_some(process)
 }
 
 /// Takes a turn. When the gate itself is broken the command runs without one: that costs speed,
 /// where refusing would stop the agent's work.
-fn enter(gate: &Gate, words: &[String], environment: &Environment) -> Option<Turn> {
+fn enter(
+    gate: &Gate,
+    words: &[String],
+    policy: ork_gate::Policy,
+    environment: &Environment,
+) -> Option<Turn> {
     let holder = Holder {
         pid: std::process::id(),
         command: ork_gate::summary(words),
         directory: environment.directory.clone().unwrap_or_default(),
     };
     let started = Instant::now();
-    let turn = gate.enter(&holder, |inside| output::note(&waiting(inside)));
+    let turn = gate.enter(
+        &holder,
+        policy,
+        ork_sessions::worktree,
+        ork_gate::Sample::take,
+        |inside| output::note(&waiting(inside)),
+    );
     if started.elapsed() >= NOTABLE_WAIT {
         output::note(&format!("gate: in after {}s", started.elapsed().as_secs()));
     }

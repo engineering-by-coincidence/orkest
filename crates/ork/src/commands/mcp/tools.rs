@@ -53,7 +53,7 @@ pub(crate) fn list(harness: Harness) -> Vec<Value> {
         tool(
             "status",
             "Lists the agent sessions that are open on this machine: name, state, harness, model, \
-             directory, and what each one does. Also says who runs a heavy command.",
+             directory, and what each one does. Shows which commands are running or queued in the gate.",
             true,
             &json!({ "type": "object", "properties": {} }),
         ),

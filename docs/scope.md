@@ -20,7 +20,10 @@ store or a harness.
    and the sender is told which of the two happened. It also hears when a recipient ends without
    having read its message.
 3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
-   at a time across the machine. A hook refuses a heavy command started outside the gate. It knows
+   at a time across the machine. One focused test in an independent checkout can join when CPU
+   and memory permit. `--exclusive` reserves the gate for one command. The gate reports waiters
+   and retains the last 40 local timings without arguments or paths. A hook refuses a heavy
+   command started outside the gate. It knows
    whole runs of the tools that the [README](../README.md) names, and Cargo's check and clippy are
    light on purpose. The gate takes nothing but tests, builds and checks, which it knows by name. A
    user who lets agents use it without being asked allows what a project's own tests can do.
@@ -58,10 +61,10 @@ store or a harness.
 | `ork setup`        | Install, check or remove the hooks and the MCP server in each harness.           |
 | `ork hook`         | The one entry point harness hooks call. Not for people.                          |
 | `ork mcp`          | Serve presence and mail to a harness as MCP tools. Not for people.               |
-| `ork status`       | Sessions, who is inside the gate, and running delegations, as text or JSON.      |
+| `ork status`       | Sessions, gate holders and queue, and running delegations. JSON includes timings. |
 | `ork focus`        | Set this session's one-line caption.                                             |
 | `ork mail`         | Send, read, wait for and acknowledge mail.                                       |
-| `ork gate`         | Run `ork gate -- <command>` when the gate is free.                               |
+| `ork gate`         | Queue a check with `ork gate [--exclusive] -- <command>`.                        |
 | `ork run`          | Run a bounded task on another harness and model; follow it or steer it.          |
 | `ork consult`      | Ask another model for a review or an investigation, in its CLI's no-write mode.  |
 | `ork models`       | List the exact model identifiers each installed CLI offers.                      |
@@ -145,6 +148,28 @@ against the real CLI:
   does not offer a CLI until this is shown;
 - which account a child process runs under. `ork run` and `ork consult` say which one they used
   and never switch it on their own.
+
+## Sharing the gate
+
+One build or full suite can run at a time. A filtered Cargo test, a pytest case or up to five
+Vitest unit test files may join an eligible command in a separate checkout. For example,
+`ork gate -- cargo test -p ork --test cli -- gate::` can join a Cargo build in another repository.
+The gate checks both checkout roots and resolves shared directories such as `target`, `.venv` and
+`node_modules`. Wrappers, unknown scripts, recognized timing and browser checks, and explicit
+environment overrides such as `CARGO_TARGET_DIR` stay exclusive. For dependencies the gate cannot
+see, such as a shared database, fixed port or custom build directory, use
+`ork gate --exclusive -- <command>` on the outermost command.
+
+Sharing needs at least four available logical processors, at least half the CPU idle over a
+150 ms sample and 4 GiB of available memory. The gate uses Linux host and cgroup readings. When
+it cannot verify capacity it runs one command at a time. It retries under pressure and lets both
+commands finish before the next heavy command starts. Running jobs are never preempted.
+
+`ork status` shows active commands, each waiter's age and why it queued. `ork status --json`
+includes totals and the last result under `gate.recent`. The last 40 records in
+`gate/timings.json` under the ork home contain durations in milliseconds, completion time, policy,
+outcome and any admission sample. These local measurements omit names, paths, arguments and output.
+The separate command logs still contain the command's output.
 
 ## What ork does not do
 

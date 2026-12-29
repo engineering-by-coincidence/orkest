@@ -4,8 +4,10 @@
 ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, Codex, Antigravity,
 OpenCode and Kiro:
 
-- **The gate.** `ork gate -- <command>` runs heavy commands such as full test suites and builds one at
-  a time across the machine. A hook refuses one that an agent starts outside the gate: a whole run of
+- **The gate.** `ork gate -- <command>` runs one heavy command at a time across the machine. On Linux
+  one [independent focused test](docs/scope.md#sharing-the-gate) can join it when CPU and memory permit.
+  Use `ork gate --exclusive -- <command>` for timings or shared services. `ork status` shows the queue.
+  A hook refuses a heavy command that an agent starts outside the gate, including a whole run of
   Vitest, Jest, Mocha, Playwright, pytest, unittest, `cargo test` or `tsc`, ESLint on more than single
   files, a production build, or a package script named after one of these. Other build tools can take
   their turn, but nobody makes them.
