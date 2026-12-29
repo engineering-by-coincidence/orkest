@@ -181,8 +181,6 @@ export function renderFiveHourGauge(acc, hasFive, t) {
 
   return h_flex().w(slotW).h(18).flex_none().items_center().justify_between().gap(4)
     .tooltip(detail).accessibility_label(detail).child(
-      etched(div().flex_none().text_size(8.5).font_semibold().text_color(p.lcdUnitIdle).child("5H")),
-    ).child(
       h_flex().flex_none().items_center().gap(1).children(
           Array.from({ length: 5 }, (_, idx) =>
             div().w(2.5).h(7.5).rounded(0.5).bg(idx < litCells ? pipColor : p.vfdSegmentOff),
@@ -196,7 +194,7 @@ export function renderFiveHourGauge(acc, hasFive, t) {
     ).child(
       etched(
         div().flex_none().w(42).flex().justify_end().text_size(9).font_medium()
-          .text_color(cell.countdown ? p.lcdUnitIdle : p.lcdOff).child(cell.countdown.toUpperCase() || "—"),
+          .text_color(p.lcdUnitIdle).child(cell.countdown.toUpperCase() || "5H"),
       ),
     );
 }

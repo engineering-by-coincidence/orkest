@@ -366,7 +366,11 @@ describe("installed ork-amp panel, floating desk, quota monitor, and usage-dock 
     dock.deckWidth = 960;
     dock.deckHeight = 46;
     await dock.refreshAll(cx);
-    assert.match(collectElementTexts(dock.render(cx)).join(" | "), /CLAUDE CODE/u);
+    const compact = collectElementTexts(dock.render(cx));
+    assert.ok(compact.includes("CLAUDE CODE"));
+    assert.match(compact.join(" | "), /68%.*(2H|1H 59M)/u);
+    assert.equal(compact.filter((s) => s === "44%").length, 1);
+    assert.ok(!compact.includes("5H"));
 
     dock.toggleUsageDock(true, cx);
     dock.deckHeight = 326;
