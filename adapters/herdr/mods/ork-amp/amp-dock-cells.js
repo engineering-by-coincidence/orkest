@@ -128,19 +128,19 @@ export function renderDockPoolCell(
                     ),
                 )).when(hasFive, (el) =>
                   el.child(
-                    h_flex().flex_none().items_center().gap(3).child(
+                    h_flex().flex_none().items_center().gap(3).when(!fiveTime, (row) => row.child(
                         etched(
                           div().flex_none().text_size(8).font_semibold()
                             .text_color(p.lcdUnitIdle).child("5H"),
                         ),
-                      ).when(!isCompact || !fiveTime, (row) => row.child(
+                      )).when(!isCompact || !fiveTime, (row) => row.child(
                         h_flex().flex_none().items_center().gap(1).children(
                             Array.from({ length: 5 }, (_, pipIdx) =>
                               div().w(2).h(6.5).rounded(0.5)
                                 .bg(pipIdx < fiveLit ? fiveColor : p.vfdSegmentOff),
                             ),
                           ),
-                      )).when(fiveVal != null && (poolWidth >= 90 || !fiveTime), (row) =>
+                      )).when(primary !== fiveCell && fiveVal != null && (poolWidth >= 90 || !fiveTime), (row) =>
                         row.child(
                           etched(
                             div().flex_none().text_size(8.5).font_medium().text_color(
