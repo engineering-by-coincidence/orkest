@@ -1,5 +1,5 @@
 {
-  "name": "Orkest remote previews",
+  "name": "Orkest file previews",
   "place": "none",
-  "link_handlers": [{ "kind": "file", "pattern": "(?i)\\.(png|jpe?g|webp|gif|html?)$" }]
+  "link_handlers": [{ "kind": "file", "pattern": "(?i)\\.(png|jpe?g|webp|gif|html?|mp4)$" }]
 }
