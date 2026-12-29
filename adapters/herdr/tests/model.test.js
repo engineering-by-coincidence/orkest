@@ -12,6 +12,7 @@ import {
   taskCaption,
   taskLinks,
 } from "../shared/identity.js";
+import { sharedCheckouts } from "../shared/inbox.js";
 import {
   agentDetails,
   agentDirectory,
@@ -418,5 +419,28 @@ describe("agentDirectory, restored sessions, remote labels, and inbox", () => {
     assert.deepEqual(lines, ["ok"]);
     const snap = buildTelemetrySnapshot({ sessions: [], runs: [] }, [], []);
     assert.deepEqual(snap.fuelStrip, []);
+  });
+});
+
+describe("coordination", () => {
+  it("uses exact local checkout paths and excludes ambiguous sessions and non-repositories", () => {
+    const prefix = "/app/" + "long-subdirectory/".repeat(12);
+    const base = { state: "working", project: "/app/.git", worktree: prefix + "first" };
+    const a = { id: "a", ...base };
+    const b = { id: "b", ...base };
+    const rows = [{ session: "a" }, { session: "b" }];
+    assert.equal(sharedCheckouts([a, b, a], rows)[0].members.length, 2);
+    assert.deepEqual(sharedCheckouts([a, { ...b, worktree: prefix + "second" }], rows), []);
+    assert.deepEqual(sharedCheckouts([a, b], [rows[0], { session: "b", terminal: "remote/t1" }]), []);
+    assert.deepEqual(sharedCheckouts([a, b], rows.concat(rows[1])), []);
+    assert.deepEqual(sharedCheckouts([a, b].map((s) => ({ ...s, project: s.worktree })), rows), []);
+    assert.deepEqual(sharedCheckouts([a, { ...b, asking: { main: 12 } }], rows), []);
+  });
+
+  it("shares only a queue count and timestamp for the tab and clears it on refresh failure", () => {
+    const data = { now: 20, gate: { queue: [{ holder: { directory: "/app", command: "build" } }] } };
+    assert.deepEqual(buildTelemetrySnapshot(data).gateWait, { count: 1, asOf: 20 });
+    assert.equal(buildTelemetrySnapshot(data, [], [], true).gateWait, null);
+    assert.equal(buildTelemetrySnapshot({ gate: { is_taken: false } }).gateWait, null);
   });
 });

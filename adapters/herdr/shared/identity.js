@@ -186,7 +186,8 @@ export function isRedundantHarnessBadge(shortName, harness) {
 
 export function repoBasename(cwd) {
   if (typeof cwd !== "string" || !cwd.trim()) return "";
-  const trimmed = cwd.replace(/\/+$/u, "");
+  // Orkest uses the shared Git directory as the project identity, including for linked worktrees.
+  const trimmed = cwd.replace(/\/+$/u, "").replace(/\/\.git$/u, "");
   return trimmed.split("/").at(-1) || trimmed;
 }
 

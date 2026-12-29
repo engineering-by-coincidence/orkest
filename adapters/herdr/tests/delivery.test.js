@@ -10,7 +10,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { deliverAgentMessage, resolveSelectedRow, sameSessionRow } from "../shared/controller.js";
-import { createMockCx, getHerdrCalls, resetHerdrStubs, setChecking } from "./helpers/herdr-stubs.js";
+import { collectElementTexts, createMockCx, getHerdrCalls, resetHerdrStubs, setChecking } from "./helpers/herdr-stubs.js";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
@@ -282,6 +282,78 @@ describe("Herdr session delivery and worker steering safety", () => {
       assert.equal(mod.bannerTone || mod.bannerKind || "blocked", "blocked");
       assert.match(mod.bannerText, /No answer from ork; it may or may not arrive/u);
       mod.close();
+    }
+  });
+
+  it("shows coordination across projects and opens the exact inspector without losing drafts", async () => {
+    const base = { harness: "codex", worktree: "/repo", project: "/repo/.git", branch: "main", state: "working" };
+    const sessions = [
+      { ...base, id: "one", focus: "Fix storage" },
+      { ...base, id: "two", focus: "Check indexing", directory: "/repo/src" },
+      { ...base, id: "other", worktree: "/tmp/other", focus: "Isolated work" },
+      { ...base, id: "silent", state: "idle", focus: "Inactive work" },
+      { ...base, id: "ask", state: "asking", focus: "Confirm import" },
+    ];
+    const queue = [1, 2, 3, 4].map((pid) => ({
+      holder: { pid, command: "build " + pid, directory: "/tmp/other" }, reason: "low memory", since: 920 + pid,
+    }));
+    const gate = {
+      is_taken: true, holder: { command: "cargo test" }, companion: { command: "node --test" }, queue,
+      recent: { runs: 4, failures: 1, joined: 2, wait_ms: 13000, run_ms: 120000,
+        last: { finished: 999, success: false, wait_ms: 8000, run_ms: 1200 } },
+    };
+    for (const Mod of [OrkMod, OrkAmpMod]) {
+      resetHerdrStubs({
+        isChecking: true,
+        spaces: [{ id: "sp", name: "elsewhere", folder: "/elsewhere", active: true, tabs: [] }],
+        exec: async (_bin, args) => ({
+          code: 0, stdout: JSON.stringify(args[0] === "status" ? { sessions, gate, now: 1000 } : { accounts: [] }),
+        }),
+      });
+      const cx = createMockCx();
+      const view = new Mod();
+      view.init({ bare: true }, cx);
+      const text = () => collectElementTexts(view.render(cx)).join(" | ");
+      const find = (node, id) => node.elementId === id ? node
+        : node.childrenList?.filter(Boolean).map((child) => find(child, id)).find(Boolean);
+      const click = (id) => find(view.render(cx), id).handlers.on_click({}, cx);
+      assert.ok(text().includes("Reading Orkest status"));
+      setChecking(false);
+      await view.refreshAll(cx);
+      const shown = text();
+      assert.match(shown, /Needs attention.*Confirm import/u);
+      assert.match(shown, /4 waiting.*cargo test.*node --test.*low memory.*1m 19s/u);
+      assert.match(shown, /Last check failed.*Wait 8s · Run 1s/u);
+      assert.match(shown, /Avg wait 3s · Avg run 30s/u);
+      assert.match(shown, /Shared worktrees.*repo · main.*2 active/u);
+      assert.doesNotMatch(shown, /Fix storage|Check indexing|\.git/u);
+      click("worktree-/repo");
+      assert.match(text(), /Fix storage.*Check indexing/u);
+      assert.doesNotMatch(shown, /build 4|Isolated work|Inactive work|In progress|Recent completions/u);
+      click("gate-more");
+      assert.match(text(), /build 4/u);
+      const row = view.directory(true).rows.find((r) => r.session === "two");
+      view.agentSearch.set_value("mismatch");
+      view.statusFilter = "blocked";
+      click("inspect-tree" + row.id);
+      assert.equal(view.inboxSelection(view.inbox()).session, "two");
+      view.inboxInput.set_value("Draft kept");
+      view.handleKeyDown({ key: "5" }, cx);
+      assert.match(text(), /Shared worktrees/u);
+      click("inspect-tree" + row.id);
+      assert.equal(view.inboxInput.value(), "Draft kept");
+      click("desk-inbox");
+      view.statusFailed = true;
+      assert.match(text(), /Status unavailable/u);
+      assert.doesNotMatch(text(), /cargo test|Fix storage/u);
+      view.statusFailed = false;
+      view.statusData = { sessions: [], gate: { is_taken: false } };
+      view.peers = [];
+      assert.match(text(), /Free.*No worktree/u);
+      click("desk-agents");
+      assert.doesNotMatch(text(), /Build & test gate/u);
+      assert.deepEqual(getHerdrCalls().hc, []);
+      view.close();
     }
   });
 });

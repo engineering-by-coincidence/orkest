@@ -36,12 +36,7 @@ import {
 } from "./shared/model.js";
 import { activeUsage } from "./shared/quota-live.js";
 
-export {
-  applyAmpCommand,
-  handleAmpKeyDown,
-  sendAmpAgentMessage,
-  spawnAmpNewAgent,
-} from "./amp-commands.js";
+export { applyAmpCommand } from "./amp-commands.js";
 
 function ampHooks() {
   return { execFn: exec, homeDir: home(), appHomeDir: appHome() };
@@ -63,7 +58,7 @@ export function publishAmpTelemetry(view) {
   const prev = shared("ork.telemetry");
   const base = prev && typeof prev === "object" ? { ...prev } : {};
   const termList = terminals();
-  const snapshot = buildTelemetrySnapshot(view.statusData, view.quotaAccounts, termList);
+  const snapshot = buildTelemetrySnapshot(view.statusData, view.quotaAccounts, termList, view.statusFailed);
   const hasDockedUsage = Boolean(shared(AMP_USAGE_DOCK_KEY)) && !view.overlayId;
   const quotaSource = view.quotaRaw === undefined ? undefined : view.quotaRaw;
   const terminalReadings = (statusSource) =>

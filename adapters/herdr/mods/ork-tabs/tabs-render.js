@@ -55,6 +55,7 @@ export function renderRightControls(view, ctx) {
   } = ctx;
 
   const panelButton = (id, btnLabel, iconPath, dotColor = null) => {
+    const hint = id === "ork" ? orkSummary.hint : btnLabel;
     const isOn = Boolean(panel && !panel.hidden && body?.active === id);
     return h_flex()
       .id(`panel-${id}`)
@@ -64,8 +65,8 @@ export function renderRightControls(view, ctx) {
       .flex_none()
       .items_center()
       .rounded(7)
-      .accessibility_label(btnLabel)
-      .when(!hasPanelLabels, (el) => el.tooltip(btnLabel))
+      .accessibility_label(hint)
+      .when(!hasPanelLabels || hint !== btnLabel, (el) => el.tooltip(hint))
       .text_size(12.5)
       .when(isOn, (el) => el.bg(t.selected))
       .text_color(isOn ? t.foreground : t.muted)
@@ -77,11 +78,7 @@ export function renderRightControls(view, ctx) {
       .when(Boolean(dotColor), (el) => el.child(div().size(6).rounded_full().bg(dotColor)));
   };
 
-  let orkDot = null;
-  if (orkSummary.hasBlocked) orkDot = t.blocked;
-  else if (orkSummary.hasWorking && !(panel && !panel.hidden && body?.active === "ork")) {
-    orkDot = t.working;
-  }
+  const orkDot = orkSummary.hasBlocked ? t.blocked : orkSummary.waiting ? t.accent : null;
 
   const windowIcon = (name) =>
     svg(`mods/tabs/win-${name}.svg`).size(isWindows && !isCompact ? 16 : 14);

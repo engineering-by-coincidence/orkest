@@ -10,6 +10,7 @@ import {
   normalizeStatus,
   parseAgentIdentity,
   parseAgentTimestamp,
+  repoBasename,
   secToMs,
 } from "./identity.js";
 import { quotaForHarness } from "./quota.js";
@@ -201,7 +202,7 @@ export function extractSessionsFromStatus(statusData) {
     const sinceSec = askingTimes.length > 0 ? Math.min(...askingTimes) : s.since;
     const status = normalizeStatus(s.state, s.asking);
     const cwd = cleanText(s.directory || s.worktree || s.project || "", 200);
-    const repoName = cleanText((s.project || s.worktree || cwd).split("/").at(-1) || "", 48);
+    const repoName = cleanText(repoBasename(s.project || s.worktree || cwd), 48);
     entries.push({
       kind: "session",
       session: id,
@@ -268,7 +269,7 @@ export function extractSessionsFromStatus(statusData) {
   return entries;
 }
 
-export function buildTelemetrySnapshot(statusData, quotaAccounts = [], terminalsList = []) {
+export function buildTelemetrySnapshot(statusData, quotaAccounts = [], terminalsList = [], statusFailed = false) {
   const agentsBySession = {};
   const agentsByShort = {};
   const peers = extractSessionsFromStatus(statusData);
@@ -381,5 +382,7 @@ export function buildTelemetrySnapshot(statusData, quotaAccounts = [], terminals
     });
   }
 
-  return { agentsBySession, agentsByShort, helpersByTerminal, quotaByHarness, fuelStrip };
+  const count = statusData?.gate?.queue?.length;
+  const gateWait = !statusFailed && count ? { count, asOf: statusData.now } : null;
+  return { agentsBySession, agentsByShort, helpersByTerminal, quotaByHarness, fuelStrip, gateWait };
 }

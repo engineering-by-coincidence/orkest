@@ -1,7 +1,22 @@
 # Herdr Desktop Plugin (`adapters/herdr`)
 
 Herdr Desktop integration for `ork`, shipping two workspace looks on one shared data and action
-layer (`adapters/herdr/shared/*.js`):
+layer (`adapters/herdr/shared/*.js`).
+
+### Coordination and Directory
+
+Use the Herdr sidebar to find a terminal. The Orkest dock opens on **Coordination** across spaces.
+It shows requests for input, the local build and test gate, and worktrees with several active sessions.
+Expand a worktree to see the tasks. Sharing a checkout is a reason to coordinate before editing.
+It does not establish that the sessions are writing to the same files.
+
+The Orkest switch highlights queued checks and shows the count on hover. Requests for input take
+priority. The gate lists commands in order of elapsed wait. Reasons explain why each command is queued.
+History covers recent gated commands on this machine. It cannot attribute results to individual agents.
+
+Choose **Directory** to search, launch or message agents. **Inspect** selects one session in that
+directory, keeping unsent drafts with their recipients. With focus on the panel, press `5` for
+Coordination, `1` for Directory, `2` for a new agent, or `R` to refresh.
 
 ### Plain Look (`layouts/ork.json`)
 
