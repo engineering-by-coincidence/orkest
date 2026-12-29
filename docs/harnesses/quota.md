@@ -42,12 +42,12 @@ arrive between responses and are ignored.
 
 ## Antigravity
 
-`agy -p /usage --output-format json` returns `command.data.groups`. Each group
+`agy usage --json` returns `command.data.groups` without starting a conversation. Each group
 has a name and buckets with `window`, `remaining_fraction` and UTC `reset_time`.
 Known windows are `5h` and `weekly`. Fractions outside 0 through 1 are clamped
 to 0 through 100 percent left. Buckets without a numeric remaining fraction, or
 explicitly marked `disabled`, are omitted. The capture included a disabled
-bucket that still carried a fraction. The CLI starts the user's MCP servers.
+bucket that still carried a fraction.
 
 ## OpenRouter
 

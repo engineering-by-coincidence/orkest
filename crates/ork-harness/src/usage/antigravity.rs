@@ -7,7 +7,7 @@ use crate::{CallError, Launcher, Worker};
 
 pub(super) fn ask(launcher: &Launcher) -> Result<Usage, CallError> {
     let mut command = launcher.command();
-    command.args(["-p", "/usage", "--output-format", "json"]);
+    command.args(["usage", "--json"]);
     parse(&json(&mut command, 60, Worker::Antigravity)?)
 }
 

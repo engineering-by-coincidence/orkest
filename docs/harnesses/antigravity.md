@@ -185,6 +185,13 @@ A lock on a file in `~/.cache` counts on both sides of the sandbox. A command th
 - **`ork hook` prints nothing for a command that may run.** According to the CLI's documentation,
   `"decision": "allow"` also skips the question to the user.
 
+## Background conversations
+
+In CLI 1.6.5, print mode rejects `/rename`. The [1.6.4 release notes](https://antigravity.google/docs/changelog/)
+describe how Remote Control hides new headless runs until interactive use. Older entries are unchanged.
+Set `"showHeadlessSessions": false` in `~/.gemini/antigravity-cli/settings.json` to hide eligible runs
+from Agent View and the local picker. Exact conversation IDs still work, including `ork run --after`.
+
 ## Not tested
 
 Two hooks that disagree, and the Antigravity app and IDE. According to the documentation these two read
