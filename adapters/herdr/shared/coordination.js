@@ -2,24 +2,32 @@
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { agents } from "herdr";
+import { ampBrushedBg, ampChevron, ampCountBadge, ampGrooves, ampLedPip, ampVfdGlassBg, applySectionBand } from "./amp-ui.js";
 import { parseJsonSafe } from "./controller.js";
 import { cleanText, formatRelativeAge, isRemoteTerminal, mixColors, repoBasename } from "./identity.js";
 import { attentionGlow } from "./attention.js";
 import { attentionInbox, sharedCheckouts } from "./inbox.js";
 
-export function coordinationBar(view, t, { iconButton, GUTTER, TYPE, renderQuietButton }) {
-  const bar = h_flex().w_full().flex_none().items_center().px(GUTTER).py(6).gap(5).bg(t.chrome)
+export function coordinationBar(view, t, { iconButton, GUTTER, TYPE, renderQuietButton, p, tk }) {
+  const bar = h_flex().relative().w_full().flex_none().items_center().px(GUTTER).gap(5).bg(t.chrome)
     .border_b_1().border_color(t.border);
+  if (p) bar.h(tk.header.panelBarHeight).child(ampBrushedBg(p.barTop, p.barBot));
+  else bar.py(6);
   const action = (id, label, target, tip) => renderQuietButton(id, label, t, (_ev, cx) => {
     view.navigate(target);
     view.focusHandle.focus();
     cx.notify();
   }).accessibility_label(tip).tooltip(tip);
   if (view.coordination) {
-    bar.child(div().min_w(0).flex_1().truncate().text_size(TYPE.body).font_semibold().child("Coordination"));
+    if (p) bar.child(div().text_size(tk.type.label).text_color(p.sectionLabel).font_semibold().child("COORDINATION"))
+      .child(ampGrooves(p, 2, 0));
+    else bar.child(div().min_w(0).flex_1().truncate().text_size(TYPE.body).font_semibold().child("Coordination"));
     if (!view.statusData?.gate?.quiet) {
       bar.child(action("coord-message", "Message", "peers", "Choose a recipient (1)"));
       bar.child(action("coord-new", "New", "new-agent", "Launch an agent (2)"));
+      bar.child(iconButton("machine-options", "workspace-chrome/monitor", "This machine · Pause for reboot and resume points", t,
+        (_ev, cx) => { view.machineOpen = !view.machineOpen; cx.notify(); }).when(Boolean(view.machineOpen),
+        (el) => el.bg(t.selected).text_color(t.foreground)));
     }
   } else {
     bar.child(action("desk-inbox", "‹ Coordination", "inbox", "Back to Coordination (5)"))
@@ -66,45 +74,59 @@ function duration(ms) {
   return minutes < 60 ? minutes + "m " + seconds % 60 + "s" : Math.floor(minutes / 60) + "h " + minutes % 60 + "m";
 }
 
-function attentionCard(view, t, row, { control, GUTTER, TYPE }) {
+function attentionCard(view, t, row, { control, GUTTER, TYPE, p, tk }) {
   const title = row.attention || row.task || "Waiting for input";
   const about = [row.machine || row.space || repoBasename(row.cwd), row.harness, row.shortName];
   const detail = [...new Set(about.filter((label) => label && label !== title))].join(" · ");
-  const ink = mixColors(t.foreground, t.blocked, 0.55);
+  const ink = mixColors(p?.lcdInkFocus || t.foreground, t.blocked, 0.55);
+  const radius = tk?.radius.md ?? 8;
   const card = control("inspect-request" + row.id, t).relative().w_full().flex_none().flex().items_center()
-    .px(13).py(11).gap(10).rounded(10).bg(t.surface).border_1().border_color(mixColors(t.border, t.blocked, 0.62))
-    .hover((s) => s.bg(t.hover).border_color(t.blocked)).accessibility_label("Inspect " + title + " " + detail)
+    .px(GUTTER).py(10).gap(8).rounded(radius).bg(p?.lcdBg || t.surface).border_1().border_color(mixColors(t.border, t.blocked, 0.62))
+    .hover((s) => s.bg(p?.lcdSlotHover || t.hover).border_color(t.blocked)).accessibility_label("Inspect " + title + " " + detail)
     .tooltip(title).on_click((_ev, cx) => view.inspectAgent(row, cx))
-    .child(attentionGlow(t.blocked, 9))
+    .when(Boolean(p), (el) => el.child(ampVfdGlassBg(p)).child(div().absolute().left(0).top(0).bottom(0).w(tk.row.railWidth).bg(t.blocked)))
+    .child(attentionGlow(t.blocked, radius))
     .child(v_flex().min_w(0).flex_1().gap(4)
       .child(h_flex().items_center().gap(7).text_size(TYPE.meta).text_color(ink)
-        .child(div().size(8).rounded_full().bg(t.blocked))
-        .child(div().flex_1().font_semibold().truncate().child("Needs attention"))
+        .child(ampLedPip(t.blocked, false, 7))
+        .child(div().flex_1().font_semibold().truncate().child(p ? "NEEDS ATTENTION" : "Needs attention"))
         .child(formatRelativeAge(row.since)))
-      .child(div().w_full().text_size(TYPE.title + 1).font_semibold().text_color(t.foreground).truncate().child(title))
-      .child(div().w_full().text_size(TYPE.meta).text_color(t.muted).truncate().child(detail)))
+      .child(div().w_full().text_size(TYPE.title).font_semibold().text_color(p?.lcdInkFocus || t.foreground)
+        .whitespace_normal().line_height("18px").max_h(54).overflow_hidden().child(title))
+      .child(div().w_full().text_size(TYPE.meta).text_color(p?.lcdQuotaOkText || t.muted).truncate().child(detail)))
     .child(div().text_size(22).text_color(ink).child("›"));
   return div().w_full().flex_none().px(GUTTER).pt(GUTTER).child(card);
 }
 
 export function renderCoordination(view, t, controls) {
-  const { GUTTER, TYPE, renderQuietButton } = controls;
+  const { GUTTER, TYPE, renderQuietButton, control, p, tk } = controls;
   const body = v_flex().id("coordination").w_full().flex_1().min_h(0).overflow_y_scrollbar().pb(GUTTER);
   const text = (value, color = t.foreground, tip = value) =>
     div().min_w(0).truncate().text_size(TYPE.meta).text_color(color).tooltip(tip).child(value);
   const band = () => h_flex().w_full().flex_none().items_center().px(GUTTER).gap(6);
-  function heading(title, detail, color = t.muted) {
-    body.child(band().mt(GUTTER).py(6).bg(t.raised).border_b_1().border_color(t.border)
-      .child(text(title).font_semibold().text_size(TYPE.body).flex_1()).child(text(detail, color).flex_none()));
+  function heading(title, detail, accent = false) {
+    if (p) {
+      body.child(applySectionBand(h_flex().mt(tk.gap.section), p, { px: GUTTER, interactive: false })
+        .child(text(title.toUpperCase(), p.sectionLabel).font_semibold().text_size(tk.type.section))
+        .child(ampGrooves(p, 1, 0))
+        .child(ampCountBadge(detail.toUpperCase(), accent ? p.lcdPeak : p.lcdInkFocus, p)));
+    } else {
+      body.child(band().mt(GUTTER).py(6).bg(t.raised).border_b_1().border_color(t.border)
+        .child(text(title).font_semibold().text_size(TYPE.body).flex_1()).child(text(detail, accent ? t.accent : t.muted).flex_none()));
+    }
   }
   function note(message) {
     body.child(band().py(5).child(text(message, t.muted)));
   }
-  function entry(title, description, extra, tip) {
-    const lines = v_flex().min_w(0).flex_1().gap(2).child(text(title, t.foreground, tip).font_medium());
+  function entry(title, description, extra, tip, action) {
+    const line = action ? control(action.id, t).flex().items_center().w_full().flex_none().px(GUTTER).gap(6)
+      .hover((s) => s.bg(t.hover)).accessibility_label(action.label || title).on_click((_ev, cx) => action.click(cx)) : band();
+    const lines = v_flex().min_w(0).flex_1().gap(2)
+      .child(text(title, t.foreground, tip || title).text_size(TYPE.body).font_medium());
     if (description) lines.child(text(description, t.muted));
-    const line = band().py(7).border_b_1().border_color(t.border).child(lines);
+    line.py(7).border_b_1().border_color(p?.rowSubtleBorder || t.border).child(lines);
     if (extra) line.child(extra);
+    if (action) line.child(ampChevron(action.id, action.open, t.muted, 12, view.reduceMotion));
     body.child(line);
   }
   const snapshot = view.statusData;
@@ -114,8 +136,43 @@ export function renderCoordination(view, t, controls) {
   }
   const { rows } = view.directory(true);
   const snoozes = parseJsonSafe(localStorage.getItem("ork.snoozes")) || {};
-  const { waiting } = attentionInbox(rows, agents(), snoozes);
+  const { waiting, snoozed } = attentionInbox(rows, agents(), snoozes);
+  const groups = sharedCheckouts(snapshot.sessions, rows);
+  if (snapshot.gate?.quiet || view.machineOpen) renderMachine(view, t, { entry, note, renderQuietButton });
   for (const row of waiting) body.child(attentionCard(view, t, row, controls));
+  if (!waiting.length && !groups.length && !snapshot.gate?.quiet) {
+    const line = band().relative().py(9).rounded(tk?.radius.md || 4).bg(p?.lcdBg || t.raised);
+    if (p) line.child(ampVfdGlassBg(p)).border_1().border_color(p.lcdInsetDark);
+    const count = snoozed.filter((item) => item.status === "blocked").length;
+    const message = count ? count + " snoozed" : "No pending requests";
+    line.child(ampLedPip(p?.lcdPhosphor || t.working, false, 6))
+      .child(text(p ? message.toUpperCase() : message, p?.lcdPhosphor || t.foreground).font_semibold());
+    body.child(div().px(GUTTER).pt(GUTTER).flex_none().child(line));
+  }
+  if (groups.length) heading("Shared worktrees", String(groups.length), true);
+  for (const group of groups) {
+    const name = repoBasename(group.project || group.path);
+    const branch = cleanText(group.branch) || repoBasename(group.path);
+    const expanded = view.expandedCheckout === group.path;
+    entry(name + " · " + branch, group.members.length + " active sessions", null, group.path, {
+      id: "worktree-" + group.path, open: expanded, label: (expanded ? "Hide" : "Show") + " sessions in " + name + " on " + branch,
+      click(cx) { view.expandedCheckout = expanded ? "" : group.path; cx.notify(); },
+    });
+    if (!expanded) continue;
+    for (const row of group.members) {
+      const title = row.task || row.harness;
+      entry(title, [row.shortName, row.harness, row.modelShort].filter(Boolean).join(" · "), null, null, {
+        id: "inspect-tree" + row.id, label: "Inspect " + title, click: (cx) => view.inspectAgent(row, cx),
+      });
+    }
+  }
+  renderGate(view, t, { body, band, text, entry, heading, renderQuietButton });
+  return body;
+}
+
+function renderMachine(view, t, { entry, note, renderQuietButton }) {
+  const snapshot = view.statusData;
+  if (typeof snapshot.gate?.is_taken !== "boolean") return note("Machine controls unavailable.");
   renderQuiet(view, t, entry, renderQuietButton);
   const stamp = snapshot.gate?.handoff_ms;
   if (stamp) {
@@ -134,29 +191,6 @@ export function renderCoordination(view, t, controls) {
     }
   }
 
-  renderGate(view, t, { body, band, text, entry, heading, renderQuietButton });
-  const groups = sharedCheckouts(snapshot.sessions, rows);
-  heading("Shared worktrees", String(groups.length));
-  if (!groups.length) note("No worktree has two active sessions.");
-  for (const group of groups) {
-    const name = repoBasename(group.project || group.path);
-    const branch = cleanText(group.branch) || repoBasename(group.path);
-    const expanded = view.expandedCheckout === group.path;
-    const label = expanded ? "Hide" : "Show";
-    const button = renderQuietButton("worktree-" + group.path, label, t, (_ev, cx) => {
-      view.expandedCheckout = expanded ? "" : group.path;
-      cx.notify();
-    }).accessibility_label(label + " sessions in " + name + " on " + branch);
-    entry(name + " · " + branch, group.members.length + " active sessions", button, group.path);
-    if (!expanded) continue;
-    for (const row of group.members) {
-      const title = row.task || row.harness;
-      entry(title, [row.harness, row.modelShort].filter(Boolean).join(" · "),
-        renderQuietButton("inspect-tree" + row.id, "Inspect", t, (_ev, cx) => view.inspectAgent(row, cx))
-          .accessibility_label("Inspect " + title));
-    }
-  }
-  return body;
 }
 
 function renderQuiet(view, t, entry, renderQuietButton) {
@@ -171,7 +205,7 @@ function renderQuiet(view, t, entry, renderQuietButton) {
   const button = renderQuietButton("gate-quiet", view.gateChanging ? "Saving…" : paused ? "Resume" : "Pause for reboot",
     t, (_ev, cx) => view.changePause(!paused, cx), { disabled: Boolean(view.gateChanging || view.isRefreshing) });
   if (!paused) {
-    entry("This machine", "Ask agents to save and stop", button);
+    entry("This machine", "Save and stop agents", button);
     return;
   }
   const pending = gate.quiet.pending || [];
@@ -195,7 +229,7 @@ function renderGate(view, t, { body, band, text, entry, heading, renderQuietButt
     const queue = Array.isArray(gate.queue) ? gate.queue : [];
     const state = gate.sampling ? "Checking load" : "Running";
     const waitingLabel = queue.length ? queue.length + " waiting" : gate.is_taken ? state : "Free";
-    heading("Build & test gate", gate.quiet && !gate.is_taken ? "Held" : waitingLabel, queue.length ? t.accent : t.muted);
+    heading("Build & test gate", gate.quiet && !gate.is_taken ? "Held" : waitingLabel, queue.length > 0);
     const job = (holder, detail, label, color) => {
       const title = cleanText(holder?.command) || "Command unavailable";
       const folder = repoBasename(holder?.directory);
@@ -219,8 +253,12 @@ function renderGate(view, t, { body, band, text, entry, heading, renderQuietButt
       const last = recent.last;
       const time = formatRelativeAge(last.finished * 1000, now * 1000);
       const result = last.success ? "passed" : "failed";
-      entry("Last check " + result, "Wait " + duration(last.wait_ms) + " · Run " + duration(last.run_ms),
-        text(time && time !== "now" ? time + " ago" : time, t.muted));
+      entry("Last check " + result, view.historyOpen ? "Wait " + duration(last.wait_ms) + " · Run " + duration(last.run_ms) : "",
+        text(time && time !== "now" ? time + " ago" : time, last.success ? t.muted : t.blocked), "Gate history", {
+          id: "gate-history", open: view.historyOpen, label: "Gate history, last check " + result,
+          click(cx) { view.historyOpen = !view.historyOpen; cx.notify(); },
+        });
+      if (!view.historyOpen) return;
       heading("Gate history", recent.runs + (recent.runs === 1 ? " run" : " runs"));
       const wait = duration(recent.wait_ms / recent.runs);
       const run = duration(recent.run_ms / recent.runs);

@@ -30,7 +30,7 @@ before treating them as regressions.
 
 ## Pause this computer
 
-In Herdr, choose **Orkest → Pause for reboot**. From a terminal outside an agent,
+In Herdr, choose **Orkest → This machine** (monitor icon) **→ Pause for reboot**. From a terminal outside an agent,
 run `ork gate --pause`. Repeating the request preserves notes. The pause survives
 a restart as long as the Orkest home is retained.
 
