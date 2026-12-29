@@ -4,10 +4,11 @@
 
 import { h_flex, v_flex } from "gpui-base";
 import { Background, div, image, svg } from "gpui-kit";
-import { closeOverlay, openOverlay, panes, props, run, settings, spaces } from "herdr";
+import { closeOverlay, openOverlay, props, run, settings, spaces } from "herdr";
 
 import { AMP_FULL_RECT, ampLedPip, ampMiniStreamEq, ampPaintPath } from "./shared/amp-ui.js";
 import { tabLabel, tabLabelMaxWidth } from "./shared/sidebar.js";
+import { confirmedPanes } from "./shared/restored.js";
 import { attentionGlow } from "./shared/attention.js";
 
 export const TAB_HEIGHT = 35;
@@ -135,7 +136,7 @@ export function renderRightControls(view, ctx) {
 
 export function renderHiddenTabsMenu(view, t, monoFont) {
   const close = () => closeOverlay(props().overlay);
-  const allPanes = panes();
+  const allPanes = confirmedPanes();
   const tabs = (spaces().find((s) => s.active)?.tabs ?? []).filter((tab) =>
     view.menu.ids.includes(tab.id),
   );

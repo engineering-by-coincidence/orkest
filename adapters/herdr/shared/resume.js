@@ -4,6 +4,7 @@ import { div } from "gpui-kit";
 import { checking, exec, focused, hc, notify, panes, run, terminals, window } from "herdr";
 
 import { buildLaunchArgv, canonicalHarness } from "./identity.js";
+import { publishShell, resumed } from "./restored.js";
 
 // When a launch began, by terminal. A pane that is closed meanwhile never gets to its end, so an entry
 // only counts for a while.
@@ -130,7 +131,9 @@ export function checkShell(view, cx, pane, list) {
       ctx.spawn(async (asyncCx) => {
         const live = await running(target);
         check.busy = false;
-        if (view.shellCheck !== check || check.live === live) return;
+        if (view.shellCheck !== check) return;
+        publishShell(target, live);
+        if (check.live === live) return;
         check.live = live;
         asyncCx.notify();
       });
@@ -140,8 +143,7 @@ export function checkShell(view, cx, pane, list) {
     refresh(cx);
   }
   if (!view.shellCheck.live) return { ...pane, checkingResume: view.shellCheck.live !== false };
-  return { ...pane, app: "codex", resumed: true,
-    program: { key: "codex", name: "Codex", agent: true, shell: false, icon: "icons/codex.svg" } };
+  return resumed(pane);
 }
 
 function current(target) {

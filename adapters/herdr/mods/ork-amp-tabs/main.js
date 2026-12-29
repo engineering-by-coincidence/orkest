@@ -10,7 +10,6 @@ import {
   layout,
   nextCommand,
   openOverlay,
-  panes,
   props,
   run,
   setShared,
@@ -45,6 +44,7 @@ import {
   tabLabelMaxWidth,
   toggleSidebar,
 } from "./shared/sidebar.js";
+import { confirmedPanes } from "./shared/restored.js";
 import {
   renderHiddenTabsMenu,
   renderMoreButton,
@@ -248,7 +248,7 @@ export default class AmpTabs extends View {
     const shown = space?.tabs ?? [];
     const active = shown.findIndex((tab) => tab.active);
     const selected = shown[active]?.id;
-    const allPanes = panes();
+    const allPanes = confirmedPanes();
     const root = layout();
     const sidebar = findNode(root, SIDEBAR.id);
     const win = herdrWindow();
