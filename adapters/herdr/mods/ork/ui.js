@@ -3,8 +3,9 @@
 
 import { Button, h_flex, Input, Toggle, v_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
-import { closeOverlay, focused, window as herdrWindow, settings, terminals, theme } from "herdr";
+import { checking, closeOverlay, focused, window as herdrWindow, settings, terminals, theme } from "herdr";
 
+import { refreshWhenShown } from "./shared/controller.js";
 import { activeTerminal, summarizeCounts } from "./shared/model.js";
 import { activeUsage } from "./shared/quota-live.js";
 
@@ -270,12 +271,7 @@ export function renderUsageToggle(view, t) {
 }
 
 export function renderOrkRoot(view, cx, renderInboxFn, renderQuotaFn) {
-  const isWindowVisible = herdrWindow()?.visible !== false;
-  if (isWindowVisible && !view.wasWindowVisible && view.onWindowShown) view.onWindowShown(cx);
-  view.wasWindowVisible = isWindowVisible;
-  const isPanelShown = view.isPanelShown ? view.isPanelShown() : true;
-  if (isPanelShown && !view.wasPanelShown && view.onPanelShown) view.onPanelShown(cx);
-  view.wasPanelShown = isPanelShown;
+  if (!checking()) refreshWhenShown(view, cx, herdrWindow()?.visible !== false);
 
   if (view.peekTerminal && focused()?.terminal === view.peekTerminal && !focused()?.pane) {
     view.peekTimer?.cancel?.();

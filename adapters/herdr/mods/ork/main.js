@@ -214,18 +214,6 @@ export default class OrkMod extends View {
     return this.mode === "usage" && this.isPanelShown();
   }
 
-  onWindowShown(cx) {
-    if (!checking()) this.refreshSoon(cx);
-  }
-
-  onPanelShown(cx) {
-    if (checking() || !this.isUsageOpen()) return;
-    const now = Date.now();
-    if (!this.quotaPolledAtMs || this.quotaFailed || now - this.quotaPolledAtMs >= QUOTA_TTL_MS) {
-      this.refreshSoon(cx);
-    }
-  }
-
   pollDelayMs() {
     const hasActive = this.lastRows.some(
       (row) => row.status === "working" || row.status === "blocked",

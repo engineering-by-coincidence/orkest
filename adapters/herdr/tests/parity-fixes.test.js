@@ -14,6 +14,7 @@ import { agentDirectory } from "../shared/model.js";
 import {
   collectElementTexts,
   createMockCx,
+  getHerdrCalls,
   getSharedValue,
   resetHerdrStubs,
   setChecking,
@@ -86,6 +87,64 @@ describe("GPUI parity regression fixes", () => {
   after(() => {
     if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
   });
+
+  for (const style of ["plain", "amp"]) {
+    it(`${style} resumes polling after showing the window or Usage without notifying during render`, async () => {
+      resetHerdrStubs({ isChecking: false, exec: async () => ({ code: 0, stdout: '{"accounts":[]}', stderr: "" }) });
+      const { window } = await import("herdr");
+      const cx = createMockCx();
+      const view = style === "plain" ? new OrkMod() : new OrkAmpMod();
+      view.startCommandLoop = () => {};
+      view.init({ bare: true, role: "usage-dock" }, cx);
+      const drain = async () => {
+        while (cx.spawned.length) await Promise.all(cx.spawned.splice(0));
+      };
+      await drain();
+      view.mode = "usage";
+      let shown = true;
+      view.isPanelShown = () => shown;
+      // Herdr starts spawned work synchronously, unlike the default stub.
+      cx.spawn = (fn) => cx.spawned.push(fn(cx));
+      for (const transition of ["window", "panel", "window"]) {
+        window().visible = transition !== "window";
+        shown = transition !== "panel";
+        view.render(cx);
+        view.nextPollAt = Infinity;
+        view.quotaPolledAtMs = 0;
+        window().visible = shown = true;
+        const before = getHerdrCalls().exec.length;
+        const notify = cx.notify;
+        cx.notify = () => assert.fail("redraw during render");
+        view.render(cx);
+        cx.notify = notify;
+        await drain();
+        assert.ok(getHerdrCalls().exec.slice(before).some(({ args }) => args.includes("quota")));
+        const resumed = getHerdrCalls().exec.length;
+        view.quotaPolledAtMs = view.nextPollAt = 0;
+        view.pollTimer.fn(cx);
+        await drain();
+        assert.ok(getHerdrCalls().exec.slice(resumed).some(({ args }) => args.includes("quota")));
+      }
+      view.close();
+    });
+
+    it(`${style} can refresh again after a redraw fails`, async () => {
+      resetHerdrStubs();
+      const cx = createMockCx();
+      const view = style === "plain" ? new OrkMod() : new OrkAmpMod();
+      view.init({ bare: true }, cx);
+      setChecking(false);
+      const notify = cx.notify;
+      cx.notify = () => {
+        cx.notify = notify;
+        throw new Error("redraw failed");
+      };
+      await assert.rejects(view.refreshAll(cx), /redraw failed/u);
+      await view.refreshAll(cx);
+      assert.ok(getHerdrCalls().exec.some(({ args }) => args.includes("status")));
+      view.close();
+    });
+  }
 
   it("cleans whitespace and newlines on ork.focus terminal labels in agentDirectory", () => {
     const { rows } = agentDirectory({

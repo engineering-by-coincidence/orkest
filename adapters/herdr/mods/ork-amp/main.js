@@ -44,6 +44,7 @@ import {
   followWorkerRun,
   isOrkPanelShown,
   POLL_MS,
+  refreshWhenShown,
   QUOTA_TTL_MS,
   walletReadingFor,
 } from "./shared/controller.js";
@@ -114,14 +115,6 @@ export default class OrkAmpMod extends View {
     if (!this.isPanelShown()) return false;
     if (this.isUsageDock) return true;
     return this.isUsageDrawerOpen();
-  }
-
-  onPanelShown(cx) {
-    if (checking() || !this.isUsageOpen()) return;
-    const now = Date.now();
-    if (!this.quotaPolledAtMs || this.quotaFailed || now - this.quotaPolledAtMs >= QUOTA_TTL_MS) {
-      this.refreshSoon(cx);
-    }
   }
 
   pollDelayMs() {
@@ -436,12 +429,7 @@ export default class OrkAmpMod extends View {
   }
 
   render(cx) {
-    const isWindowVisible = herdrWindow()?.visible !== false;
-    if (!checking() && isWindowVisible && !this.wasWindowVisible) this.refreshSoon(cx);
-    this.wasWindowVisible = isWindowVisible;
-    const panelShown = this.isPanelShown();
-    if (!checking() && panelShown && !this.wasPanelShown) this.onPanelShown(cx);
-    this.wasPanelShown = panelShown;
+    if (!checking()) refreshWhenShown(this, cx, herdrWindow()?.visible !== false);
 
     if (this.peekTerminal && focused()?.terminal === this.peekTerminal && !focused()?.pane) {
       this.peekTimer?.cancel?.();
