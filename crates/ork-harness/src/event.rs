@@ -85,6 +85,7 @@ pub enum Effort {
 pub enum Phase {
     Opened {
         is_clear: bool,
+        resumed: bool,
     },
     /// The harness has compacted the conversation in the middle of a session.
     Compacted,
@@ -353,6 +354,7 @@ impl Harness {
             }
             (Self::ClaudeCode | Self::Codex | Self::OpenCode, START) => Some(Phase::Opened {
                 is_clear: is_clear("/source"),
+                resumed: text(event, "/source") == Some("resume"),
             }),
             (Self::ClaudeCode | Self::Codex | Self::OpenCode | Self::Kiro, PROMPT)
             | (Self::Antigravity, "PreInvocation") => Some(Phase::Prompt),

@@ -63,3 +63,79 @@ test("the Winamp roster discovers a restored shell before its tab is opened", as
   await refreshBackground();
   assert.equal(visibleAgents()[0].address, term.address);
 });
+
+test("a restored Claude child must resume this exact conversation directly under the shell", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ork-claude-shell-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "ps"), '#!/bin/sh\nprintf "%s\\n" "$ROWS"\n', { mode: 0o700 });
+  writeFileSync(join(dir, "pgrep"), '#!/bin/sh\n[ "$4" = claude ] && echo 5\n', { mode: 0o700 });
+  const shell = { ...term, labels: { ...labels, "ork.harness": "claude-code" } };
+  let rows;
+  const exec = async (cmd, args) => {
+    const r = spawnSync(cmd, args, { encoding: "utf8", env: { PATH: dir + ":/usr/bin:/bin", ROWS: rows } });
+    return { code: r.status, stdout: r.stdout };
+  };
+  resetHerdrStubs({ panes: [{ ...pane, tab: "hidden" }], terminals: [shell], isChecking: false, exec });
+  for (const flags of ["--resume ", "--settings {} --resume "]) {
+    rows = "42 claude /bin/claude " + flags + session + " --model opus --effort xhigh";
+    await refreshBackground();
+    assert.equal(visibleAgents()[0].app, "claude-code");
+    await resumeInPane(resumeTarget(pane, [shell]), createMockCx());
+    assert.deepEqual(getHerdrCalls().hc, []);
+  }
+  rows = [
+    "41 claude claude --resume " + session,
+    "42 claude claude --resume " + session + " --fork-session",
+    "42 claude claude --resume other",
+    "42 echo echo --resume " + session,
+    "42 codex codex resume " + session,
+  ].join("\n");
+  await refreshBackground();
+  assert.deepEqual(visibleAgents(), []);
+});
+
+test("stale checks and clicks cannot attach a session to a recycled terminal", async () => {
+  const shell = { ...term, created_ms: 5 };
+  const target = resumeTarget(pane, [shell]);
+  const exec = async () => {
+    shell.created_ms++;
+    return { code: 0, stdout: "1" };
+  };
+  resetHerdrStubs({ panes: [{ ...pane, tab: "hidden" }], terminals: [shell], isChecking: false, exec });
+  await refreshBackground();
+  assert.deepEqual(visibleAgents(), []);
+  await resumeInPane(target, createMockCx());
+  assert.equal(getHerdrCalls().exec.length, 1);
+  assert.deepEqual(getHerdrCalls().hc, []);
+});
+
+test("Show requires one exact live agent on this machine and never silently becomes Resume", async () => {
+  const agent = { ...term, address: "box/t2", program: { key: "codex", agent: true } };
+  const agents = [term, agent,
+    { ...agent, address: "box/t3", labels: { ...labels, "ork.harness": "claude-code" } },
+    { ...agent, address: "other/t2" }];
+  const target = resumeTarget(pane, agents);
+  assert.equal(target.existing, "box/t2");
+  assert.equal(resumeTarget(pane, [...agents, { ...agent, address: "box/t4" }]), null);
+  assert.equal(resumeTarget(pane, [{ ...term, machine: "other" }]), null);
+  resetHerdrStubs({ panes: [pane], terminals: [term] });
+  await resumeInPane(target, createMockCx());
+  assert.deepEqual(getHerdrCalls().exec, []);
+  assert.deepEqual(getHerdrCalls().hc, []);
+});
+
+test("only show the child that was created under this shell on this machine", async () => {
+  for (const parent of ["box/t1", "box/t8"]) {
+    const all = [term];
+    const exec = async () => ({ code: 0, stdout: "0" });
+    const hc = async () => {
+      all.push({ address: "box/t2", parent, labels, state: "live" });
+      return { code: 0, stdout: JSON.stringify({ address: "box/t2" }) };
+    };
+    resetHerdrStubs({ panes: [pane], terminals: all, exec, hc });
+    await resumeInPane(resumeTarget(pane, all), createMockCx());
+    assert.equal(getHerdrCalls().hc.length, 1);
+    assert.deepEqual(getHerdrCalls().run, parent === term.address
+      ? [{ name: "terminal.show", args: { pane: "p1", terminal: "box/t2" } }] : []);
+  }
+});

@@ -8,6 +8,103 @@ use crate::harness::{agy_event, event, prompt, send, session, sessions};
 use crate::quota::{agy, claude, codex, login, read as read_quota};
 use crate::support::Sandbox;
 
+fn end_claude(sandbox: &Sandbox) {
+    let settings = json!({ "model": "claude-opus-5-6", "effort": { "level": "xhigh" } });
+    let prompt = event("UserPromptSubmit", super::ID, settings);
+    send(sandbox, "claude-code", &prompt);
+    let end = event("SessionEnd", super::ID, json!({ "reason": "other" }));
+    send(sandbox, "claude-code", &end);
+    assert_eq!(sessions(sandbox), [] as [Value; 0]);
+}
+
+#[test]
+fn claude_resume_recovers_only_missing_settings_after_session_end() {
+    let sandbox = Sandbox::new();
+    let resume = |fields| {
+        send(
+            &sandbox,
+            "claude-code",
+            &event("SessionStart", super::ID, fields),
+        )
+    };
+    end_claude(&sandbox);
+    resume(json!({ "source": "resume" }));
+    let listed = session(&sandbox);
+    assert_eq!(listed["model"], "claude-opus-5-6");
+    assert_eq!(listed["effort"], "xhigh");
+    assert_eq!(listed["state"], "idle");
+    assert!(listed["started"].is_null());
+
+    end_claude(&sandbox);
+    resume(json!({ "source": "resume", "effort": { "level": "low" } }));
+    assert_eq!(session(&sandbox)["model"], "claude-opus-5-6");
+    assert_eq!(session(&sandbox)["effort"], "low");
+
+    end_claude(&sandbox);
+    resume(json!({ "source": "resume", "model": "claude-sonnet-5" }));
+    assert_eq!(session(&sandbox)["model"], "claude-sonnet-5");
+    assert!(session(&sandbox)["effort"].is_null());
+}
+
+#[test]
+fn claude_resume_rejects_another_account_or_a_fresh_start() {
+    for source in ["resume", "startup"] {
+        let sandbox = Sandbox::new();
+        end_claude(&sandbox);
+        let start = event("SessionStart", super::ID, json!({ "source": source }));
+        let mut hook = sandbox.prepare(&["hook", "claude-code"]);
+        if source == "resume" {
+            hook = hook.env("CLAUDE_CONFIG_DIR", sandbox.user_home().join(".another"));
+        }
+        assert_eq!(hook.input(&start.to_string()).run().code, Some(0));
+        let listed = session(&sandbox);
+        assert!(listed["model"].is_null());
+        assert!(listed["effort"].is_null());
+    }
+}
+
+#[test]
+fn claude_resume_after_a_killed_process_keeps_only_recent_settings() {
+    for pruned in [false, true] {
+        let sandbox = Sandbox::new();
+        let ork = env!("CARGO_BIN_EXE_ork");
+        let old = sandbox.program("/bin/sh", &["-c", "\"$0\" hook claude-code; exit", ork]);
+        let last = event("UserPromptSubmit", super::ID, json!({ "model": "opus" }));
+        assert_eq!(old.input(&last.to_string()).run().code, Some(0));
+        assert_eq!(sessions(&sandbox), [] as [Value; 0]);
+        if pruned {
+            send(&sandbox, "codex", &prompt("codex", "other", "/"));
+        }
+        let start = event("SessionStart", super::ID, json!({ "source": "resume" }));
+        send(&sandbox, "claude-code", &start);
+        let resumed = sessions(&sandbox)
+            .into_iter()
+            .find(|s| s["id"] == super::ID)
+            .unwrap();
+        assert_eq!(resumed["model"], "opus");
+        assert_eq!(resumed["state"], "idle");
+    }
+}
+
+#[test]
+fn claude_resume_discards_expired_settings() {
+    let sandbox = Sandbox::new();
+    end_claude(&sandbox);
+    let hint = fs::read_dir(sandbox.ork_home().join("sessions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "resume"))
+        .unwrap();
+    let mut saved: Value = serde_json::from_slice(&fs::read(&hint).unwrap()).unwrap();
+    saved["at"] = json!(1);
+    fs::write(&hint, saved.to_string()).unwrap();
+    let start = event("SessionStart", super::ID, json!({ "source": "resume" }));
+    send(&sandbox, "claude-code", &start);
+    assert!(session(&sandbox)["model"].is_null());
+    assert!(session(&sandbox)["effort"].is_null());
+    assert!(!hint.exists());
+}
+
 #[test]
 fn session_account_matches_quota_json_across_harnesses_and_homes() {
     let sandbox = Sandbox::new();

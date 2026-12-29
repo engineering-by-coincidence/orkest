@@ -8,7 +8,7 @@ use ork_home::{at, beside, replace};
 use crate::clear::{self, CODEX_ENDED_KEPT};
 use crate::{
     CLEAR, ENDED, FOCUS, KEPT, NEXT, NOTE, ROUTE, SESSION, Session, Sessions, State, UNLABELED,
-    life,
+    life, resume,
 };
 
 /// A session whose files were removed because it had ended or died.
@@ -81,7 +81,7 @@ pub(crate) fn ended_at(path: &Path) -> Option<u64> {
 
 pub(crate) fn clear_markers(path: &Path, reset: bool) {
     let kinds: &[&str] = if reset {
-        &[CLEAR, FOCUS, ENDED, NEXT, UNLABELED]
+        &[CLEAR, FOCUS, ENDED, NEXT, UNLABELED, resume::HINT]
     } else {
         &[CLEAR]
     };
@@ -127,6 +127,7 @@ impl Sessions {
                 now.to_string()
             };
             replace(&path.with_extension(ENDED), content.as_bytes())?;
+            resume::remember(&path, &session, now);
         }
         Ok(Some(session))
     }
@@ -230,6 +231,7 @@ impl Sessions {
             if open(&aside, now).is_some() {
                 let _ = fs::hard_link(&aside, path);
             } else if let Some(session) = read(&aside) {
+                resume::remember_killed(path, &session, at);
                 let unlabel =
                     !is_retired && fs::File::create_new(path.with_extension(UNLABELED)).is_ok();
                 removed.push(Gone { session, unlabel });
@@ -241,6 +243,7 @@ impl Sessions {
     }
 
     fn sweep_orphans(&self, now: u64) {
+        resume::sweep(self, now);
         let all = [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED, NEXT]
             .into_iter()
             .flat_map(|k| {
@@ -286,6 +289,7 @@ mod tests {
             sub_agents: SubAgents::Keep,
             is_done: false,
             is_clear: false,
+            is_resume: false,
             process: std::process::id(),
             lock,
             turn_marker: None,
