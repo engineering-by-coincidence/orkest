@@ -18,7 +18,54 @@ struct Request<'a> {
     sample: fn() -> Result<Sample, &'static str>,
 }
 
+enum Admission {
+    Primary,
+    Companion(File),
+    Wait(&'static str, Option<Holder>),
+}
+
 impl Gate {
+    fn claim(
+        &self,
+        request: &Request<'_>,
+        lock: &mut File,
+        start: Instant,
+        measurement: &mut Measurement,
+    ) -> io::Result<Admission> {
+        // Ticket publication and rewrites take the exclusive history lock. Never hold
+        // a reader while sampling, sleeping or notifying callers.
+        let guard = self.open("history").ok();
+        if request.plan != Plan::Urgent
+            && let Some(file) = &guard
+        {
+            while matches!(
+                file.try_lock_shared(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ) {
+                request.plan.waiting(self, start)?;
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        if request.plan != Plan::Urgent
+            && let Some(first) = self.queue().into_iter().next()
+            && first.holder.pid != request.holder.pid
+        {
+            request.plan.waiting(self, start)?;
+            measurement.waited_behind = true;
+            return Ok(Admission::Wait("earlier waiter", Some(first.holder)));
+        }
+        if try_take(lock)? {
+            return Ok(Admission::Primary);
+        }
+        drop(guard);
+        request.plan.waiting(self, start)?;
+        let primary = read(lock);
+        Ok(match self.join(request, primary.as_ref(), measurement) {
+            Ok(check) => Admission::Companion(check),
+            Err(reason) => Admission::Wait(reason, primary),
+        })
+    }
+
     pub fn enter(
         &self,
         holder: &Holder,
@@ -49,6 +96,7 @@ impl Gate {
             policy: request.plan.policy(),
             wait: Duration::ZERO,
             joined: false,
+            waited_behind: false,
             reason: None,
             sample: None,
         };
@@ -59,24 +107,24 @@ impl Gate {
                 ticket = Ticket::new(self, request.holder, reason).ok();
                 notify(blocker);
             } else if let Some(ticket) = &mut ticket {
-                ticket.update(reason);
+                ticket.update(self, reason);
             }
             reason
         };
         let mut lock = self.open("lock")?;
-        while !try_take(&lock)? {
-            request.plan.waiting(self, start)?;
-            let primary = read(&mut lock);
-            let reason = match self.join(request, primary.as_ref(), &mut measurement) {
-                Ok(check) => {
+        loop {
+            match self.claim(request, &mut lock, start, &mut measurement)? {
+                Admission::Primary => break,
+                Admission::Companion(check) => {
                     request.plan.check(self)?;
                     measurement.joined = true;
                     return Ok(measurement.turn(start, check, None));
                 }
-                Err(reason) => reason,
-            };
-            measurement.reason = Some(queue(reason, primary));
-            thread::sleep(Duration::from_millis(200));
+                Admission::Wait(reason, blocker) => {
+                    measurement.reason = Some(queue(reason, blocker));
+                    thread::sleep(Duration::from_millis(200));
+                }
+            }
         }
         // A read-only sandbox can still use the original lock if no second file exists.
         let _ = lock.set_len(0);

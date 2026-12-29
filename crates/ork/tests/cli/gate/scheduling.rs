@@ -224,3 +224,86 @@ fn rotation_keeps_the_output_of_a_build_still_running() {
     assert_eq!(super::logs(&sandbox).len(), 40);
     release(first, &main);
 }
+
+#[test]
+fn a_new_command_cannot_pass_a_waiter_between_polls() {
+    let sandbox = Sandbox::new();
+    let (main, second) = sandbox.repository();
+    let first = run(&sandbox, &main, true);
+    let gate = Gate::new(&sandbox.ork_home());
+    let mut earlier = check(second);
+    // Pid order is the opposite of arrival order, even for two tickets in one second.
+    earlier.pid = u32::MAX;
+    let mut late = None;
+    let turn = gate
+        .enter(
+            &earlier,
+            Policy::Exclusive,
+            ork_sessions::worktree,
+            || Ok(SPARE),
+            |_| {
+                release(first, &main);
+                let job = super::gated(&sandbox, "echo > jumped").start();
+                wait_until("the newcomer to queue or run", || {
+                    sandbox.path("jumped").exists()
+                        || status(&sandbox)["queue"]
+                            .as_array()
+                            .is_some_and(|q| q.len() == 2)
+                });
+                assert!(!sandbox.path("jumped").exists());
+                let queue = status(&sandbox)["queue"].take();
+                assert_eq!(queue[0]["holder"]["pid"], earlier.pid);
+                assert_eq!(queue[1]["holder"]["pid"], job.id());
+                assert_eq!(queue[1]["reason"], "earlier waiter");
+                late = Some(job);
+            },
+        )
+        .unwrap();
+    assert!(!sandbox.path("jumped").exists());
+    drop(turn);
+    assert_eq!(late.unwrap().finish().code, Some(0));
+    assert!(sandbox.path("jumped").exists());
+    assert_eq!(
+        super::stats::report(&sandbox)["periods"][0]["waited_behind"],
+        1
+    );
+}
+
+#[test]
+fn large_completed_logs_rotate_without_removing_foreign_files() {
+    let sandbox = Sandbox::new();
+    let gate = Gate::new(&sandbox.ork_home());
+    let directory = sandbox.ork_home().join("gate/logs");
+    fs::create_dir_all(&directory).unwrap();
+    let old = directory.join("000000000001-123.log");
+    let new = directory.join("000000000002-456.log");
+    let foreign = directory.join("notes.log");
+    for path in [&old, &new, &foreign] {
+        fs::File::create(path)
+            .unwrap()
+            .set_len(150 * 1024 * 1024)
+            .unwrap();
+    }
+    let _log = gate.log().unwrap();
+    assert!(!old.exists());
+    assert!(new.exists());
+    assert!(foreign.exists());
+}
+
+#[test]
+fn an_oversized_log_does_not_evict_the_entire_history() {
+    let sandbox = Sandbox::new();
+    let gate = Gate::new(&sandbox.ork_home());
+    let directory = sandbox.ork_home().join("gate/logs");
+    fs::create_dir_all(&directory).unwrap();
+    let small = directory.join("000000000003-456.log");
+    let oversized = directory.join("000000000004-789.log");
+    fs::write(&small, "useful").unwrap();
+    fs::File::create(&oversized)
+        .unwrap()
+        .set_len(257 * 1024 * 1024)
+        .unwrap();
+    let _log = gate.log().unwrap();
+    assert!(small.exists());
+    assert!(!oversized.exists());
+}

@@ -44,7 +44,9 @@ The Lost column counts abandoned queue entries discovered by a subsequent wait o
 reported on the day of discovery. An abandoned entry cannot tell why or exactly when the wait
 ended. It contributes no estimated duration. If the gate process itself dies during execution, its
 result may be missing. A command that retried several times contributes its entire wait to its
-final blocking reason.
+final blocking reason. In JSON, `waited_behind` counts completed commands that yielded to
+an earlier live ticket at least once, even when the final reason changed. Records collected
+before this counter was introduced contribute no observations to it.
 
 ## Local data
 

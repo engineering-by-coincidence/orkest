@@ -33,6 +33,8 @@ pub(super) struct Completion {
     pub run_ms: u64,
     pub success: bool,
     pub joined: bool,
+    #[serde(default)]
+    pub waited_behind: bool,
     pub reason: Option<String>,
 }
 
