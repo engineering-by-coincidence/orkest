@@ -84,7 +84,6 @@ export function renderUsageDock(view, t) {
   const isExpanded = Boolean(shared(AMP_USAGE_DOCK_OPEN_KEY)) || view.deckHeight >= 90;
   const dockH = tk.header.usageDockHeight;
   const width = view.deckWidth || 1000;
-  const isCompact = width < 820;
   const isTight = width < 640;
 
   const accounts = Array.isArray(view.quotaAccounts) ? view.quotaAccounts : [];
@@ -140,7 +139,10 @@ export function renderUsageDock(view, t) {
       ),
   );
 
-  const cellCtx = { creditsByProvider, isCompact, isExpanded, isTight, p, t, tk };
+  // Budget space per pool after the gutters, eject button, optional offline bay and gaps.
+  const offlineWidth = unavailablePools.length && !isTight ? 70 : 0;
+  const poolWidth = (width - 54 - offlineWidth) / Math.max(1, livePools.length) - 5;
+  const cellCtx = { creditsByProvider, poolWidth, isExpanded, isTight, p, t, tk };
   const vfdBays =
     livePools.length === 0
       ? [renderDockEmptyBay(view, cellCtx)]
@@ -162,7 +164,8 @@ export function renderUsageDock(view, t) {
     ).children(vfdBays).child(deckToggleKey);
 
   const targetOpen = Boolean(shared(AMP_USAGE_DOCK_OPEN_KEY));
-  const panelOpen = typeof view.dockPanelOpen === "boolean" ? view.dockPanelOpen : targetOpen;
+  // A restored or manually resized layout can open the monitor without pressing the eject key.
+  const panelOpen = view.dockPanelOpen ?? isExpanded;
   const showDrawer = targetOpen || view.dockAnimating || view.deckHeight > dockH + 8;
   const drawerBodyH = Math.max(
     120,
@@ -179,6 +182,7 @@ export function renderUsageDock(view, t) {
       const nextWidth = Math.floor(nextW / zoom);
       if (nextH === view.deckHeight && nextWidth === view.deckWidth) return;
       const widthChanged = nextWidth !== view.deckWidth;
+      if (!view.dockAnimating && nextH !== view.deckHeight) view.dockPanelOpen = undefined;
       view.deckHeight = nextH;
       view.deckWidth = nextWidth;
       if (!view.dockAnimating) view.dockAnimPx = nextH;

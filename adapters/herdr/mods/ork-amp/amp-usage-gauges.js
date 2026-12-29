@@ -144,10 +144,9 @@ export function renderQuotaCell(label, percent, reset, resetAt, acc, t) {
     );
 }
 
-export function renderFiveHourGauge(view, acc, hasFive, t) {
+export function renderFiveHourGauge(acc, hasFive, t) {
   const p = ampPal(t);
-  const isNarrow = view.deckWidth > 0 && view.deckWidth < 310;
-  const slotW = isNarrow ? 66 : 72;
+  const slotW = 116;
   if (!hasFive) return div().w(slotW).h(18).flex_none();
 
   const cell = quotaWindow(acc.fiveHour, acc.isRemaining, acc.fiveReset, acc.fiveResetAt);
@@ -193,6 +192,11 @@ export function renderFiveHourGauge(view, acc, hasFive, t) {
       etched(
         div().flex_none().w(24).flex().justify_end().text_size(9.5).font_semibold()
           .text_color(value == null ? p.lcdUnitIdle : valueColor).child(text),
+      ),
+    ).child(
+      etched(
+        div().flex_none().w(42).flex().justify_end().text_size(9).font_medium()
+          .text_color(cell.countdown ? p.lcdUnitIdle : p.lcdOff).child(cell.countdown.toUpperCase() || "—"),
       ),
     );
 }
