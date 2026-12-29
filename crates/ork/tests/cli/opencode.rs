@@ -103,6 +103,16 @@ fn hook_direct(sandbox: &Sandbox, event: &Value) -> Run {
         .run()
 }
 
+fn check_first_prompt_guide(first: &Value) {
+    let guide = first
+        .pointer("/hookSpecificOutput/additionalContext")
+        .and_then(Value::as_str)
+        .expect("the first prompt includes agent instructions");
+    assert!(guide.contains("`ork gate -- <command>`"), "{guide}");
+    assert!(guide.contains("separate worktree"), "{guide}");
+    assert!(guide.contains("`ork focus '...'`"), "{guide}");
+}
+
 #[test]
 fn presence_tracks_the_window_process_while_the_server_drives_turns() {
     let sandbox = Sandbox::new();
@@ -124,12 +134,7 @@ fn presence_tracks_the_window_process_while_the_server_drives_turns() {
     let first = srv
         .hook(&server_event("UserPromptSubmit", ID, Value::Null))
         .unwrap();
-    let guide = first["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    assert!(guide.contains("`ork gate -- <command>`"), "{guide}");
-    assert!(guide.contains("separate worktree"), "{guide}");
-    assert!(guide.contains("`ork focus '...'`"), "{guide}");
+    check_first_prompt_guide(&first);
     assert_eq!(session(&sandbox)["state"], "working");
     assert_eq!(session(&sandbox)["process"], win.pid);
 

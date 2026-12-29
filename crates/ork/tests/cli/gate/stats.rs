@@ -94,15 +94,15 @@ fn overlap_is_the_intersection_in_either_finish_order_including_midnight() {
     assert_eq!(week["active_days"], 2);
 }
 
-#[test]
-fn distinct_periods_and_groups_do_not_hide_failures_or_long_waits() {
+fn stats_with_a_queued_failure() -> Value {
     let sandbox = Sandbox::new();
     let mut queued = completed(TODAY, 10_000, 20, 90_000, false);
-    queued["policy"] = json!("focused");
-    queued["success"] = json!(false);
-    queued["reason"] = json!("CPU busy");
+    let fields = queued.as_object_mut().expect("completed command");
+    fields.insert("policy".into(), json!("focused"));
+    fields.insert("success".into(), json!(false));
+    fields.insert("reason".into(), json!("CPU busy"));
     let mut alone = completed(TODAY, 12_000, 50, 1, false);
-    alone["policy"] = json!("focused");
+    *alone.get_mut("policy").expect("command policy") = json!("focused");
     fixture(
         &sandbox,
         TODAY,
@@ -115,10 +115,25 @@ fn distinct_periods_and_groups_do_not_hide_failures_or_long_waits() {
             &[completed(TODAY - age, 1000, 500, 100, false)],
         );
     }
-    let stats = at_today(&sandbox);
+    at_today(&sandbox)
+}
+
+#[test]
+fn each_period_counts_only_the_days_inside_its_window() {
+    let stats = stats_with_a_queued_failure();
     let periods = &stats["periods"];
-    let week = &periods[0];
-    assert_eq!(week["all"]["runs"], 3);
+    assert_eq!(periods[0]["all"]["runs"], 3);
+    assert_eq!(periods[1]["all"]["runs"], 2);
+    assert_eq!(periods[2]["all"]["runs"], 7);
+    assert_eq!(periods[3]["all"]["runs"], 2);
+    assert_eq!(periods[4]["all"]["runs"], 11);
+    assert_eq!(stats["daily"].as_array().unwrap().len(), 10);
+}
+
+#[test]
+fn weekly_groups_do_not_hide_failures_or_long_waits() {
+    let stats = stats_with_a_queued_failure();
+    let week = &stats["periods"][0];
     assert_eq!(week["all"]["waits_over_60s"], 1);
     assert_eq!(week["all"]["p50_wait_ms"], 100);
     assert_eq!(week["all"]["p95_wait_ms"], 90_000);
@@ -128,11 +143,6 @@ fn distinct_periods_and_groups_do_not_hide_failures_or_long_waits() {
     assert_eq!(week["focused_no_queue"]["failures"], 0);
     assert_eq!(week["blockers"]["CPU busy"]["wait_ms"], 90_000);
     assert_eq!(week["interrupted_waiters"], 2);
-    assert_eq!(periods[1]["all"]["runs"], 2);
-    assert_eq!(periods[2]["all"]["runs"], 7);
-    assert_eq!(periods[3]["all"]["runs"], 2);
-    assert_eq!(periods[4]["all"]["runs"], 11);
-    assert_eq!(stats["daily"].as_array().unwrap().len(), 10);
 }
 
 #[test]
