@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ork_delegation::VARIABLE as RUN;
 use ork_harness::{Harness, Launcher, Places, Route, Worker, is_of_a_session};
+use ork_home::{Home, HomeError};
 use rustix::process::{Pid, getsid};
 use rustix::system::uname;
 
@@ -17,7 +18,7 @@ use rustix::system::uname;
 pub(crate) const GATE_HELD: &str = "ORK_GATE_HELD";
 
 pub(crate) struct Environment {
-    pub(crate) ork_home: Option<OsString>,
+    ork_home: Option<OsString>,
     /// From HOME alone. The standard library would fall back to the account database, so a
     /// process with a scrubbed environment would reach the real home without being told to.
     pub(crate) user_home: Option<PathBuf>,
@@ -26,6 +27,8 @@ pub(crate) struct Environment {
     xdg_config_home: Option<PathBuf>,
     opencode_config_dir: Option<PathBuf>,
     opencode_home: Option<PathBuf>,
+    /// A session variable identifying an `OpenCode` caller, even without the plugin.
+    opencode_variable: Option<&'static str>,
     kiro_home: Option<PathBuf>,
     /// Where Kiro has a marker for each running turn. Its hooks are told.
     pub(crate) kiro_turns: Option<PathBuf>,
@@ -135,6 +138,7 @@ impl Environment {
             codex_home: directory("CODEX_HOME"),
             xdg_config_home: directory("XDG_CONFIG_HOME").filter(|path| path.is_absolute()),
             opencode_config_dir: directory("OPENCODE_CONFIG_DIR"),
+            opencode_variable: opencode_variable(text),
             opencode_home: directory("XDG_DATA_HOME")
                 .filter(|path| path.is_absolute())
                 .map(|base| base.join("opencode")),
@@ -156,6 +160,20 @@ impl Environment {
             is_worker: std::env::var_os(RUN).is_some(),
             parent,
         }
+    }
+
+    pub(crate) fn home(&self) -> Result<Home, HomeError> {
+        Home::resolve(self.ork_home.as_deref(), self.user_home.as_deref())
+    }
+
+    /// Check at use time. An MCP server may have started before the marker appeared.
+    pub(crate) fn opencode_disabled(&self) -> bool {
+        self.home()
+            .is_ok_and(|home| home.root().join("disable-opencode").is_file())
+    }
+
+    pub(crate) fn called_by_opencode(&self) -> bool {
+        self.opencode_variable.is_some() || opencode_ancestor(self.parent)
     }
 
     /// Where the harnesses may be.
@@ -192,6 +210,9 @@ impl Environment {
 
     /// What it takes to start a worker, if it is installed.
     pub(crate) fn launcher(&self, worker: Worker) -> Option<Launcher> {
+        if worker == Worker::OpenCode && self.opencode_disabled() {
+            return None;
+        }
         Some(Launcher {
             worker,
             program: self.find(worker.program())?,
@@ -248,6 +269,9 @@ impl Environment {
 
     /// The key from `OPENROUTER_API_KEY` or `auth.json` in the `opencode` data directory.
     pub(crate) fn openrouter_key(&self) -> Option<String> {
+        if self.opencode_disabled() {
+            return None;
+        }
         let usual = || {
             self.user_home
                 .as_ref()
@@ -265,6 +289,52 @@ impl Environment {
             fs::canonicalize(&found).ok()? == fs::canonicalize(self.executable.as_ref()?).ok()?;
         is_this.then_some(found)
     }
+}
+
+fn opencode_variable(text: impl Fn(&'static str) -> Option<String>) -> Option<&'static str> {
+    [
+        "OPENCODE_SESSION_ID", "ORK_OPENCODE_SOCKET", "OPENCODE", "OPENCODE_TERMINAL", "AI_AGENT",
+    ]
+    .into_iter()
+    .find(|name| match *name {
+        "AI_AGENT" => text(name).as_deref() == Some("opencode"),
+        "OPENCODE" | "OPENCODE_TERMINAL" => text(name).as_deref() == Some("1"),
+        _ => text(name).is_some(),
+    })
+}
+
+/// A shell can drop all identifying variables. On Linux, check its ancestors too.
+fn opencode_ancestor(mut pid: u32) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    for _ in 0..32 {
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            break;
+        };
+        // The command name may itself contain spaces and parentheses.
+        let Some((_, rest)) = stat.split_once('(') else {
+            break;
+        };
+        let Some((name, fields)) = rest.rsplit_once(") ") else {
+            break;
+        };
+        if matches!(name, "opencode" | "opencode-pty") {
+            return true;
+        }
+        let Some(parent) = fields
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+        else {
+            break;
+        };
+        if parent == 0 || parent == pid {
+            break;
+        }
+        pid = parent;
+    }
+    false
 }
 
 fn machine() -> String {

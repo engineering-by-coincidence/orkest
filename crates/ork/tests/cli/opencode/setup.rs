@@ -31,6 +31,37 @@ impl OpenCodeMachine {
 }
 
 #[test]
+fn disabled_setup_skips_opencode_but_removal_still_works() {
+    let machine = OpenCodeMachine::new();
+    let sandbox = &machine.sandbox;
+    let plugin = sandbox.user_home().join(".config/opencode/plugins/ork");
+    super::disabled::disable(sandbox);
+    let install = machine.setup(&["--json"]);
+    assert_eq!(install.code, Some(0), "{}", install.stderr);
+    let report: Value = serde_json::from_str(&install.stdout).unwrap();
+    assert_eq!(report["parts"][0]["state"], "disabled");
+    assert_eq!(report["parts"][0]["changed"], false);
+    assert!(!plugin.exists());
+    let check = machine.setup(&["--check"]);
+    assert_eq!(check.code, Some(0));
+    assert!(check.stdout.contains("disabled"), "{}", check.stdout);
+
+    let elsewhere = sandbox
+        .program(machine.ork.to_str().unwrap(), &["setup"])
+        .env("ORK_HOME", sandbox.path("different"))
+        .run();
+    assert_eq!(elsewhere.code, Some(0), "{}", elsewhere.stderr);
+    let config = plugin.join("ork.json");
+    let old = r#"{"ork":"/old/ork"}"#;
+    fs::write(&config, old).unwrap();
+    assert_eq!(machine.setup(&[]).code, Some(0));
+    assert_eq!(fs::read_to_string(&config).unwrap(), old);
+    assert_eq!(machine.setup(&["--remove"]).code, Some(0));
+    assert!(!plugin.exists());
+    assert!(sandbox.ork_home().join("disable-opencode").is_file());
+}
+
+#[test]
 fn setup_installs_and_reports_only_hooks_without_touching_settings() {
     let machine = OpenCodeMachine::new();
     let oc_home = machine.sandbox.user_home().join(".config/opencode");

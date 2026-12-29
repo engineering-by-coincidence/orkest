@@ -26,6 +26,7 @@ pub(crate) enum Error {
     },
     NotOnPath(String),
     NoHarness,
+    OpenCodeDisabled,
     NoWorker(Vec<&'static str>),
     /// An agent that ork has started wants to start another one.
     IsWorker,
@@ -116,11 +117,11 @@ impl Error {
                  program; put this one there first"
             ),
             Self::NoHarness => write!(formatter, "found no harness on this machine"),
-            Self::NoWorker(programs) => write!(
-                formatter,
-                "not on your PATH: {}\n{OUTSIDE}",
-                programs.join(", ")
-            ),
+            Self::OpenCodeDisabled => write!(formatter, "OpenCode is disabled in this ork home"),
+            Self::NoWorker(programs) => {
+                let names = programs.join(", ");
+                write!(formatter, "not on your PATH: {names}\n{OUTSIDE}")
+            }
             Self::IsWorker => write!(
                 formatter,
                 "you work for another agent already; tell it what you need from a third one"

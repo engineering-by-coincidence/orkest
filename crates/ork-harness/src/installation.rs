@@ -111,6 +111,8 @@ pub struct Programs<'a> {
     pub variables: &'a [&'a str],
     /// Codex answers for its hooks and edits its servers itself.
     pub codex: Option<&'a Path>,
+    /// Leave the `OpenCode` plugin alone unless explicitly removing it.
+    pub opencode_disabled: bool,
 }
 
 /// How a part is after a task.
@@ -125,6 +127,8 @@ pub struct Outcome {
 #[serde(rename_all = "lowercase")]
 pub enum State {
     Installed,
+    /// Setup skipped this harness by request.
+    Disabled,
     /// Something is there, but not all that setup would write.
     Outdated,
     Missing,
@@ -186,6 +190,13 @@ impl Installation {
         programs: Programs<'_>,
     ) -> Result<Outcome, SetupError> {
         if self.harness == Harness::OpenCode {
+            if programs.opencode_disabled && task != Task::Remove {
+                return Ok(Outcome {
+                    state: State::Disabled,
+                    has_changed: false,
+                    obstacle: None,
+                });
+            }
             return crate::opencode::handle(&self.home, task, programs.ork);
         }
         if self.harness == Harness::Kiro {
