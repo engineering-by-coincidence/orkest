@@ -27,29 +27,34 @@ fn every_event_that_calls_ork_means_something() {
 
 #[test]
 fn claude_code_takes_a_title_alone_or_beside_a_text() {
-    let alone = Harness::ClaudeCode.answer(Moment::Start, None, Some("strorbel-04"));
+    assert_eq!(
+        Harness::ClaudeCode.answer(Moment::Start, None, Some("internal")),
+        None
+    );
+    let alone = Harness::ClaudeCode.answer(Moment::Prompt, None, Some("Fix parser recovery"));
     assert_eq!(
         alone,
         Some(Answer::Json(json!({
             "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "sessionTitle": "strorbel-04",
+                "hookEventName": "UserPromptSubmit",
+                "sessionTitle": "Fix parser recovery",
             }
         })))
     );
-    let both = Harness::ClaudeCode.answer(Moment::Start, Some("hello"), Some("strorbel-04"));
+    let both =
+        Harness::ClaudeCode.answer(Moment::Prompt, Some("hello"), Some("Fix parser recovery"));
     assert_eq!(
         both,
         Some(Answer::Json(json!({
             "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
+                "hookEventName": "UserPromptSubmit",
                 "additionalContext": "hello",
-                "sessionTitle": "strorbel-04",
+                "sessionTitle": "Fix parser recovery",
             }
         })))
     );
     assert_eq!(
-        Harness::Codex.answer(Moment::Start, None, Some("strorbel-04")),
+        Harness::Codex.answer(Moment::Prompt, None, Some("Fix parser recovery")),
         None
     );
 }

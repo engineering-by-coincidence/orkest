@@ -108,7 +108,8 @@ fn prepare(
     if task.is_empty() {
         return Err(Error::NoText);
     }
-    let command = origin.command(&environment.program);
+    let program = &environment.program;
+    let command = origin.command(program);
     let (launcher, mut order) = match request.after {
         Some(id) => resume(id, runs, &command, environment)?,
         None => begin(kind, request, environment)?,
@@ -158,7 +159,8 @@ fn prepare(
     let prompt = if continues_same {
         task.clone()
     } else {
-        texts::order(kind, files.as_deref(), &task, &environment.program)
+        let new_thread = request.after.is_none();
+        texts::order(kind, files.as_deref(), &task, program, new_thread)
     };
     run.set_prompt(&prompt)
         .map_err(RunError::Start)

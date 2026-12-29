@@ -14,7 +14,7 @@ OpenCode and Kiro:
   what they are doing. Hooks report all but the last, which an agent sets with `ork focus '...'`. A
   session that starts in a worktree where others are open is told so. It keeps its name after `/clear`
   in Claude Code, Codex, OpenCode (there after `/new` too) and Kiro, while Antigravity opens a new
-  session; in Claude Code the name is also the title of the session.
+  session. The name is for mail and Herdr. The conversation title can describe the work.
 - **Mail.** `ork mail send <name> '...'` (or `--to <id>`) sends a message to another session, whatever
   its harness, and `ork mail send project '...'` to every other one in the project. A host application
   outside of any session can send one to a session too, on behalf of the user. Hooks hand it over while
@@ -25,6 +25,8 @@ OpenCode and Kiro:
   read, but change nothing, and only `ork consult --web` lets it look things up on the web — except on
   Antigravity, which cannot switch its search off, and `ork` says so. Both go through Claude Code,
   Codex, Antigravity, OpenCode or Kiro, say on whose account, and print the answer.
+  Start the task or question with a short topic safe to display in history. Ork uses the first
+  nonblank line, up to 100 characters, as the heading of a new worker conversation.
   With `--after <number>` they go on with a conversation.
   `ork run follow <number>` shows what a model does, and `ork run steer <number> '...'` tells it
   something meanwhile. `ork models` lists the exact names of the models that they offer.
@@ -103,6 +105,10 @@ name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWri
   not install them.
 
 ## Files for a worktree
+
+Check `git status` and `ork status` before editing. For independent work alongside another writer or
+unrelated local changes, use a separate Git worktree and pass its path to `ork run --in`. Coordinate
+changes to the same files by mail. A read-only review can stay in the checkout it needs to inspect.
 
 A registered linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart`
 in Claude Code and OpenCode, or at the first prompt in Codex, Antigravity and Kiro — and before `ork run`

@@ -268,7 +268,7 @@ impl<'a> Hook<'a> {
                 Ok(nothing)
             }
             Phase::Prompt => match self.record(event, State::Working)? {
-                Some(recorded) => self.on_prompt(&recorded),
+                Some(recorded) => self.on_prompt(&recorded, event.session_title.as_deref()),
                 None => Ok(nothing),
             },
             Phase::Stop { sub_agents } => {
@@ -279,7 +279,7 @@ impl<'a> Hook<'a> {
                     None => Ok(nothing),
                 }
             }
-            Phase::Opened { needs_title, .. } => {
+            Phase::Opened { .. } => {
                 let Some(recorded) = self.record(event, State::Idle)? else {
                     return Ok(nothing);
                 };
@@ -288,8 +288,7 @@ impl<'a> Hook<'a> {
                     let files = populate(&recorded.session.directory, self.environment);
                     let _ = self.sessions.set_note(&recorded.session, files.as_deref());
                 }
-                let title = needs_title.then_some(recorded.session.name);
-                Ok((Moment::Start, None, title, None))
+                Ok(nothing)
             }
             Phase::Failed | Phase::Interrupted => {
                 let state = if event.phase == Phase::Failed {
@@ -377,7 +376,7 @@ impl<'a> Hook<'a> {
             state,
             sub_agents,
             is_done: matches!(event.phase, Phase::Stop { .. }),
-            is_clear: matches!(event.phase, Phase::Opened { is_clear: true, .. }),
+            is_clear: matches!(event.phase, Phase::Opened { is_clear: true }),
             process,
             lock,
             turn_marker: turn_marker(self.harness, &event.id, self.environment),
@@ -465,7 +464,17 @@ impl<'a> Hook<'a> {
     }
 
     /// Copies missing worktree files on first sighting, or takes the note saved when the session opened.
-    fn on_prompt(&self, recorded: &Recorded) -> Result<Step, Error> {
+    fn on_prompt(&self, recorded: &Recorded, current_title: Option<&str>) -> Result<Step, Error> {
+        // Only replace our own call sign. Leave native automatic titles and user titles alone.
+        let session = &recorded.session;
+        let title = if current_title == Some(session.name.as_str()) {
+            self.sessions
+                .get(&session.harness, &session.id, environment::now().as_secs())
+                .and_then(|open| open.focus)
+                .filter(|focus| *focus != session.name)
+        } else {
+            None
+        };
         let (mailbox, access) = (recorded.session.key(), self.access());
         let gone = mail::catch_up(&self.home, &mailbox, self.deadline, self.environment);
         self.sync_recorded(recorded, true, &gone);
@@ -481,6 +490,6 @@ impl<'a> Hook<'a> {
         let besides =
             start.as_ref().map_or(0, String::len) + wait.as_ref().map_or(0, |it| it.len() + 2);
         let (letters, taken) = mail::take_letters(&self.home, &mailbox, access, besides, |_| true)?;
-        Ok((Moment::Prompt, join([start, letters, wait]), None, taken))
+        Ok((Moment::Prompt, join([start, letters, wait]), title, taken))
     }
 }

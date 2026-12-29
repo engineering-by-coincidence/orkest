@@ -37,6 +37,19 @@ fn each_harness_gets_a_task_in_its_own_way() {
 }
 
 #[test]
+fn new_worker_threads_lead_with_a_short_topic_and_keep_the_full_instructions() {
+    for (kind, role) in [("run", "Task"), ("consult", "Question")] {
+        let sandbox = answering();
+        let task = "Check   parser recovery\n\nInclude malformed input.";
+        let run = sandbox.ork(&[kind, "--harness", "codex", "--model", "m-1", task]);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        let input = call(&sandbox).input;
+        assert!(input.starts_with(&format!("{role} · Check parser recovery\n\nAnother agent")));
+        assert!(input.ends_with(task));
+    }
+}
+
+#[test]
 fn a_worker_starts_where_it_was_told_to() {
     let sandbox = Sandbox::new();
     let (other, places) = (sandbox.path("other"), sandbox.path("places"));

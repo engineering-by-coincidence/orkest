@@ -52,6 +52,7 @@ fn first_prompt_delivers_plain_text_guide_worktree_files_wait_reminder_and_sessi
     for expected in [
         "Copied from the main checkout: .env.",
         &format!("This session is called {own_name}."),
+        "separate worktree",
         "`ork gate -- <command>`",
         "`ork mail wait --for 2592000`",
     ] {
