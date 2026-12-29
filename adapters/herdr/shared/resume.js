@@ -6,13 +6,14 @@ import { checking, exec, focused, hc, notify, panes, run, terminals, window } fr
 import { buildLaunchArgv, canonicalHarness } from "./identity.js";
 import { publishShell, resumed } from "./restored.js";
 
-// When a launch began, by terminal. A pane that is closed meanwhile never gets to its end, so an entry
+// When a launch began, by machine, harness and session. A pane that closes can cancel a launch, so an entry
 // only counts for a while.
 const LAUNCH_MS = 30_000;
 const launching = new Map();
+const ADDRESS = /^(?:([\w][\w.-]*)\/)?(t[\da-z]+)$/u;
 
-function isLaunching(terminal) {
-  return Date.now() - (launching.get(terminal) ?? 0) < LAUNCH_MS;
+function isLaunching(target) {
+  return Date.now() - (launching.get(target.key) ?? 0) < LAUNCH_MS;
 }
 
 export function resumeArgs(harness, session) {
@@ -28,67 +29,82 @@ export function resumeArgs(harness, session) {
   return null;
 }
 
+function matches(term, machine, session, harness) {
+  const address = ADDRESS.exec(term.address);
+  if (!address || address[1] !== machine || (term.machine && term.machine !== machine)) return false;
+  const labels = term.labels || {};
+  const app = labels["ork.harness"] || term.report?.app || (term.program?.agent && term.program.key);
+  return term.state === "live" && !labels["ork.run"] && labels["ork.session"] === session &&
+    canonicalHarness(app) === harness && (!term.report?.app || canonicalHarness(term.report.app) === harness);
+}
+
 export function resumeTarget(pane, list) {
   if (!pane?.program?.shell || pane.status || pane.program.agent || pane.checkingResume) return null;
   const term = list.find((item) => item.address === pane.terminal);
   if (!term || term.status || term.program?.agent || term.state !== "live") return null;
-  const match = /^(?:([\w][\w.-]*)\/)?(t[\da-z]+)$/u.exec(term.address);
+  const match = ADDRESS.exec(term.address);
   const cwd = term.cwd || pane.cwd;
-  if (!match || typeof cwd !== "string" || !cwd.startsWith("/")) return null;
+  if (!match || (term.machine && term.machine !== match[1]) || typeof cwd !== "string" || !cwd.startsWith("/")) return null;
   const [, machine, parent] = match;
   const labels = term.labels || {};
   const session = labels["ork.session"];
-  const args = resumeArgs(labels["ork.harness"], session);
-  if (!args) return null;
+  const harness = canonicalHarness(labels["ork.harness"]);
+  const args = resumeArgs(harness, session);
+  if (!args || labels["ork.run"]) return null;
   const name = String(labels["ork.name"] || "").split("-", 1)[0] || args[0];
-  const prefix = machine ? machine + "/" : "";
-  const existing = list.find(
+  const existing = list.filter(
     (other) =>
-      other.address !== term.address &&
-      other.state === "live" &&
-      (prefix ? other.address.startsWith(prefix) : !other.address.includes("/")) &&
-      other.labels?.["ork.session"] === session &&
+      other.address !== term.address && matches(other, machine, session, harness) &&
       (other.parent === term.address || other.program?.agent || other.status),
   );
+  if (existing.length > 1) return null;
   return {
     pane: pane.pane,
     terminal: term.address,
     pid: term.foreground?.pid || term.pid,
-    machine: machine || null,
-    harness: args[0],
+    created: term.created_ms,
+    machine,
+    harness,
+    key: JSON.stringify([machine, harness, session]),
     session,
     name,
     cwd,
     task: labels["ork.focus"],
-    existing: existing?.address,
+    existing: existing[0]?.address,
     args: [
       "run", "--json", "--bg", "--rm", "--no-notify",
       ...(machine ? ["--on", machine] : []),
       "--parent", parent, "--cwd", cwd,
-      "--label", "ork.session=" + session, "--", ...args,
+      "--label", "ork.session=" + session, "--label", "ork.harness=" + harness, "--", ...args,
     ],
   };
 }
 
 // A restored shell without job control can own the foreground group while it
-// waits for Codex. Check the direct child on that machine. Return only a bit.
+// waits for an agent. Check the direct child on that machine. Return only a bit.
 const PROBE = String.raw`
-  children=$(pgrep -P "$1" -x codex) || { [ "$?" = 1 ] || exit 1; echo 0; exit; }
+  children=$(pgrep -P "$1" -x "$3") || { [ "$?" = 1 ] || exit 1; echo 0; exit; }
   table=$(ps -ww -p "$(echo "$children" | paste -sd, -)" -o ppid= -o comm= -o args=) || exit 1
-  printf '%s\n' "$table" | awk -v parent="$1" -v id="$2" '
-    $1 == parent && $2 ~ /(^|\/)codex$/ && $3 ~ /(^|\/)codex$/ {
+  printf '%s\n' "$table" | awk -v parent="$1" -v id="$2" -v app="$3" '
+    function base(s) { sub(/^.*\//, "", s); return s }
+    $1 != parent || base($2) != app || base($3) != app { next }
+    app == "codex" {
       if (($4 == "resume" && $5 == id) || ($4 == "--no-daemon" && $5 == "resume" && $6 == id)) found=1
+    }
+    app == "claude" && !/ --fork-session( |$)/ {
+      if (($4 == "--resume" && $5 == id) || ($4 == "--settings" && $5 == "{}" && $6 == "--resume" && $7 == id)) found=1
     }
     END { print found+0 }'
 `;
 
 function canProbe(target) {
-  return Number.isSafeInteger(target?.pid) && target.pid > 0 && target.harness === "codex";
+  return Number.isSafeInteger(target?.pid) && target.pid > 0 && ["codex", "claude-code"].includes(target.harness);
 }
 
 async function running(target) {
-  const result = await exec("/bin/sh", ["-c", PROBE, "ork", String(target.pid), target.session],
-    { on: target.machine, timeout: 2500 }).catch(() => null);
+  const app = target.harness === "claude-code" ? "claude" : "codex";
+  const result = await exec("/bin/sh", ["-c", PROBE, "ork", String(target.pid), target.session, app],
+    { on: target.machine || null, timeout: 2500 }).catch(() => null);
   const flag = result?.stdout?.trim();
   return result?.code === 0 && /^[01]$/.test(flag) ? flag === "1" : null;
 }
@@ -108,13 +124,14 @@ export async function refreshBackground() {
     const target = resumeTarget(pane, list);
     if (!canProbe(target) || target.existing) continue;
     const live = await running(target);
-    if (current(target)?.pid === target.pid) publishShell(target, live);
+    if (current(target)) publishShell(target, live);
   }
 }
 
 export function checkShell(view, cx, pane, list) {
   const target = cx && !checking() && pane?.program?.shell && resumeTarget(pane, list);
-  const key = canProbe(target) ? JSON.stringify([target.terminal, target.pid, target.session]) : null;
+  const key = canProbe(target) && !target.existing
+    ? JSON.stringify([target.key, target.terminal, target.pid, target.created, target.cwd]) : null;
   if (view.shellCheck?.key !== key && view.shellCheck) stopShellCheck(view);
   if (!key) return pane;
   if (!view.shellCheck) {
@@ -125,7 +142,7 @@ export function checkShell(view, cx, pane, list) {
       ctx.spawn(async (asyncCx) => {
         const live = await running(target);
         check.busy = false;
-        if (view.shellCheck !== check) return;
+        if (view.shellCheck !== check || !current(target)) return;
         publishShell(target, live);
         if (check.live === live) return;
         check.live = live;
@@ -137,7 +154,7 @@ export function checkShell(view, cx, pane, list) {
     refresh(cx);
   }
   if (!view.shellCheck.live) return { ...pane, checkingResume: view.shellCheck.live !== false };
-  return resumed(pane);
+  return resumed(pane, target.harness);
 }
 
 function current(target) {
@@ -146,14 +163,14 @@ function current(target) {
   if (focus?.pane === target.pane && focus.shown && focus.shown !== target.terminal) return null;
   const next = resumeTarget(source, terminals());
   return next?.terminal === target.terminal &&
-    next.session === target.session &&
-    next.cwd === target.cwd && next.harness === target.harness
+    next.key === target.key && next.pid === target.pid && next.created === target.created &&
+    next.cwd === target.cwd && next.existing === target.existing
     ? next
     : null;
 }
 
 export async function resumeInPane(target, cx) {
-  if (isLaunching(target.terminal)) return;
+  if (isLaunching(target)) return;
   const next = current(target);
   if (!next) {
     notify({ title: "The terminal has changed", level: "warning" });
@@ -165,13 +182,13 @@ export async function resumeInPane(target, cx) {
     else run("terminal.show", { pane: next.pane, terminal: next.existing });
     return;
   }
-  launching.set(next.terminal, Date.now());
+  const started = Date.now();
+  launching.set(next.key, started);
   cx.notify();
   try {
     if (canProbe(next)) {
       const live = await running(next);
-      const fresh = current(next);
-      if (live !== false || !fresh || fresh.existing || fresh.pid !== next.pid) {
+      if (live !== false || !current(next)) {
         notify({ title: live ? "Already running in this pane" : "Couldn’t verify the session. Try again.", level: "warning" });
         return;
       }
@@ -182,11 +199,11 @@ export async function resumeInPane(target, cx) {
     if (!address || address === next.terminal) throw new Error("Missing child");
     for (let attempt = 0; attempt < 20; attempt++) {
       const child = terminals().find((item) => item.address === address);
-      if (child?.state === "live" && child.labels?.["ork.session"] === next.session) break;
+      if (child?.parent === next.terminal && matches(child, next.machine, next.session, next.harness)) break;
       if (attempt === 19 || child?.state === "finished") throw new Error("Session unavailable");
       await cx.sleep(100);
     }
-    if (current(next)) run("terminal.show", { pane: next.pane, terminal: address });
+    if (current({ ...next, existing: address })) run("terminal.show", { pane: next.pane, terminal: address });
     else {
       notify({
         title: "Session opened",
@@ -200,13 +217,13 @@ export async function resumeInPane(target, cx) {
       level: "error",
     });
   } finally {
-    launching.delete(next.terminal);
+    if (launching.get(next.key) === started) launching.delete(next.key);
     cx.notify();
   }
 }
 
 export function resumeButton(target, t) {
-  const isBusy = isLaunching(target.terminal);
+  const isBusy = isLaunching(target);
   const label = isBusy ? "Resuming…" : (target.existing ? "Show " : "Resume ") + target.name;
   return Button.new("resume-" + target.pane)
     .tab_stop(true)

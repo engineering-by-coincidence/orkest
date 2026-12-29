@@ -12,6 +12,7 @@ mod life;
 mod name;
 mod note;
 mod place;
+mod resume;
 mod route;
 
 use std::collections::BTreeMap;
@@ -134,6 +135,8 @@ pub struct Sighting<'a> {
     pub is_done: bool,
     /// True when the harness has just cleared an earlier session for this one.
     pub is_clear: bool,
+    /// True when the harness explicitly reopened this conversation.
+    pub is_resume: bool,
     pub process: u32,
     /// A file that its harness may keep locked while it is open.
     pub lock: Option<PathBuf>,
@@ -172,12 +175,12 @@ impl Sessions {
     /// unread-mail notices are stored.
     pub fn record_with(
         &self,
-        seen: Sighting<'_>,
+        mut seen: Sighting<'_>,
         now: u64,
         mut can_forget: impl FnMut(&Session, Option<u64>) -> bool,
     ) -> io::Result<Recorded> {
         let path = self.path(seen.harness, seen.id);
-        // What a session left behind that was killed says nothing about the one that resumes it.
+        // A resumed session never inherits a dead one's activity.
         let before = read(&path).filter(|before| is_open(&path, before, now));
         let mut dropped_clear = false;
         let predecessor = if before.is_none() && (seen.is_clear || seen.harness == "kiro") {
@@ -202,15 +205,15 @@ impl Sessions {
         let started = before.as_ref().and_then(|before| before.started);
         let has_started = started.is_none() && seen.state == State::Working;
         let (agents, asking) = agents::retained(before.as_ref(), &seen);
+        let (model, effort) = resume::settings(&mut seen, prior, &path, now);
         let session = Session {
             name,
             harness: seen.harness.to_owned(),
             id: seen.id.to_owned(),
             home: seen.home,
             account: seen.account,
-            // Not every event has these, and a cleared session runs in the same process.
-            model: seen.model.or_else(|| prior.and_then(|it| it.model.clone())),
-            effort: resolve_effort(seen.effort, prior),
+            model,
+            effort,
             directory: seen.directory,
             worktree: place.worktree,
             project: place.project,
@@ -410,14 +413,6 @@ impl Sessions {
 /// for that.
 pub fn key(harness: &str, id: &str) -> String {
     format!("{harness}-{:016x}", name::hash(id))
-}
-
-fn resolve_effort(effort: Effort<'_>, prior: Option<&Session>) -> Option<String> {
-    match effort {
-        Effort::Unchanged => prior.and_then(|it| it.effort.clone()),
-        Effort::Default => None,
-        Effort::Named(effort) => Some(effort.to_owned()),
-    }
 }
 
 fn active_turn_marker(state: State, marker: Option<TurnMarker>) -> Option<TurnMarker> {
