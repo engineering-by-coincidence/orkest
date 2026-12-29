@@ -22,20 +22,10 @@ export function resumeArgs(harness, session) {
     return ["opencode", "--session", session];
   }
   if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(session)) return null;
-  switch (key) {
-    case "codex": {
-      return ["codex", "--no-daemon", "resume", session];
-    }
-    case "claude-code": {
-      return [...buildLaunchArgv(key), "--resume", session];
-    }
-    case "antigravity": {
-      return ["agy", "--conversation", session];
-    }
-    default: {
-      return null;
-    }
-  }
+  if (key === "codex") return ["codex", "--no-daemon", "resume", session];
+  if (key === "claude-code") return [...buildLaunchArgv(key), "--resume", session];
+  if (key === "antigravity") return ["agy", "--conversation", session];
+  return null;
 }
 
 export function resumeTarget(pane, list) {
@@ -72,20 +62,10 @@ export function resumeTarget(pane, list) {
     task: labels["ork.focus"],
     existing: existing?.address,
     args: [
-      "run",
-      "--json",
-      "--bg",
-      "--rm",
-      "--no-notify",
+      "run", "--json", "--bg", "--rm", "--no-notify",
       ...(machine ? ["--on", machine] : []),
-      "--parent",
-      parent,
-      "--cwd",
-      cwd,
-      "--label",
-      "ork.session=" + session,
-      "--",
-      ...args,
+      "--parent", parent, "--cwd", cwd,
+      "--label", "ork.session=" + session, "--", ...args,
     ],
   };
 }
@@ -116,6 +96,20 @@ async function running(target) {
 export function stopShellCheck(view) {
   view.shellCheck?.timer.cancel();
   view.shellCheck = null;
+}
+
+// The app only mounts pane headers in the active tab. Check the rest on the roster's clock.
+export async function refreshBackground() {
+  if (checking() || !window()?.visible) return;
+  const active = focused()?.tab;
+  const list = terminals();
+  for (const pane of panes()) {
+    if (pane.tab === active || !pane.program?.shell) continue;
+    const target = resumeTarget(pane, list);
+    if (!canProbe(target) || target.existing) continue;
+    const live = await running(target);
+    if (current(target)?.pid === target.pid) publishShell(target, live);
+  }
 }
 
 export function checkShell(view, cx, pane, list) {

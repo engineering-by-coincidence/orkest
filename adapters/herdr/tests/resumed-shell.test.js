@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { collectElementTexts, createMockCx, getHerdrCalls, resetHerdrStubs } from "./helpers/herdr-stubs.js";
 
-const { resumeInPane, resumeTarget } = await import("../shared/resume.js");
+const { refreshBackground, resumeInPane, resumeTarget } = await import("../shared/resume.js");
 const { confirmedPanes, visibleAgents } = await import("../shared/restored.js");
 const session = "12345678-1234-4abc-bdef-012345678901";
 const labels = { "ork.session": session, "ork.harness": "codex", "ork.name": "mars-demo" };
@@ -54,4 +54,11 @@ test("both headers recognize a live resume inside Bash and retire it when it exi
     assert.equal(visibleAgents().length, 0);
     view.close();
   }
+});
+
+test("the Winamp roster discovers a restored shell before its tab is opened", async () => {
+  const exec = async () => ({ code: 0, stdout: "1" });
+  resetHerdrStubs({ panes: [{ ...pane, tab: "hidden" }], terminals: [term], isChecking: false, exec });
+  await refreshBackground();
+  assert.equal(visibleAgents()[0].address, term.address);
 });
