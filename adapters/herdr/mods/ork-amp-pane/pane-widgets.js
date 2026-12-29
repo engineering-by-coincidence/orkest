@@ -7,6 +7,7 @@ import { hasUsageDock } from "./shared/block-visibility.js";
 import { layout, run, settings, shared } from "herdr";
 
 import { toggleWindowShade } from "./sampler.js";
+import { effortIcon } from "./shared/effort.js";
 import { ampMonoFont } from "./shared/amp-palette.js";
 import { isAgentPane, paneContext, resolvePaneStatus } from "./shared/pane-model.js";
 import { vfdCutout, vfdDotDivider, vfdFuelMatrix } from "./vfd.js";
@@ -157,23 +158,15 @@ export function renderUsageBay(
   });
 }
 
-export function renderEffortBadge(level, label, p, monoFont, t) {
-  if (!level) {
-    let fallback = div().text_size(11).font_semibold().text_color(t.muted)
-      .child(label.toUpperCase());
-    if (monoFont) fallback = fallback.font_family(monoFont);
-    return fallback;
-  }
+export function renderEffortBadge(level, label, p, monoFont, t, compact = false) {
   const ink = p.effortTiers?.[level - 1] || t.muted;
-  const bars = h_flex().items_end().gap(1.5).h(10).children(
-      [4, 6, 8, 10].map((height, index) =>
-        div().w(1.5).h(height).rounded(0.5).bg(index < level ? ink : `${ink}30`),
-      ),
-    );
-  let textEl = div().text_size(11).font_semibold().text_color(ink).child(label.toUpperCase());
-  if (monoFont) textEl = textEl.font_family(monoFont);
+  const icon = effortIcon(level, label, ink);
+  let text = div().text_size(11).font_semibold().text_color(ink).child(label.toUpperCase());
+  if (monoFont) text = text.font_family(monoFont);
   return h_flex().flex_none().items_center().h(18).gap(4).tooltip(`Effort: ${label}`)
-    .child(bars).child(textEl);
+    .accessibility_label(`Effort: ${label}`)
+    .when(Boolean(icon), (el) => el.child(icon))
+    .when(!compact || !icon, (el) => el.child(text));
 }
 
 export function appendZoomPill(container, paneId, paneInfo, allPanes, t) {

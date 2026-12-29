@@ -122,8 +122,8 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
                     ),
                   ),
               ),
-            ).when(available >= 390 && Boolean(effort), (el) =>
-              el.child(renderEffortBadge(identity.effortLevel, effort, p, monoFont, t)),
+            ).when(available >= 300 && Boolean(effort), (el) =>
+              el.child(renderEffortBadge(identity.effortLevel, effort, p, monoFont, t, available < 390)),
             ),
         ).when(showGrooves, (el) => el.child(faceplateGrooves(paneId, paneInfo.focused, p)))
         .when(!showGrooves, (el) => el.child(div().flex_1()))

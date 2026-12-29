@@ -71,7 +71,7 @@ describe("identity and direct harness launch arguments", () => {
     assert.equal(parsed.isMartian, true);
     assert.equal(parsed.modelShort, "opus-4-6");
     assert.equal(parsed.effortLabel, "high");
-    assert.equal(parsed.effortLevel, 3);
+    assert.equal(parsed.effortLevel, 4);
     assert.match(martianColorKey("phobos-a1"), /^ansi[1-6]$/u);
 
     const claudeIcon = harnessIconSpec("claude-code", { icon: "icons/claude.svg", tint: true });
