@@ -35,7 +35,7 @@ jobs:
           rustup target add aarch64-apple-darwin
           cargo build --release --locked --package ork --target aarch64-apple-darwin
           lipo -create target/release/ork target/aarch64-apple-darwin/release/ork -output target/universal
-          lipo -verify_arch arm64 x86_64 target/universal
+          lipo target/universal -verify_arch arm64 x86_64
           codesign --force --sign - target/universal
           codesign --verify --strict --all-architectures target/universal
           mv target/universal target/release/ork
@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          lipo -verify_arch arm64 target/release/ork
+          lipo -archs target/release/ork | grep -w arm64
           mkdir "$PACKAGE"
           git archive HEAD LICENSE README.md docs adapters/herdr adapters/macos adapters/plasma \
             ':(exclude)adapters/*/tests/*' | tar -xf - -C "$PACKAGE"
