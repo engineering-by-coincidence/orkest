@@ -335,6 +335,10 @@ fn resume(
 }
 
 fn launcher(worker: Worker, environment: &Environment) -> Result<Launcher, Error> {
+    // With --after the worker is known only once its saved order has been read.
+    if worker == Worker::OpenCode && environment.opencode_disabled() {
+        return Err(Error::OpenCodeDisabled);
+    }
     let launcher = environment.launcher(worker);
     launcher.ok_or_else(|| Error::NoWorker(vec![worker.program()]))
 }

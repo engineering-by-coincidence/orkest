@@ -37,9 +37,16 @@ pub(super) struct Postman<'a> {
 impl Postman<'_> {
     pub(super) fn deliver(
         &self,
-        recipients: Vec<Session>,
+        mut recipients: Vec<Session>,
         letter: Letter<'_>,
     ) -> Result<Report, Error> {
+        // A window can predate the opt-out. Resolve names first so an ambiguous name stays so.
+        if self.environment.opencode_disabled() {
+            recipients.retain(|session| session.harness != Harness::OpenCode.name());
+            if recipients.is_empty() {
+                return Err(Error::OpenCodeDisabled);
+            }
+        }
         let mut sent = Vec::new();
         for recipient in recipients {
             let mailbox = recipient.key();
@@ -243,6 +250,9 @@ pub(super) fn tell(
     environment: &Environment,
 ) -> Result<(), WakeError> {
     let harness = Harness::from_name(&session.harness).ok_or(WakeError::NoHarness)?;
+    if harness == Harness::OpenCode && environment.opencode_disabled() {
+        return Err(WakeError::NoHarness);
+    }
     let program = match harness {
         Harness::ClaudeCode | Harness::OpenCode | Harness::Kiro => None,
         Harness::Codex | Harness::Antigravity => environment.find(harness.worker().program()),

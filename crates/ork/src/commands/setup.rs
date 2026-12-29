@@ -1,5 +1,7 @@
 //! ork setup: install, check or remove what every harness on this machine needs to work with ork.
 
+mod runtime;
+
 use std::fmt;
 use std::path::PathBuf;
 
@@ -15,6 +17,8 @@ use crate::table::Table;
 #[derive(Serialize)]
 pub(crate) struct Report {
     parts: Vec<Row>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stale_servers: Vec<runtime::Server>,
     /// False when something went wrong, or when a check found a part that does not work.
     #[serde(skip)]
     pub(crate) is_good: bool,
@@ -54,6 +58,7 @@ pub(crate) fn run(task: Task, environment: &Environment) -> Result<Report, Error
         ork: &program,
         variables: &[ork_home::VARIABLE, ork_delegation::VARIABLE],
         codex: codex.as_deref(),
+        opencode_disabled: environment.opencode_disabled(),
     };
     let parts: Vec<_> = installations
         .iter()
@@ -66,11 +71,21 @@ pub(crate) fn run(task: Task, environment: &Environment) -> Result<Report, Error
         })
         .collect();
     let is_good = parts.iter().all(|row| match task {
+        _ if row.state == Some(State::Disabled) => true,
         Task::Check => row.state == Some(State::Installed) && row.problem.is_none(),
         Task::Install => row.state == Some(State::Installed),
         Task::Remove => row.state == Some(State::Missing) && row.problem.is_none(),
     });
-    Ok(Report { parts, is_good })
+    let stale_servers = if task == Task::Check {
+        runtime::stale(environment, &program).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Ok(Report {
+        parts,
+        stale_servers,
+        is_good,
+    })
 }
 
 fn handle(task: Task, installation: &Installation, part: Part, programs: Programs<'_>) -> Row {
@@ -111,6 +126,7 @@ impl fmt::Display for Report {
         let rows = self.parts.iter().map(|row| {
             let state = match (row.state, row.changed) {
                 (Some(State::Installed), _) => "installed",
+                (Some(State::Disabled), _) => "disabled",
                 (Some(State::Outdated), _) => "out of date",
                 (Some(State::Missing), true) => "removed",
                 (Some(State::Missing), false) => "not installed",
@@ -124,6 +140,16 @@ impl fmt::Display for Report {
                 state.to_owned() + &problem.unwrap_or_default(),
             ]
         });
-        Table(rows.collect()).fmt(formatter)
+        Table(rows.collect()).fmt(formatter)?;
+        if !self.stale_servers.is_empty() {
+            write!(
+                formatter,
+                "\nThese MCP servers still run an older copy of ork. Reconnect them when idle."
+            )?;
+            for server in &self.stale_servers {
+                write!(formatter, "\n  {} (PID {})", server.harness, server.pid)?;
+            }
+        }
+        Ok(())
     }
 }

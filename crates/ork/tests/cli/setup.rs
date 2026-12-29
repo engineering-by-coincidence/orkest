@@ -1,5 +1,6 @@
 //! ork setup, with homes as the harnesses leave them.
 
+mod runtime;
 mod servers;
 mod trust;
 
@@ -346,8 +347,10 @@ fn a_check_changes_nothing_and_fails_until_every_part_is_there() {
 
     assert_eq!(machine.setup(&[]).code, Some(0));
     assert_eq!(machine.setup(&["--check"]).code, Some(0));
-    let older = machine.read(".claude/settings.json").replace("10", "5");
-    machine.write(".claude/settings.json", &older);
+    // The generated path can contain the digits of the timeout too.
+    let mut older = machine.json(".claude/settings.json");
+    older["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] = json!(5);
+    machine.write(".claude/settings.json", &older.to_string());
     let check = machine.setup(&["--check"]);
     assert_eq!(check.code, Some(1), "{}", check.stderr);
     let outdated = check.stdout.matches("out of date").count();

@@ -1,21 +1,20 @@
 # OpenCode
 
-What `ork` relies on in `opencode`, the command line of OpenCode. Each statement was seen in a run
-of the real CLI, version 2.6.7 on macOS, unless it says otherwise. Tests ran with
-`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` set to fresh directories,
-a separate port via `opencode service set port`, interactive sessions in a private `tmux -L`
-server, a local OpenAI-compatible stand-in provider in `opencode.json`, and a check against
-`opencode/mimo-v2.6-flash-free`. Test again before relying on something not listed.
+Observations from OpenCode 2.6.7 on macOS, with fresh XDG config, data, state and cache directories,
+a separate service port, private `tmux -L` sessions, a local OpenAI-compatible provider and a check
+against `opencode/mimo-v2.6-flash-free`.
+
+To opt out for every provider, create `disable-opencode` in the home shown by `ork paths` (normally
+`~/.cache/ork`). Move any existing `plugins/ork` folder outside the plugin directory and reload
+OpenCode. Setup and checks skip it. `ork setup --remove` still removes managed files in **all**
+harnesses. Delete the marker and run `ork setup` to opt back in.
 
 ## Where plugins are
 
-OpenCode 2.6.7 has no external hook command file. It loads in-process JavaScript or TypeScript
-server plugins (documented at `https://opencode.ai/docs/plugins`). Any `.js` or `.ts` file,
-symlink, or package directory in `$XDG_CONFIG_HOME/opencode/plugins/` (by default
-`~/.config/opencode/plugins/`, or `plugin/`, or under `$OPENCODE_CONFIG_DIR`) is loaded for every
-session of the user, in any directory (Git or not) and for every agent (`build`, `plan` and
-sub-agents), without editing `opencode.json` or `opencode.jsonc` and without installing
-`@opencode/plugin`.
+OpenCode loads [plugins](https://opencode.ai/docs/plugins) in process. Every agent and session loads
+`.js` and `.ts` files, symlinks and packages from `$XDG_CONFIG_HOME/opencode/plugins/` (normally
+`~/.config/opencode/plugins/`), `plugin/` or under `$OPENCODE_CONFIG_DIR`. No settings edits or
+`@opencode/plugin` installation are needed.
 
 A version 2 plugin exports `{ id, setup(ctx) }`. A version 1 function export (`event`,
 `chat.message`, `tool.execute.before`, `shell.env`) fails with `PluginModule.LoadError: Plugin must
@@ -156,6 +155,8 @@ OpenCode runs `shell` commands without a sandbox, via `opencode-pty` under
 locked a file in `~/.cache` (with `stat` on `~/.cache/ork`, lock enforced across processes), ran
 `ps` and `kill(ppid, 0)`, and reached loopback TCP. It gets `OPENCODE=1`, `AI_AGENT=opencode`,
 `AGENT=1`, `OPENCODE_TERMINAL=1` and `OPENCODE_SESSION_ID=<sessionID>` (the child id in sub-agents).
+With the marker, ork refuses hooks, workers and callers identified by OpenCode variables or, on Linux,
+ancestor names. A shared OS account still allows direct file access.
 
 ## Tools of an MCP server
 
@@ -194,7 +195,5 @@ secrets). Unless `OPENCODE_DISABLE_CLAUDE_CODE=1` is set, OpenCode also reads `~
 - **The refusal** is `throw new Error(reason)` in `tool.execute.before` for `tool === "shell"`,
   which covers Code Mode as well.
 - **What the agent is told** goes into the conversation with `ctx.session.synthetic`.
-- **Waking** is a `synthetic` message from the plugin in the window, so it needs no password and
-  never starts a turn that nobody sees.
-- **A hook has no timeout,** so the plugin gives every call of `ork` one of its own and catches what
-  fails. Otherwise a slow or broken `ork` would stop the agent.
+- **Waking** uses a `synthetic` message from the window plugin and needs no password.
+- **Timeouts** come from the plugin, which catches failures so a slow hook cannot stall the agent.

@@ -1,5 +1,6 @@
 //! `OpenCode` sessions, with a window process and a shared server process.
 
+mod disabled;
 mod setup;
 
 use std::fs;
