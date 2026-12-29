@@ -407,3 +407,22 @@ fn models_pass_on_text_json_and_remote_exit_codes() {
     assert_eq!(partial.code, Some(1));
     assert_eq!(partial.stdout, "opencode  opencode/free\n");
 }
+
+#[test]
+fn a_named_machine_can_supply_a_handoff_but_cannot_be_paused_remotely() {
+    let pair = Pair::new();
+    pair.allow_hosts(&["builder"]);
+    let local = |flag: &str| {
+        pair.sandbox
+            .ork(&["--on", "builder", "gate", flag, "--json"])
+    };
+    assert_ne!(local("--pause").code, Some(0));
+    assert!(!pair.ssh_was_called());
+    assert_eq!(pair.remote_ork(&["gate", "--pause"]).code, Some(0));
+    let run = local("--handoff");
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let report: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(report["paused"], true);
+    assert!(pair.ssh_was_called());
+    assert!(!pair.sandbox.ork_home().exists());
+}

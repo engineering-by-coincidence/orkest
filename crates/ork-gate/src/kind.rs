@@ -372,3 +372,18 @@ pub(crate) fn after_options<'words>(
 
 #[cfg(test)]
 mod tests;
+
+/// Allow a session to check its state and save a note without starting further work.
+pub fn during_pause(line: &str, gate: &str) -> bool {
+    let commands = shell::commands(line);
+    let [command] = commands.as_slice() else {
+        return false;
+    };
+    match command.words.as_slice() {
+        [tool, status] if status == "status" => {
+            matches!(program(tool), "git") || program(tool) == gate
+        }
+        [tool, verb, flag, _] => program(tool) == gate && verb == "gate" && flag == "--checkpoint",
+        _ => false,
+    }
+}

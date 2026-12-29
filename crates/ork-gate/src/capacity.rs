@@ -22,10 +22,18 @@ impl Sample {
         if processors < 4 {
             return Err("fewer than 4 processors");
         }
-        Self::measure(processors).ok_or("capacity unknown")
+        Self::measure(processors, Duration::from_millis(150)).ok_or("capacity unknown")
     }
 
-    fn measure(processors: usize) -> Option<Self> {
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn one_second() -> Option<Self> {
+        Self::measure(
+            thread::available_parallelism().ok()?.get(),
+            Duration::from_secs(1),
+        )
+    }
+
+    fn measure(processors: usize, interval: Duration) -> Option<Self> {
         let (first, count) = ticks(&fs::read_to_string("/proc/stat").ok()?)?;
         // /proc/stat covers the whole host, even in a cpuset or under a CPU quota.
         if count != processors {
@@ -33,7 +41,7 @@ impl Sample {
         }
         let memory = fs::read_to_string("/proc/meminfo").ok()?;
         let available_mib = memory_limit(memory_mib(&memory, "MemAvailable:")?)?;
-        thread::sleep(Duration::from_millis(150));
+        thread::sleep(interval);
         let (last, _) = ticks(&fs::read_to_string("/proc/stat").ok()?)?;
         Some(Self {
             processors,

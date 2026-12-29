@@ -81,3 +81,57 @@ pub(super) fn prepare_gate(environment: &Environment) {
         let _ = Gate::new(home.root()).prepare();
     }
 }
+
+pub(super) fn event(
+    harness: Harness,
+    environment: &Environment,
+) -> Result<ork_harness::Event, Error> {
+    let places = environment.places();
+    let harness_home = places
+        .other(harness)
+        .map(Path::to_path_buf)
+        .or_else(|| places.home(harness));
+    let context = ork_harness::EventContext {
+        session_id: environment.caller_id(harness),
+        home: harness_home.as_deref(),
+    };
+    harness
+        .event(std::io::stdin().lock(), context)
+        .map_err(Error::Event)
+}
+
+pub(super) fn quiet_notice(environment: &Environment, subagent: bool) -> Option<String> {
+    let gate = Gate::new(home(environment).ok()?.root());
+    Some(match gate.quiet().ok()?? {
+        ork_gate::Quiet::Urgent => {
+            "Urgent benchmark. Yield now and end this turn. Wait for the user to resume work."
+                .to_owned()
+        }
+        ork_gate::Quiet::Paused { .. } if subagent || environment.is_worker => {
+            "Paused for reboot. Return progress and next steps to your parent now and stop."
+                .to_owned()
+        }
+        ork_gate::Quiet::Paused { .. } => format!(
+            "Paused for reboot. Stop new work. Save one short, non-secret resume point with `{} gate --checkpoint 'progress and next step'` then end this turn. If already saved, just stop.",
+            environment.program
+        ),
+    })
+}
+
+pub(super) fn yield_command(
+    command: &ork_harness::Command,
+    environment: &Environment,
+) -> Option<String> {
+    let subagent = command
+        .session
+        .as_ref()
+        .is_some_and(|event| event.agent != event.id);
+    let message = quiet_notice(environment, subagent)?;
+    if !subagent
+        && !environment.is_worker
+        && ork_gate::during_pause(&command.line, &environment.program)
+    {
+        return None;
+    }
+    Some(message)
+}

@@ -1,5 +1,6 @@
 //! ork gate.
 
+mod quiet;
 mod scheduling;
 mod stats;
 

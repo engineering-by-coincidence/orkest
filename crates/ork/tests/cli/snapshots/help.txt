@@ -68,12 +68,18 @@ Arguments:
   [COMMAND]...  The command and its arguments
 
 Options:
-      --json       Print the report as JSON, if the command has one
-      --stats      Compare waits, failures and concurrent runtime over the last 90 days
-      --exclusive  Run alone, for example when measuring performance or using shared services
-      --on <HOST>  Do it on another machine, over SSH. The user names the hosts that can be reached
-  -h, --help       Print help
-  -V, --version    Print version
+      --json                    Print the report as JSON, if the command has one
+      --stats                   Compare waits, failures and concurrent runtime over the last 90 days
+      --on <HOST>               Do it on another machine, over SSH. The user names the hosts that can be reached
+      --pause                   Ask sessions to save their next step and hold new work until --resume
+      --resume                  Allow new work again and keep the last handoff
+      --handoff                 Show the latest resume points, including sessions still waiting to check in
+      --checkpoint <NEXT_STEP>  Save this session's resume point during a pause
+      --exclusive               Run alone, for example when using shared services
+      --benchmark               Wait up to 30s for exclusive access and a quiet host. Exit 75 if deferred
+      --urgent                  Ask agents to yield the next turn for this benchmark. Still check host load
+  -h, --help                    Print help
+  -V, --version                 Print version
 
 $ ork hook --help
 Answer a harness hook. Harnesses call this; people do not

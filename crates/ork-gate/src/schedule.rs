@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 
 use crate::history::{Measurement, Ticket};
 use crate::policy::{Policy, conflict};
-use crate::{Gate, Holder, Sample, Turn, read, sign, taken};
+use crate::{Gate, Holder, Plan, Sample, Turn, read, sign, taken};
 
 struct Request<'a> {
     holder: &'a Holder,
-    policy: Policy,
+    plan: Plan,
     worktree: fn(&Path) -> PathBuf,
     sample: fn() -> Result<Sample, &'static str>,
 }
@@ -22,7 +22,7 @@ impl Gate {
     pub fn enter(
         &self,
         holder: &Holder,
-        policy: Policy,
+        plan: impl Into<Plan>,
         worktree: fn(&Path) -> PathBuf,
         sample: fn() -> Result<Sample, &'static str>,
         waiting: impl FnOnce(Option<Holder>),
@@ -30,7 +30,7 @@ impl Gate {
         self.admit(
             &Request {
                 holder,
-                policy,
+                plan: plan.into(),
                 worktree,
                 sample,
             },
@@ -46,7 +46,7 @@ impl Gate {
         let start = Instant::now();
         let mut measurement = Measurement {
             gate: self.clone(),
-            policy: request.policy,
+            policy: request.plan.policy(),
             wait: Duration::ZERO,
             joined: false,
             reason: None,
@@ -65,21 +65,18 @@ impl Gate {
         };
         let mut lock = self.open("lock")?;
         while !try_take(&lock)? {
+            request.plan.waiting(self, start)?;
             let primary = read(&mut lock);
             let reason = match self.join(request, primary.as_ref(), &mut measurement) {
                 Ok(check) => {
+                    request.plan.check(self)?;
                     measurement.joined = true;
                     return Ok(measurement.turn(start, check, None));
                 }
                 Err(reason) => reason,
             };
             measurement.reason = Some(queue(reason, primary));
-            if matches!(reason, "check slot busy" | "CPU busy" | "low memory") {
-                thread::sleep(Duration::from_secs(1));
-            } else {
-                lock.lock()?;
-                break;
-            }
+            thread::sleep(Duration::from_millis(200));
         }
         // A read-only sandbox can still use the original lock if no second file exists.
         let _ = lock.set_len(0);
@@ -87,7 +84,7 @@ impl Gate {
             Ok(mut file) => {
                 if !try_take(&file)? {
                     measurement.reason = Some(queue("finishing check", read(&mut file)));
-                    file.lock()?;
+                    self.drain(&file, request.plan, start)?;
                 }
                 Some(file)
             }
@@ -96,7 +93,7 @@ impl Gate {
         };
         let sharing = if sign(&mut lock, request.holder).is_ok()
             && check.is_some()
-            && request.policy != Policy::Exclusive
+            && request.plan.policy() != Policy::Exclusive
         {
             self.open("sharing")
                 .ok()
@@ -104,7 +101,18 @@ impl Gate {
         } else {
             None
         };
+        // The holder is now visible. Sampling must not count it twice in the queue.
+        drop(ticket);
+        request.plan.settle(self, start)?;
         Ok(measurement.turn(start, lock, sharing))
+    }
+
+    fn drain(&self, file: &File, plan: Plan, start: Instant) -> io::Result<()> {
+        while !try_take(file)? {
+            plan.waiting(self, start)?;
+            thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
     }
 
     fn join(
@@ -113,7 +121,7 @@ impl Gate {
         primary: Option<&Holder>,
         measurement: &mut Measurement,
     ) -> Result<File, &'static str> {
-        match request.policy {
+        match request.plan.policy() {
             Policy::Exclusive => return Err("exclusive command"),
             Policy::Primary => return Err("primary slot busy"),
             Policy::Focused => {}

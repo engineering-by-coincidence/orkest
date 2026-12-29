@@ -179,6 +179,10 @@ fn order<'a>(
     order.flag("--json", cli.json);
     match &cli.command {
         Command::Status => order.add("status"),
+        Command::Gate(options) if options.handoff => {
+            order.add("gate");
+            order.add("--handoff");
+        }
         Command::Quota {
             refresh, cached, ..
         } => {

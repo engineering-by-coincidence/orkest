@@ -283,6 +283,9 @@ fn assert_ork2_guide(harness: &str, text: &str) {
     for part in [
         "`ork2 gate -- <command>`",
         "`--exclusive`",
+        "`--benchmark`",
+        "deferred (75)",
+        ".worktrees/",
         "`ork2 run`",
         "`ork2 consult`",
         "`ork2 models`",

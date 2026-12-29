@@ -235,7 +235,8 @@ fn cargo(arguments: &[String]) -> Kind {
             let tests_all = task == Some("test") && is_whole && names.next().is_none();
             (task.is_some_and(is_check_goal), tests_all)
         }
-        "bench" | "c" | "check" | "clippy" | "fmt" => (true, false),
+        "bench" => (true, true),
+        "c" | "check" | "clippy" | "fmt" => (true, false),
         _ => (false, false),
     };
     judge(own, is_check && !is_endless(for_tests), is_whole)
@@ -293,7 +294,8 @@ fn javascript(name: &str, args: &[String]) -> Option<Kind> {
         "vitest" => match after_options(args, TEST_VALUES) {
             [s, ..] if matches!(s.as_str(), "dev" | "init" | "watch") => (false, false),
             [s, ..] if s == "list" => (true, false),
-            [s, rest @ ..] if matches!(s.as_str(), "bench" | "related" | "run" | "typecheck") => {
+            [s, ..] if s == "bench" => (true, true),
+            [s, rest @ ..] if matches!(s.as_str(), "related" | "run" | "typecheck") => {
                 (true, tests(rest))
             }
             _ => (true, tests(args)),

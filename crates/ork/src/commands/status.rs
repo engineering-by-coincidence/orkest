@@ -3,7 +3,7 @@
 use std::fmt;
 
 use ork_delegation::{Kind, Record, Runs};
-use ork_gate::{Gate, Inside};
+use ork_gate::{Gate, Inside, Quiet};
 use ork_home::Home;
 use ork_sessions::{Session, Sessions};
 use serde::Serialize;
@@ -87,6 +87,25 @@ impl fmt::Display for Status {
         }
         if let Some(holder) = &self.gate.companion {
             writeln!(formatter, "gate check: {holder}")?;
+        }
+        if self.gate.sampling
+            && let Some(holder) = &self.gate.holder
+        {
+            return write!(formatter, "gate: checking host load for {holder}");
+        }
+        if let Some(quiet) = &self.gate.quiet {
+            write!(formatter, "gate: {}", quiet.reason())?;
+            if let Quiet::Paused { pending, .. } = quiet {
+                write!(
+                    formatter,
+                    " ({} pending, see ork gate --handoff)",
+                    pending.len()
+                )?;
+            }
+            if let Some(holder) = &self.gate.holder {
+                write!(formatter, ", still running {holder}")?;
+            }
+            return Ok(());
         }
         match (self.gate.is_taken, &self.gate.holder) {
             (false, _) => write!(formatter, "gate: free"),

@@ -1,11 +1,13 @@
 //! ork gate: schedule a build, test or check.
 
+mod handoff;
+
 use std::ffi::OsString;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitCode, ExitStatus};
 use std::time::{Duration, Instant};
 
-use ork_gate::{Gate, Holder, Kind, Log, Turn};
+use ork_gate::{Gate, Holder, Kind, Log, Plan, Policy, Turn};
 
 use crate::cli::GateOptions;
 use crate::commands::home;
@@ -16,18 +18,28 @@ use crate::output;
 /// A shorter wait is not worth a line.
 const NOTABLE_WAIT: Duration = Duration::from_secs(1);
 
+pub(super) fn note_prompt(home: &ork_home::Home, session: &ork_sessions::Session) {
+    let gate = Gate::new(home.root());
+    if matches!(gate.quiet(), Ok(Some(ork_gate::Quiet::Paused { .. }))) {
+        let _ = gate.observe(handoff::point(session));
+    }
+}
+
 pub(crate) fn run(
     options: &GateOptions,
     format: output::Format,
     environment: &Environment,
 ) -> Result<ExitCode, Error> {
+    let gate = Gate::new(home(environment)?.root());
     if options.stats {
-        let gate = Gate::new(home(environment)?.root());
         let stats = gate
             .stats(crate::environment::now().as_secs())
             .map_err(Error::Look)?;
         output::emit(&stats, format)?;
         return Ok(ExitCode::SUCCESS);
+    }
+    if options.command.is_empty() {
+        return handoff::run(&gate, options, format, environment);
     }
     let command = &options.command;
     let words: Vec<_> = command
@@ -41,18 +53,45 @@ pub(crate) fn run(
             task: ork_gate::unexpected_task(&words),
         });
     }
-    let gate = Gate::new(home(environment)?.root());
+    let plan = plan(options, &words, environment);
     if let Some(holder) = holder(&gate, environment) {
-        // Waiting for itself would never end.
+        // An existing job may still need a nested check to finish draining.
+        if !matches!(plan, Plan::Normal(_)) {
+            return Ok(deferred("request the benchmark on the outermost command"));
+        }
         return execute(command, holder, None, None);
     }
-    let policy = if options.exclusive || environment.shared_resource.is_some() {
-        ork_gate::Policy::Exclusive
+    if let Err(error) = plan.check(&gate) {
+        return Ok(deferred(error));
+    }
+    let _priority = if plan == Plan::Urgent {
+        let Ok(priority) = gate.urgent() else {
+            return Ok(deferred("cannot reserve the next turn for this benchmark"));
+        };
+        Some(priority)
     } else {
-        ork_gate::Policy::for_command(&words)
+        None
     };
-    let turn = enter(&gate, &words, policy, environment);
+    if !matches!(plan, Plan::Normal(_)) {
+        output::note("gate: waiting up to 30s for exclusive access and 3 quiet seconds");
+    }
+    let turn = match enter(&gate, &words, plan, environment) {
+        Ok(turn) => Some(turn),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::WouldBlock
+                || !matches!(plan, Plan::Normal(_)) =>
+        {
+            return Ok(deferred(error));
+        }
+        Err(error) => {
+            output::note(&format!("gate: running without a turn: {error}"));
+            None
+        }
+    };
     let log = turn.as_ref().and_then(|_| gate.log().ok());
+    if let Err(error) = plan.check(&gate) {
+        return Ok(deferred(error));
+    }
     let code = execute(command, std::process::id(), turn, log.as_ref())?;
     if let Some(log) = log {
         output::note(&format!(
@@ -61,6 +100,30 @@ pub(crate) fn run(
         ));
     }
     Ok(code)
+}
+
+fn plan(options: &GateOptions, words: &[String], environment: &Environment) -> Plan {
+    if options.urgent {
+        Plan::Urgent
+    } else if options.benchmark
+        || matches!(
+            ork_gate::summary(words).as_str(),
+            "cargo bench" | "vitest bench"
+        )
+    {
+        Plan::Benchmark
+    } else if options.exclusive || environment.shared_resource.is_some() {
+        Plan::Normal(Policy::Exclusive)
+    } else {
+        Plan::Normal(Policy::for_command(words))
+    }
+}
+
+pub(super) fn deferred(reason: impl std::fmt::Display) -> ExitCode {
+    output::note(&format!(
+        "gate: deferred: {reason}. Command did not run. Retry later."
+    ));
+    ExitCode::from(75)
 }
 
 /// The process that holds the gate for this one, if this is part of a command that is inside. The
@@ -75,9 +138,9 @@ fn holder(gate: &Gate, environment: &Environment) -> Option<u32> {
 fn enter(
     gate: &Gate,
     words: &[String],
-    policy: ork_gate::Policy,
+    plan: Plan,
     environment: &Environment,
-) -> Option<Turn> {
+) -> std::io::Result<Turn> {
     let holder = Holder {
         pid: std::process::id(),
         command: ork_gate::summary(words),
@@ -86,18 +149,15 @@ fn enter(
     let started = Instant::now();
     let turn = gate.enter(
         &holder,
-        policy,
+        plan,
         ork_sessions::worktree,
         ork_gate::Sample::take,
         |inside| output::note(&waiting(inside)),
     );
-    if started.elapsed() >= NOTABLE_WAIT {
+    if turn.is_ok() && started.elapsed() >= NOTABLE_WAIT {
         output::note(&format!("gate: in after {}s", started.elapsed().as_secs()));
     }
-    turn.inspect_err(|error| {
-        output::note(&format!("gate: running without a turn: {error}"));
-    })
-    .ok()
+    turn
 }
 
 fn waiting(inside: Option<Holder>) -> String {

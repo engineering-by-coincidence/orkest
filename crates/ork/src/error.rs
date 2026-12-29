@@ -48,6 +48,7 @@ pub(crate) enum Error {
     /// What helps instead, if anything does.
     Delegation(RunError, Option<String>),
     Gate(io::Error),
+    Quiet(String),
     Record(io::Error),
     Look(io::Error),
     NoSession,
@@ -153,6 +154,7 @@ impl Error {
                 way_out.try_for_each(|way_out| write!(formatter, "\n{way_out}"))
             }
             Self::Gate(error) => write!(formatter, "could not create the gate: {error}"),
+            Self::Quiet(reason) => write!(formatter, "gate: {reason}"),
             Self::Record(error) => write!(formatter, "could not record the session: {error}"),
             Self::Look(error) => write!(formatter, "could not look up the state: {error}"),
             Self::NoSession => write!(
