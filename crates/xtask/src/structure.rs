@@ -234,8 +234,9 @@ fn inherits_workspace_lints(manifest: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Entry, MAX_ADAPTER_LINE_CHARS, MAX_MARKDOWN_LINES, MAX_PRODUCT_LINES, MAX_SOURCE_LINES,
-        inherits_workspace_lints, is_crate_manifest, line_count, violations, wide_lines,
+        Entry, MAX_ADAPTER_LINE_CHARS, MAX_ADAPTER_LINES, MAX_MARKDOWN_LINES, MAX_PRODUCT_LINES,
+        MAX_SOURCE_LINES, inherits_workspace_lints, is_crate_manifest, line_count, violations,
+        wide_lines,
     };
 
     fn entry(path: &str, lines: usize) -> Entry {
@@ -303,7 +304,7 @@ mod tests {
 
     #[test]
     fn the_product_budget_ignores_tests_and_xtask() {
-        let entries: Vec<Entry> = (0..=MAX_PRODUCT_LINES / MAX_SOURCE_LINES)
+        let mut entries: Vec<Entry> = (0..MAX_PRODUCT_LINES / MAX_SOURCE_LINES)
             .flat_map(|index| {
                 [
                     entry(
@@ -321,20 +322,38 @@ mod tests {
                 ]
             })
             .collect();
+        entries.push(entry(
+            "crates/ork/src/rest.rs",
+            MAX_PRODUCT_LINES % MAX_SOURCE_LINES,
+        ));
+        assert_eq!(violations(&entries), Vec::<String>::new());
+        entries.push(entry("crates/ork/src/over.rs", 1));
         assert_eq!(
             violations(&entries),
-            ["23500 product lines, the budget is 23000"]
+            [format!(
+                "{} product lines, the budget is {MAX_PRODUCT_LINES}",
+                MAX_PRODUCT_LINES + 1
+            )]
         );
     }
 
     #[test]
     fn adapters_have_a_budget_of_their_own() {
-        let entries: Vec<Entry> = (0..64)
-            .map(|index| entry(&format!("adapters/host/part_{index}.js"), 491))
+        let mut entries: Vec<Entry> = (0..MAX_ADAPTER_LINES / MAX_SOURCE_LINES)
+            .map(|index| entry(&format!("adapters/host/part_{index}.js"), MAX_SOURCE_LINES))
             .collect();
+        entries.push(entry(
+            "adapters/host/rest.js",
+            MAX_ADAPTER_LINES % MAX_SOURCE_LINES,
+        ));
+        assert_eq!(violations(&entries), Vec::<String>::new());
+        entries.push(entry("adapters/host/over.js", 1));
         assert_eq!(
             violations(&entries),
-            ["31424 adapter lines, the budget is 31000"]
+            [format!(
+                "{} adapter lines, the budget is {MAX_ADAPTER_LINES}",
+                MAX_ADAPTER_LINES + 1
+            )]
         );
     }
 
