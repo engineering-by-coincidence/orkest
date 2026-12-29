@@ -46,8 +46,9 @@ store or a harness.
 6. **Files for a worktree.** An agent that starts in a linked worktree finds there what Git ignores
    but the project needs: the `.env` files of the main checkout, and what its `.worktreeinclude`
    names. Nothing is overwritten, and the agent is told what was copied.
-7. **Wiring.** One command installs the hooks and the MCP server into each harness it finds, checks
-   them, and removes them again.
+7. **Wiring.** Setup installs, checks or removes hooks and MCP servers. It respects the
+   [OpenCode opt-out](harnesses/opencode.md). With `lsof` and `ps`, `ork setup --check` can flag
+   servers still using a replaced executable. Reconnect those servers when their sessions are idle.
 8. **Other machines over SSH.** `ork --on <host> …` runs `status`, `quota`, `models`, `consult`,
    `run`, `gate --handoff` and `mail send` through the user's own `ssh` setup. Mail
    to `<name>@<host>` reaches a session there, and an answer comes back the same way. Only hosts that
@@ -155,8 +156,9 @@ against the real CLI:
 
 ## Sharing the gate
 
-One build or full suite can run at a time. A filtered Cargo test, a pytest case or up to five
-Vitest unit test files may join an eligible command in a separate checkout. For example,
+The oldest live ticket gets the next turn, including the chance to share. Only an urgent
+benchmark takes priority. A read-only caller can wait but cannot reserve a place.
+A filtered Cargo test, a pytest case or up to five Vitest files may join in a separate checkout.
 `ork gate -- cargo test -p ork --test cli -- gate::` can join a Cargo build in another repository.
 The gate checks both checkout roots and resolves shared directories such as `target`, `.venv` and
 `node_modules`. Wrappers, unknown scripts, recognized timing and browser checks, and explicit
@@ -164,16 +166,17 @@ environment overrides such as `CARGO_TARGET_DIR` stay exclusive. For dependencie
 see, such as a shared database, fixed port or custom build directory, use
 `ork gate --exclusive -- <command>` on the outermost command.
 
-Sharing needs at least four available logical processors, at least half the CPU idle over a
-150 ms sample and 4 GiB of available memory. The gate uses Linux host and cgroup readings. When
-it cannot verify capacity it runs one command at a time. It retries under pressure and lets both
-commands finish before the next heavy command starts. Running jobs are never preempted.
+Sharing needs four processors, at least half the CPU idle and 4 GiB available. Linux samples
+150 ms and checks cgroup limits. macOS samples one second and needs normal memory pressure.
+It counts free pages and pageable file cache less the kernel reserve. Uncertain readings keep
+the check waiting. Both commands finish before the next build starts.
 
 `ork status` shows active commands, each waiter's age and why it queued. `ork status --json`
 includes totals and the last result under `gate.recent`. The last 40 records in
 `gate/timings.json` under the ork home contain durations in milliseconds, completion time, policy,
 outcome and any admission sample. These local measurements omit names, paths, arguments and output.
-The separate command logs still contain the command's output.
+Before opening a log, the gate makes room within 40 files and 256 MiB of completed logs.
+It skips live files and discards oversized logs before removing the oldest remaining output.
 
 [`ork gate --stats`](gate-stats.md) compares queue and run times, failures and actual overlap.
 The gate keeps 90 UTC days of measurements in `gate/trends`. Nothing is uploaded.
