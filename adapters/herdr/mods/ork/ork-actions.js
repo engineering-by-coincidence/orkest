@@ -83,8 +83,8 @@ export async function refreshAllForView(view, cx, { forceQuota = false } = {}) {
     view.pollBackoffStep = 0;
     view.pollChanged = false;
   }
-  cx.notify();
   try {
+    cx.notify();
     const panelShown = view.isPanelShown ? view.isPanelShown() : true;
     const usageOpen = view.isUsageOpen ? view.isUsageOpen() : view.mode === "usage";
     if (usageOpen) await refreshBalancesForView(view);
@@ -165,8 +165,8 @@ export async function refreshAllForView(view, cx, { forceQuota = false } = {}) {
 
     if (view.showScreen) await refreshSelectedScreenForView(view, cx);
   } finally {
-    view.nextPollAt = nowStarted + view.pollDelayMs();
     view.isRefreshing = false;
+    view.nextPollAt = nowStarted + view.pollDelayMs();
     cx.notify();
     if (!view.isDisposed && view.pendingForceQuota) {
       view.pendingForceQuota = false;

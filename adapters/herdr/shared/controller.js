@@ -266,6 +266,23 @@ export function markQuotaFailure(view) {
   view.quotaRetryAt = Date.now() + QUOTA_TTL_MS;
 }
 
+// spawn starts synchronously. Yield to GPUI before refreshAll requests a redraw.
+export function refreshWhenShown(view, cx, visible) {
+  const shown = view.isPanelShown();
+  const resumed = visible && !view.wasWindowVisible;
+  const opened = shown && !view.wasPanelShown && view.isUsageOpen();
+  view.wasWindowVisible = visible;
+  view.wasPanelShown = shown;
+  if (!resumed && !opened) return;
+  cx.spawn(async (asyncCx) => {
+    await asyncCx.sleep(1);
+    if (view.isDisposed || !view.wasWindowVisible) return;
+    view.pollBackoffStep = 0;
+    view.pollChanged = false;
+    await view.refreshAll(asyncCx);
+  });
+}
+
 export function quotaRefreshPlan(
   view,
   { usageOpen, panelShown = true, forceQuota = false, manageQuota = true, now = Date.now() },

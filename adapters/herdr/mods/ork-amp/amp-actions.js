@@ -149,8 +149,8 @@ export async function refreshAllForAmpView(view, cx, { forceQuota = false } = {}
     view.pollBackoffStep = 0;
     view.pollChanged = false;
   }
-  cx.notify();
   try {
+    cx.notify();
     const dockOwnsQuota =
       Boolean(shared(AMP_USAGE_DOCK_KEY)) && !view.isUsageDock && !view.overlayId;
     const shouldManageQuota = view.isUsageDock || !dockOwnsQuota;
@@ -247,8 +247,8 @@ export async function refreshAllForAmpView(view, cx, { forceQuota = false } = {}
 
     if (view.showScreen) await refreshSelectedScreenForAmpView(view, cx);
   } finally {
-    view.nextPollAt = nowStarted + view.pollDelayMs();
     view.isRefreshing = false;
+    view.nextPollAt = nowStarted + view.pollDelayMs();
     cx.notify();
     if (!view.isDisposed && view.pendingForceQuota) {
       view.pendingForceQuota = false;
