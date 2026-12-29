@@ -39,6 +39,7 @@ test("a missing or expired remote label recovers only from that session's source
   assert.equal(read().label, "Remote · unavailable");
   await Promise.all(cx.spawned);
   assert.match(read().hint, /prompt/);
+  assert.equal(read().label, "Remote · pending");
   delete labels["ork.session"];
   read();
   assert.equal(getHerdrCalls().exec.length, 4);

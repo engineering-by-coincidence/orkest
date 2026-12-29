@@ -7,6 +7,11 @@ const read = 'bin="$HOME/.local/bin/ork"; [ -x "$bin" ] || bin=ork; exec "$bin" 
 const unavailable = "Check the connection and update Orkest on the source machine.";
 const missing = "No cached windows for this session. After a restart, the next prompt registers its account.";
 
+export function stopPaneQuota(view) {
+  view.remoteQuota?.timer.cancel();
+  view.remoteQuota = null;
+}
+
 export function readPaneQuota(view, cx, telemetry, address, term, harness, model) {
   const original = terminalUsage(telemetry, address, term, harness, model);
   const labels = term?.labels || {};
@@ -18,10 +23,7 @@ export function readPaneQuota(view, cx, telemetry, address, term, harness, model
     && ["codex", "claude-code", "antigravity", "kiro"].includes(app)
     && (!original?.windows?.length || original.stale);
   const key = eligible && JSON.stringify([address, term.created_ms, session, app, labels["ork.model"], labels["ork.quota"]]);
-  if (view.remoteQuota && view.remoteQuota.key !== key) {
-    view.remoteQuota.timer.cancel();
-    view.remoteQuota = null;
-  }
+  if (view.remoteQuota && view.remoteQuota.key !== key) stopPaneQuota(view);
   if (!key || !cx || checking()) return original;
 
   if ((!view.remoteQuota || view.remoteQuota.due) && window()?.visible) {
@@ -43,6 +45,7 @@ export function readPaneQuota(view, cx, telemetry, address, term, harness, model
     });
   }
   const job = view.remoteQuota;
+  if (job?.raw === "null" && !original?.windows?.length) return { label: "Remote · pending", hint: missing };
   if (!job?.raw || job.raw === "null") return job?.hint ? { ...original, hint: job.hint } : original;
   const recovered = remoteUsage({ ...labels, "ork.quota": job.raw });
   if (!recovered.remoteSnapshot) return original;

@@ -51,6 +51,7 @@ import {
   taskLinks,
 } from "./shared/identity.js";
 import { paneUsage, terminalUsage } from "./shared/quota-live.js";
+import { readPaneQuota, stopPaneQuota } from "./shared/remote-quota.js";
 import { checkShell, stopShellCheck } from "./shared/resume.js";
 import {
   EQ_BANDS,
@@ -118,6 +119,7 @@ export default class AmpPane extends View {
 
   close() {
     stopShellCheck(this);
+    stopPaneQuota(this);
     this.isDisposed = true;
     this.copyTimer?.cancel?.();
     this.copyTimer = null;
@@ -290,7 +292,7 @@ export default class AmpPane extends View {
     const { paneInfo: shown, liveTerm } = paneContext(source, focused(), list, allPanes);
     const paneInfo = checkShell(this, cx, shown, list);
     this.displayedPane = paneInfo;
-    if (!paneInfo) return div();
+    if (!paneInfo) { stopPaneQuota(this); return div(); }
 
     const base = theme();
     const background = paneInfo.program_background;
@@ -299,6 +301,7 @@ export default class AmpPane extends View {
     const labels = liveTerm?.labels && typeof liveTerm.labels === "object" ? liveTerm.labels : {};
 
     if (!isAgentPane(paneInfo, labels)) {
+      stopPaneQuota(this);
       return renderPlainShellHeader(
         this,
         paneId,
@@ -355,7 +358,7 @@ export default class AmpPane extends View {
     const botTint = st === "blocked" ? t.blocked : paneInfo.focused ? sigColor : t.muted;
     const links = taskLinks(rawFocus).slice(0, width >= 700 ? 2 : Number(width >= 360));
     const harness = field("harness") || paneInfo.program?.key || sharedAgent?.harness || "";
-    const reading = terminalUsage(telemetry, paneInfo.terminal, liveTerm, harness, rawModel || model);
+    const reading = readPaneQuota(this, cx, telemetry, paneInfo.terminal, liveTerm, harness, rawModel || model);
     const isShowUsage = width >= 360;
     const showGrooves = available >= 430;
     const repoMaxChars = available >= 760 ? 22 : available >= 620 ? 16 : 12;

@@ -22,18 +22,22 @@ commands and [resume points](../../docs/quiet.md) before restarting. **Resume** 
 When an agent needs input, the Orkest switch and its request light up. Click anywhere
 on the request to inspect that session. Reduced motion keeps the highlight steady.
 
-### Remote previews
+### File previews
 
 In a Herdr space connected through Core, **Ctrl-click** on Linux or **Cmd-click** on macOS
 on a path such as `./screenshots/result.png` or `/tmp/report.html`. Use an absolute path
 or include a directory. A plain `ssh` command inside a local shell gives Herdr no machine
-to fetch from. Local links keep their usual behavior.
+to fetch from. Local image and HTML links keep their usual behavior.
 
-Both layouts use local `hc` to fetch just the clicked file (under 8 MiB). PNG, JPEG, WebP
+Both layouts use local `hc` to fetch the clicked image or report (under 8 MiB). PNG, JPEG, WebP
 and GIF open inside Herdr. HTML opens in the local browser as a sandboxed static report.
 Use inline styles and embedded images. Scripts and external assets are blocked.
 Closing the preview discards the private copy. A crash can leave it under
 `.ork-preview.*` in the Herdr app folder.
+
+MP4 paths open in the desktop video player. Remote clips up to 256 MiB transfer in chunks
+and pass a size and checksum check before playback. Keep the dialog open while watching.
+Close it to cancel or discard the remote copy on this computer.
 
 ### Plain Look (`layouts/ork.json`)
 
