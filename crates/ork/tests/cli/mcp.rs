@@ -130,6 +130,10 @@ fn a_client_learns_what_there_is() {
         assert_eq!(server["serverInfo"]["name"], "ork");
         let text = server["instructions"].as_str().unwrap();
         assert!(text.contains(focus), "{text}");
+        assert!(
+            text.contains("separate worktree") && text.contains("topic"),
+            "{text}"
+        );
         for command in [
             "`gate -- <command>`", "`run`", "`consult`", "`models`", "`quota`",
         ] {

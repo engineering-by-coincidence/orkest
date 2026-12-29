@@ -128,6 +128,7 @@ fn presence_tracks_the_window_process_while_the_server_drives_turns() {
         .as_str()
         .unwrap();
     assert!(guide.contains("`ork gate -- <command>`"), "{guide}");
+    assert!(guide.contains("separate worktree"), "{guide}");
     assert!(guide.contains("`ork focus '...'`"), "{guide}");
     assert_eq!(session(&sandbox)["state"], "working");
     assert_eq!(session(&sandbox)["process"], win.pid);

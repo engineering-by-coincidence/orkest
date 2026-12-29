@@ -53,7 +53,7 @@ impl Harness {
 
     /// The answer that tells the agent something, or sets the title of its session.
     pub fn answer(self, moment: Moment, text: Option<&str>, title: Option<&str>) -> Option<Answer> {
-        let title = title.filter(|_| (self, moment) == (Self::ClaudeCode, Moment::Start));
+        let title = title.filter(|_| (self, moment) == (Self::ClaudeCode, Moment::Prompt));
         if text.is_none() && title.is_none() {
             return None;
         }

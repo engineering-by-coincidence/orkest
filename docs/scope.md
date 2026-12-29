@@ -9,10 +9,10 @@ store or a harness.
 1. **Presence.** Every agent session on the machine is known by name, with its harness, account,
    model and effort, project and worktree, the sub-agents that it runs, whether it is working, idle,
    asking its user or gone, and a one-line caption of what it is doing. A session registers through
-   its harness's hooks, however it was started, and has the same name in the harness itself where a
-   hook can set that. After `/clear` it keeps its name and its unread mail, where the harness says
-   that it was cleared. A session that starts in a worktree where another is open, working or idle,
-   is told so.
+   its harness's hooks, however it was started. Its name identifies it for mail and Herdr, leaving
+   conversation titles for topics. After `/clear` it keeps its name and unread mail where the harness
+   reports the clear. A session that starts in a worktree where another is open, working or idle,
+   is told so. Agents learn when to use a separate worktree for independent edits.
 2. **Mail.** A session sends a message to another session, or to every session in a project,
    whatever harness or account either runs under. The user can send one too, from a host
    application. An idle recipient is woken through its harness's own queue, without the user

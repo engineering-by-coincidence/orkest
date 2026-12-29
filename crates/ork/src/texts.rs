@@ -64,6 +64,14 @@ impl<'a> Access<'a> {
     }
 }
 
+/// The same advice reaches hook-only agents and clients that use MCP.
+const CHECKOUT: &str = "Before editing, check `git status` and who shares this checkout. \
+    Use a separate worktree for parallel edits or unrelated local changes. Agree on overlapping edits first. \
+    Pass its path to workers with `--in`. Review in place if read-only.";
+
+const TOPIC: &str = "Use a short, non-sensitive topic for focus, chat titles and the first line of delegations. \
+    Keep user titles. Leave Ork names out.";
+
 /// What an agent reads that has the tools of the MCP server, before it calls one.
 pub(crate) fn instructions(access: Access<'_>) -> String {
     let program = access.program();
@@ -75,9 +83,9 @@ pub(crate) fn instructions(access: Access<'_>) -> String {
     };
     format!(
         "ork connects the agent sessions that are open on this machine, whatever program they run in. \
-         When you begin a task, say with {} what you do. See with {} what the others do. Before you \
+         When you begin a task, say with {} what you do. {TOPIC} See with {} what the others do. Before you \
          change what one of them works on, ask it with {}. Mail for you arrives by itself, also when \
-         you are idle, so end your turn instead of waiting for an answer.{reason} `{program}` also has \
+         you are idle, so end your turn instead of waiting for an answer.{reason} {CHECKOUT} `{program}` also has \
          commands that this server has no tool for: `gate -- <command>` for full test runs and builds, \
          `run` and `consult` to hand a task or a question to another model, `models` for their exact \
          names, and `quota` for what is left of each account (`{program} <command> --help`).",
@@ -91,11 +99,10 @@ pub(crate) fn instructions(access: Access<'_>) -> String {
 pub(crate) fn guide(access: Access<'_>) -> String {
     let program = access.program();
     format!(
-        "`{program}` coordinates agents on this machine: full test runs and builds go through \
-         `{program} gate -- <command>`; `{program} run` hands a task to another model, which works \
-         in this directory, and `{program} consult` asks one a question; `{program} models` has \
-         their exact names and `{program} quota` what is left of each account; {} and {} are for \
-         the other sessions; `{program} <command> --help` has the rest.",
+        "`{program}` coordinates agents. Use `{program} gate -- <command>` for full tests and builds. \
+         `{program} run` delegates edits, `{program} consult` asks a question, `{program} models` lists \
+         model names and `{program} quota` shows allowances. Use {} and {} to coordinate. \
+         {CHECKOUT} {TOPIC} See `{program} <command> --help`.",
         access.describe("status", "status"),
         access.send("<name>"),
     )
@@ -108,7 +115,7 @@ pub(crate) fn request(own: &Session, access: Access<'_>) -> String {
         Access::Tool(_) => "call",
     };
     format!(
-        "This session is called {}. Before anything else, {verb} {} with a few words on what you do. \
+        "This session is called {}. Before anything else, {verb} {} with the topic of your task. \
          Other agents see that, and can reach you.",
         own.name,
         access.describe("focus '...'", "focus")
@@ -209,8 +216,15 @@ fn list_files(names: &[String]) -> String {
     }
 }
 
-/// What a model reads that gets a question or a task, with the rules in front.
-pub(crate) fn order(kind: Kind, files: Option<&str>, text: &str, program: &str) -> String {
+/// A new thread starts with the same short subject that Herdr shows. Some harnesses
+/// use the start of the first message as the title in their history.
+pub(crate) fn order(
+    kind: Kind,
+    files: Option<&str>,
+    text: &str,
+    program: &str,
+    new_thread: bool,
+) -> String {
     let rules = match kind {
         Kind::Consult => "\
             Another agent asks you the question below. Your last message goes back to it as the answer, \
@@ -228,9 +242,18 @@ pub(crate) fn order(kind: Kind, files: Option<&str>, text: &str, program: &str) 
              open."
         ),
     };
+    let heading = if new_thread {
+        let role = match kind {
+            Kind::Consult => "Question",
+            Kind::Run => "Task",
+        };
+        format!("{role} · {}\n\n", ork_sessions::caption(text))
+    } else {
+        String::new()
+    };
     match files {
-        Some(files) => format!("{rules}\n\n{files}\n\n{text}"),
-        None => format!("{rules}\n\n{text}"),
+        Some(files) => format!("{heading}{rules}\n\n{files}\n\n{text}"),
+        None => format!("{heading}{rules}\n\n{text}"),
     }
 }
 

@@ -59,6 +59,8 @@ pub struct SessionEvent {
     /// What kind of sub-agent it is, if the event says so.
     pub agent_kind: Option<String>,
     pub phase: Phase,
+    /// An explicit title reported by Claude Code at prompt submission.
+    pub session_title: Option<String>,
     pub directory: PathBuf,
     /// Not every event names it.
     pub model: Option<String>,
@@ -83,7 +85,6 @@ pub enum Effort {
 pub enum Phase {
     Opened {
         is_clear: bool,
-        needs_title: bool,
     },
     /// The harness has compacted the conversation in the middle of a session.
     Compacted,
@@ -231,6 +232,10 @@ impl Harness {
             id: id.to_owned(),
             agent: sub_agent.unwrap_or(id).to_owned(),
             agent_kind: self.agent_kind(event).filter(|_| !is_own),
+            session_title: match (self, event_name) {
+                (Self::ClaudeCode, PROMPT) => non_empty(event, "/session_title").map(str::to_owned),
+                _ => None,
+            },
             phase,
             directory: text(event, "/cwd")?.into(),
             model,
@@ -346,16 +351,8 @@ impl Harness {
             {
                 Some(Phase::Compacted)
             }
-            (Self::ClaudeCode, START) => {
-                let needs_title = non_empty(event, "/session_title").is_none();
-                Some(Phase::Opened {
-                    is_clear: is_clear("/source"),
-                    needs_title,
-                })
-            }
-            (Self::Codex | Self::OpenCode, START) => Some(Phase::Opened {
+            (Self::ClaudeCode | Self::Codex | Self::OpenCode, START) => Some(Phase::Opened {
                 is_clear: is_clear("/source"),
-                needs_title: false,
             }),
             (Self::ClaudeCode | Self::Codex | Self::OpenCode | Self::Kiro, PROMPT)
             | (Self::Antigravity, "PreInvocation") => Some(Phase::Prompt),

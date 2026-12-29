@@ -66,7 +66,7 @@ pub(crate) fn list(harness: Harness) -> Vec<Value> {
                 "properties": {
                     "text": {
                         "type": "string",
-                        "description": "A few words. An empty text takes them away.",
+                        "description": "A short task title without secrets or agent names. Empty text clears it.",
                     },
                 },
                 "required": ["text"],

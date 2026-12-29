@@ -134,49 +134,78 @@ fn the_gate_is_ready_again_after_its_directory_was_cleared() {
 }
 
 #[test]
-fn claude_code_gets_the_name_of_a_session_without_a_title() {
+fn ork_names_stay_internal_across_start_resume_and_clear() {
     let sandbox = Sandbox::new();
-    let call = |harness: &str, input: &Value| {
-        sandbox
-            .prepare(&["hook", harness])
+    let call = |input: &Value| {
+        let run = sandbox
+            .prepare(&["hook", "claude-code"])
             .input(&input.to_string())
-            .run()
-            .stdout
+            .run();
+        assert_eq!((run.code, run.stdout.as_str()), (Some(0), ""));
     };
-    let start = event("SessionStart", "first", json!({ "source": "startup" }));
-    let answer: Value = serde_json::from_str(&call("claude-code", &start)).unwrap();
-    let first = name(&sandbox, "first");
-    assert_eq!(
-        answer,
-        json!({
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "sessionTitle": first,
-            }
-        })
-    );
-
-    // One that the user has chosen stays as it is.
-    let titled = event(
+    call(&event(
         "SessionStart",
         "first",
-        json!({ "source": "resume", "session_title": "parser rewrite" }),
-    );
-    assert_eq!(call("claude-code", &titled), "");
-
-    // After /clear the new session has no title yet, and gets the kept name.
-    call(
-        "claude-code",
-        &event("SessionEnd", "first", json!({ "reason": "clear" })),
-    );
-    let cleared = event("SessionStart", "second", json!({ "source": "clear" }));
-    let answer: Value = serde_json::from_str(&call("claude-code", &cleared)).unwrap();
-    assert_eq!(answer["hookSpecificOutput"]["sessionTitle"], first);
+        json!({ "source": "startup" }),
+    ));
+    let first = name(&sandbox, "first");
+    call(&event(
+        "SessionStart",
+        "first",
+        json!({
+            "source": "resume", "session_title": "Parser rewrite"
+        }),
+    ));
+    call(&event("SessionEnd", "first", json!({ "reason": "clear" })));
+    call(&event(
+        "SessionStart",
+        "second",
+        json!({ "source": "clear" }),
+    ));
     assert_eq!(session(&sandbox)["id"], "second");
+    assert_eq!(name(&sandbox, "second"), first);
+}
 
-    // Codex has nothing like it.
-    let codex = event("SessionStart", "third", json!({ "source": "startup" }));
-    assert_eq!(call("codex", &codex), "");
+#[test]
+fn only_an_exact_ork_title_can_be_replaced_by_the_agents_focus() {
+    let sandbox = Sandbox::new();
+    let ask = |title: &str| {
+        let input = event(
+            "UserPromptSubmit",
+            "s",
+            json!({
+                "session_title": title, "prompt": "private content"
+            }),
+        );
+        let run = sandbox
+            .prepare(&["hook", "claude-code"])
+            .input(&input.to_string())
+            .run();
+        assert_eq!(run.code, Some(0));
+        run.stdout
+    };
+    let first: Value = serde_json::from_str(&ask("")).unwrap();
+    assert!(first["hookSpecificOutput"].get("sessionTitle").is_none());
+    let internal = name(&sandbox, "s");
+    assert_eq!(ask(&internal), "");
+    let topic = "Restore usage after window changes";
+    assert_eq!(
+        agent(&sandbox, "claude-code", "s", &["focus", topic])
+            .run()
+            .code,
+        Some(0)
+    );
+    for protected in ["", "My own title", "another-project-01", topic] {
+        assert_eq!(ask(protected), "");
+    }
+    let update: Value = serde_json::from_str(&ask(&internal)).unwrap();
+    assert_eq!(
+        update,
+        json!({"hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit", "sessionTitle": topic
+        }})
+    );
+    assert_eq!(name(&sandbox, "s"), internal);
 }
 
 #[test]
@@ -257,6 +286,11 @@ fn assert_ork2_guide(harness: &str, text: &str) {
         "`ork2 consult`",
         "`ork2 models`",
         "`ork2 quota`",
+        "git status",
+        "separate worktree",
+        "--in",
+        "read-only",
+        "topic",
         "`ork2 <command> --help`",
         &access(harness, "status", "status").replace("`ork ", "`ork2 "),
         &access(harness, "mail send <name> '...'", "mail_send").replace("`ork ", "`ork2 "),
@@ -302,6 +336,7 @@ fn compaction_and_clear_repeat_what_ork_is_for_without_compaction_changing_state
         let compacted = send(&sandbox, harness, &compact).unwrap();
         assert!(compacted.len() <= 700, "{}", compacted.len());
         assert!(compacted.contains("`ork run`"), "{compacted}");
+        assert!(compacted.contains("separate worktree"));
         assert_eq!(session(&sandbox), before_session, "{harness}");
         assert_eq!(fs::metadata(&session_file).unwrap().ino(), inode_before);
         assert_eq!(send(&sandbox, harness, &prompt(harness, id, "/")), None);

@@ -78,7 +78,8 @@ Seen in interactive sessions.
 
 - Every event has `session_id`, `cwd` and `transcript_path`. Most have `model` (including those that
   end a turn) and `{"effort": {"level": "high"}}`; `SessionStart` lacks `effort` and can lack `model`,
-  and `UserPromptSubmit` lacks both. `SessionStart` has `session_title` when the session has a title.
+  and `UserPromptSubmit` lacks both. With a custom title, Claude Code reports `session_title`
+  at `SessionStart` and [`UserPromptSubmit`](https://code.claude.com/docs/en/hooks#userpromptsubmit-input).
 - `Stop` lists in `background_tasks` what still runs, each with an `id`, a `type` (`shell` or
   `subagent`) and a `status`. When a sub-agent there ends, the session goes on.
 - **A sub-agent sends its own events,** with the `session_id` of its parent, `agent_id`, and (on
@@ -93,8 +94,8 @@ Seen in interactive sessions.
 
 ## Telling the agent something
 
-A hook can add a text to what the agent reads, and at `SessionStart` set `"sessionTitle": "title"`
-alone or beside `additionalContext`:
+A hook can add text for the agent. At `SessionStart` and `UserPromptSubmit` it can also set
+`sessionTitle` alone or alongside `additionalContext` in the following object.
 
 ```json
 { "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "text" } }
@@ -169,9 +170,9 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
   programs and one hook that waited 10 seconds had its command refused.
 - **A session is gone** after a non-`clear` `SessionEnd`, or when its process has ended. **Across
   `/clear` it keeps its name, model, effort and unread mail,** matched by the `claude` process.
-- **At `SessionStart` a session without `session_title` gets its name** as `sessionTitle`. One that
-  already has a title is never changed. With `source` `compact`, `ork` repeats what `ork` is for and
-  changes nothing about the session.
+- **Claude Code chooses the conversation title.** At `UserPromptSubmit`, if the custom title exactly
+  matches the current internal Ork name, the hook replaces it with the agent's saved focus when
+  available. Other titles are left alone. With `source` `compact`, the hook repeats the guide.
 - **Model and effort stay** from the last event of the session itself that named them, and across
   `/clear` unless `SessionStart` names another.
 - **A session whose `Stop` names a running sub-agent is still working;** a background shell command
