@@ -23,8 +23,8 @@ const SHORT_TIMEOUT: u32 = 3;
 /// The member of the file of Claude Code and Codex that holds the hooks.
 const HOOKS: &str = "hooks";
 
-/// The names an ork can be installed under. The second one is for the time beside the previous tool.
-const NAMES: [&str; 2] = ["ork", "ork2"];
+/// The usual name ork is installed under.
+const NAME: &str = "ork";
 
 #[derive(Serialize)]
 struct Group<'a> {
@@ -174,13 +174,13 @@ fn one_word(path: &str) -> String {
     format!("'{}'", path.replace('\'', r"'\''"))
 }
 
-/// True for the hook of an ork, wherever that was and under either name. The command of another program
-/// can have such a hook at its end.
+/// True for the hook of an ork, wherever that was, or of the running program. The command of
+/// another program can have such a hook at its end.
 pub(crate) fn is_ours(harness: Harness, command: &str, own: &str) -> bool {
     let is_ork = |program: &str| {
         let path = program.trim_matches('\'').replace(r"'\''", "'");
         let name = path.rsplit('/').next();
-        name.is_some_and(|name| NAMES.contains(&name)) && one_word(&path) == program
+        name == Some(NAME) && one_word(&path) == program
     };
     let program = command
         .strip_suffix(harness.name())
@@ -202,7 +202,7 @@ mod tests {
     use super::{command, install, is_off, is_ours, remove};
     use crate::Harness::{self, Antigravity, ClaudeCode, Codex};
 
-    const COMMAND: &str = "exec /bin/ork2 hook codex";
+    const COMMAND: &str = "exec /bin/ork hook codex";
 
     fn group(command: &str) -> Value {
         let hook = json!({ "type": "command", "command": command, "timeout": 60 });
@@ -268,7 +268,7 @@ mod tests {
         let hook = |command: &str| json!({ "type": "command", "command": command, "timeout": 10 });
         let (other, old) = (hook("other"), hook("/old/ork hook antigravity"));
         let file = json!({ "ork": { "Stop": [old, other] } }).to_string();
-        let own = "/bin/ork2 hook antigravity";
+        let own = "/bin/ork hook antigravity";
         let hooks = |text: &str| {
             let file: Value = serde_json::from_str(text).unwrap();
             file.pointer("/ork/Stop").cloned()
@@ -284,7 +284,7 @@ mod tests {
         for command in [
             "/usr/local/bin/ork hook codex",
             "exec /usr/local/bin/ork hook codex",
-            "exec '/my tools/ork2' hook codex",
+            "exec '/my tools/ork' hook codex",
             "/elsewhere/my-tool hook codex",
         ] {
             assert!(
@@ -294,6 +294,7 @@ mod tests {
         }
         for command in [
             "/bin/ork hook claude-code",
+            "/bin/ork2 hook codex",
             "/bin/other hook codex",
             "/bin/ork-audit hook codex",
             "audit /bin/ork hook codex",
@@ -308,7 +309,7 @@ mod tests {
     #[test]
     fn a_path_that_a_shell_would_split_is_quoted() {
         for (path, expected) in [
-            ("/usr/local/bin/ork2", "exec /usr/local/bin/ork2 hook codex"),
+            ("/usr/local/bin/ork", "exec /usr/local/bin/ork hook codex"),
             ("/my tools/ork", "exec '/my tools/ork' hook codex"),
             ("/it's/ork", r"exec '/it'\''s/ork' hook codex"),
         ] {

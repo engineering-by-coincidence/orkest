@@ -330,3 +330,49 @@ fn compaction_and_clear_repeat_what_ork_is_for_without_compaction_changing_state
         );
     }
 }
+
+#[test]
+fn codex_background_memory_consolidation_leaves_no_session() {
+    let sandbox = Sandbox::new();
+    let default_memories = sandbox.user_home().join(".codex/memories");
+    let custom_home = sandbox.path("custom-codex");
+    let custom_memories = custom_home.join("memories/rollout_summaries");
+
+    for (extra_env, cwd) in [
+        (None, default_memories.to_str().unwrap()),
+        (
+            Some(("CODEX_HOME", custom_home.as_path())),
+            custom_memories.to_str().unwrap(),
+        ),
+    ] {
+        for payload in [
+            event(
+                "SessionStart",
+                "mem",
+                json!({ "source": "startup", "cwd": cwd }),
+            ),
+            prompt("codex", "mem", cwd),
+            json!({
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": { "command": "python3 consolidate_temp.py" },
+                "session_id": "mem",
+                "cwd": cwd,
+            }),
+        ] {
+            let mut call = sandbox.prepare(&["hook", "codex"]);
+            if let Some((k, v)) = extra_env {
+                call = call.env(k, v);
+            }
+            let run = call.input(&payload.to_string()).run();
+            assert_eq!(
+                (run.code, run.stdout.as_str(), run.stderr.as_str()),
+                (Some(0), "", "")
+            );
+        }
+    }
+    assert_eq!(
+        sandbox.ork(&["status"]).stdout,
+        "no open sessions\ngate: free\n"
+    );
+}
