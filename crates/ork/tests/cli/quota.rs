@@ -78,7 +78,7 @@ pub(super) fn agy(sandbox: &Sandbox) {
         "bin/agy",
         &format!(
             r#"
-[ "$*" = '-p /usage --output-format json' ] || exit 1
+[ "$*" = 'usage --json' ] || exit 1
 [ -n "$ORK_RUN" ] || exit 2
 echo called >> "$HOME/agy-calls"
 printf '%s\n' '{value}'
