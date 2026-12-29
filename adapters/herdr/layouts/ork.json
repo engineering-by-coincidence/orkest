@@ -1,5 +1,6 @@
 {
   "id": "root",
+  "link_handlers": ["ork-preview"],
   "type": "row",
   "cloned_from": {
     "name": "main",
