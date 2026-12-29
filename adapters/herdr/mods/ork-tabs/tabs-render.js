@@ -7,6 +7,7 @@ import { Background, div, image, PathBuilder, svg } from "gpui-kit";
 import { closeOverlay, openOverlay, panes, props, run, settings, spaces } from "herdr";
 
 import { tabLabel, tabLabelMaxWidth } from "./shared/sidebar.js";
+import { attentionGlow } from "./shared/attention.js";
 
 export const TAB_HEIGHT = 35;
 
@@ -73,6 +74,7 @@ export function renderRightControls(view, ctx) {
       .hover((s) => s.bg(t.hover))
       .on_mouse_down("left", stop)
       .on_click((_e, clickCx) => view.choosePanel(space, isOn ? null : id, clickCx))
+      .when(id === "ork" && orkSummary.hasBlocked, (el) => el.relative().child(attentionGlow(t.blocked, 7)))
       .child(svg(iconPath).size(14).when(id === "ork" && isOn, (el) => el.text_color(t.accent)))
       .when(hasPanelLabels, (el) => el.child(btnLabel))
       .when(Boolean(dotColor), (el) => el.child(div().size(6).rounded_full().bg(dotColor)));

@@ -8,6 +8,7 @@ import { closeOverlay, openOverlay, panes, props, run, settings, spaces } from "
 
 import { AMP_FULL_RECT, ampLedPip, ampMiniStreamEq, ampPaintPath } from "./shared/amp-ui.js";
 import { tabLabel, tabLabelMaxWidth } from "./shared/sidebar.js";
+import { attentionGlow } from "./shared/attention.js";
 
 export const TAB_HEIGHT = 35;
 
@@ -65,6 +66,7 @@ export function renderRightControls(view, ctx) {
       .hover((s) => s.bg(t.hover).text_color(t.foreground).border_color(p.rowHoverBorder))
       .on_mouse_down("left", stop)
       .on_click((_e, clickCx) => view.choosePanel(space, isOn ? null : id, clickCx))
+      .when(id === "ork" && orkSummary.hasBlocked, (el) => el.relative().child(attentionGlow(t.blocked, 3)))
       .when(Boolean(alertColor), (el) => el.child(ampLedPip(alertColor, true)))
       .when(isOn, (el) =>
         el.relative().child(div().absolute().bottom(0).left(0).right(0).h(2).bg(t.accent)),
