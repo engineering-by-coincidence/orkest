@@ -16,6 +16,7 @@ import {
   terminals,
 } from "herdr";
 import { visibleAgents as agents } from "./shared/restored.js";
+import { refreshBackground } from "./shared/resume.js";
 
 import {
   appIcon,
@@ -81,7 +82,9 @@ export class AgentList {
     }
 
     if (persist) {
+      cx.spawn(refreshBackground);
       cx.timer.every(30_000, (timerCx) => {
+        timerCx.spawn(refreshBackground);
         if (herdrWindow()?.visible && agents().length) timerCx.notify();
       });
     }
