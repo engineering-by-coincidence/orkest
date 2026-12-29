@@ -24,8 +24,9 @@ export function renderDockPoolCell(
   view,
   acc,
   idx,
-  { creditsByProvider, isCompact, isExpanded, isTight, p, t, tk },
+  { creditsByProvider, poolWidth, isExpanded, isTight, p, t, tk },
 ) {
+  const isCompact = poolWidth < 150;
   const icon = harnessIconSpec(acc.provider);
   const name = poolDisplayName(acc);
   const hasFive = acc.fiveHour != null || acc.fiveResetAt != null || Boolean(acc.fiveReset);
@@ -46,6 +47,7 @@ export function renderDockPoolCell(
       ? Math.max(2, Math.min(98, Math.round(acc.pacePct)))
       : null;
   const fiveVal = fiveCell?.value;
+  const fiveTime = fiveCell?.countdown?.toUpperCase();
   const fiveLow = fiveVal != null && fiveVal <= 20;
   const fiveMid = fiveVal != null && fiveVal > 20 && fiveVal <= 50;
   const fiveIdleFull = fiveVal === 100 && !fiveCell?.countdown;
@@ -96,16 +98,16 @@ export function renderDockPoolCell(
                     div().flex_none().text_size(10).font_bold().text_color(pctColor)
                       .child(pct == null ? "—" : `${pct}%`),
                   ),
-                ).when(!isCompact && Boolean(primary.countdown), (el) =>
+                ).when(!isCompact && primary === weekCell && Boolean(weekCell.countdown), (el) =>
                   el.child(
                     etched(
                       div().flex_none().text_size(8.5).font_medium().text_color(p.lcdUnitIdle)
-                        .child(primary.countdown.toUpperCase()),
+                        .child(weekCell.countdown.toUpperCase()),
                     ),
                   ),
                 ),
             ).child(
-              h_flex().w_full().h(10).items_center().gap(5).child(
+              h_flex().w_full().h(10).items_center().gap(5).when(!hasFive || poolWidth >= 130, (el) => el.child(
                   h_flex().relative().flex_1().min_w(28).h(5).gap(1.5).items_center().children(
                       Array.from({ length: 12 }, (_, segIdx) => {
                         const litSegments =
@@ -124,26 +126,33 @@ export function renderDockPoolCell(
                           .bg(t.foreground).opacity(0.85),
                       ),
                     ),
-                ).when(hasFive && !isTight, (el) =>
+                )).when(hasFive, (el) =>
                   el.child(
                     h_flex().flex_none().items_center().gap(3).child(
                         etched(
                           div().flex_none().text_size(8).font_semibold()
                             .text_color(p.lcdUnitIdle).child("5H"),
                         ),
-                      ).child(
+                      ).when(!isCompact || !fiveTime, (row) => row.child(
                         h_flex().flex_none().items_center().gap(1).children(
                             Array.from({ length: 5 }, (_, pipIdx) =>
                               div().w(2).h(6.5).rounded(0.5)
                                 .bg(pipIdx < fiveLit ? fiveColor : p.vfdSegmentOff),
                             ),
                           ),
-                      ).when(!isCompact && fiveVal != null, (row) =>
+                      )).when(fiveVal != null && (poolWidth >= 90 || !fiveTime), (row) =>
                         row.child(
                           etched(
                             div().flex_none().text_size(8.5).font_medium().text_color(
                                 fiveLow ? t.blocked : fiveMid ? p.lcdPeak : p.lcdUnitFocus,
                               ).child(`${fiveVal}%`),
+                          ),
+                        ),
+                      ).when(Boolean(fiveTime), (row) =>
+                        row.child(
+                          etched(
+                            div().flex_none().text_size(8.5).font_medium().text_color(p.lcdUnitIdle)
+                              .child(fiveTime),
                           ),
                         ),
                       ),

@@ -88,6 +88,35 @@ describe("GPUI parity regression fixes", () => {
     if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
   });
 
+  it("counts down the five-hour reset in the folded bar and open monitor without repeating it", (t) => {
+    let now = 1_800_000_000_000;
+    t.mock.method(Date, "now", () => now);
+    resetHerdrStubs();
+    const cx = createMockCx();
+    const dock = new OrkAmpMod();
+    dock.init({ bare: true, role: "usage-dock" }, cx);
+    const pool = { provider: "Claude", weekly: 80, weekResetAt: now + 172_800_000,
+      fiveHour: 26, fiveResetAt: now + 4_920_000, fiveReset: "old" };
+    dock.quotaAccounts = [pool, { provider: "Codex", weekly: 61 }, { provider: "Agy", fiveHour: 100 }];
+    const texts = () => collectElementTexts(dock.render(cx));
+    const count = (time) => texts().filter((s) => s === time).length;
+    dock.deckWidth = 960;
+    dock.deckHeight = 44;
+    assert.equal(count("1H 22M"), 1);
+    assert.equal(count("2D"), 1);
+    now += 60_000;
+    dock.deckHeight = 326;
+    assert.ok(findElementById(dock.render(cx), "usage-dock-panel").attrs.h > 0);
+    assert.equal(count("1H 21M"), 2);
+    dock.deckWidth = 300;
+    assert.equal(count("1H 21M"), 2);
+    pool.weekly = pool.weekResetAt = null;
+    assert.equal(count("1H 21M"), 2);
+    now = pool.fiveResetAt;
+    assert.ok(!texts().some((s) => ["1H 21M", "OLD", "<1M"].includes(s)));
+    dock.close();
+  });
+
   for (const style of ["plain", "amp"]) {
     it(`${style} resumes polling after showing the window or Usage without notifying during render`, async () => {
       resetHerdrStubs({ isChecking: false, exec: async () => ({ code: 0, stdout: '{"accounts":[]}', stderr: "" }) });

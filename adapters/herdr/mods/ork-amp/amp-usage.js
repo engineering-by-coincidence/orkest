@@ -46,7 +46,7 @@ function groupQuotaByProvider(windows) {
 
 function renderQuotaPoolEntry(view, acc, subLabel, groupAge, t) {
   const p = ampPal(t);
-  const isNarrow = view.deckWidth > 0 && view.deckWidth < 310;
+  const isNarrow = view.deckWidth > 0 && view.deckWidth < 330;
   const age = formatRelativeAge(acc.fetchedAt) || "Age unknown";
   const status = acc.stale?.split(" · ", 1)[0] || (acc.unavailable ? "Unavailable" : "");
   const other = acc.otherWindows || [];
@@ -88,12 +88,12 @@ function renderQuotaPoolEntry(view, acc, subLabel, groupAge, t) {
       el.child(etched(div().text_size(9).text_color(p.lcdUnitIdle).child("NO DATA"))),
     ).when(hasWeek && !acc.unavailable, (el) =>
       el.child(
-        h_flex().w_full().h(18).items_center().child(renderWeeklyGauge(view, acc, t)).child(
-            div().w(1).h(11).mx(isNarrow ? 5 : 7).flex_none()
-              .bg(hasFive ? p.lcdDivider : "#00000000"),
-          ).child(renderFiveHourGauge(view, acc, hasFive, t)),
+        h_flex().w_full().h(18).items_center().child(renderWeeklyGauge(view, acc, t))
+          .when(!isNarrow, (row) => row
+            .child(div().w(1).h(11).mx(7).flex_none().bg(hasFive ? p.lcdDivider : "#00000000"))
+            .child(renderFiveHourGauge(acc, hasFive, t))),
       ),
-    ).when(!hasWeek && hasFive && !acc.unavailable, (el) =>
+    ).when((!hasWeek || isNarrow) && hasFive && !acc.unavailable, (el) =>
       el.child(renderQuotaCell("5h", acc.fiveHour, acc.fiveReset, acc.fiveResetAt, acc, t)),
     ).when(other.length > 0, (el) =>
       el.child(

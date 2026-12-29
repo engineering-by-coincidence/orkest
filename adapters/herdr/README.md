@@ -25,6 +25,8 @@ layer (`adapters/herdr/shared/*.js`):
 
 - **`ork-amp`** — brushed-steel Winamp rack panel and bottom VFD `usage-dock` (`role: "usage-dock"`),
   with continuous sub-agent tree rails, 6-column static EQ quota tray, and VFD `QUOTA MONITOR`.
+  Both the bottom bar and the open monitor show the time until the five-hour quota resets alongside
+  its percentage when the provider supplies a reset time.
 - **`ork-amp-pane`** — Winamp terminal deck with `WindowShade` (30px), full (54px), and expanded
   (104px) modes, 5 VFD visualizers (`spectrum`, `wave`, `vu`, `spark`, `off`), phosphor presets,
   VFD fuel matrix, and `Resume <name>` on exited shell panes.
@@ -39,6 +41,9 @@ layer (`adapters/herdr/shared/*.js`):
 
 Because Herdr mods cannot import across sibling mod directories, `install.sh` copies each mod's
 required `shared/*.js` files into `mods/<mod>/shared/`.
+
+When starting Codex from a shell in Herdr, use `codex --no-daemon` so its hooks inherit the terminal
+identity and can label the right pane. The built-in launch and resume buttons already do this.
 
 ## Install and Update
 
