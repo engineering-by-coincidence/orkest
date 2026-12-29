@@ -12,12 +12,12 @@ It does not establish that the sessions are writing to the same files.
 
 The Orkest switch highlights queued checks and shows the count on hover. Requests for input take
 priority. The gate lists commands in order of elapsed wait. Reasons explain why each command is queued.
-History covers recent gated commands on this machine. It cannot attribute results to individual agents.
+Click the last check to see timings and history on this machine. Results cover all gated commands.
 
-**Message** opens a recipient search. **New** opens the launch form. **Inspect** opens one
+**Message** opens a recipient search. **New** opens the launch form. Click a request or a task in a shared worktree to open one
 session with its actions and its own draft. With panel focus, press `5` to go back,
 `1` to pick a recipient, `2` for a new agent, or `R` to refresh.
-**Pause for reboot** requests checkpoints on this machine. Check waiting agents, running
+The monitor icon opens **This machine**. **Pause for reboot** requests checkpoints. Check waiting agents, running
 commands and [resume points](../../docs/quiet.md) before restarting. **Resume** allows new work.
 When an agent needs input, the Orkest switch and its request light up. Click anywhere
 on the request to inspect that session. Reduced motion keeps the highlight steady.

@@ -10,6 +10,7 @@ import { renderQuota } from "./amp-usage.js";
 import { renderUsageToggle } from "./amp-wallets.js";
 import {
   ampPal,
+  ampTokens,
   control,
   renderQuietButton,
   drawer,
@@ -173,13 +174,14 @@ export function renderAmpDeskPanel(view, t) {
   const showSidebarUsage = !Boolean(shared(AMP_USAGE_DOCK_KEY)) || Boolean(view.overlayId);
   if (!showSidebarUsage && view.mode === "usage") view.mode = "agents";
 
-  const controls = { control, iconButton, GUTTER, TYPE, renderQuietButton };
+  const p = ampPal(t);
+  const tk = ampTokens();
+  const controls = { control, iconButton, GUTTER, renderQuietButton, p, tk,
+    TYPE: { title: tk.type.heading, body: tk.type.item, meta: tk.agentRow.metaSize } };
   const inbox = view.coordination ? null : view.inbox();
   if (inbox && !view.deskAction) view.followFocus(inbox);
   const selected = inbox && view.inboxSelection(inbox);
   const drawerHeight = Math.round(view.deckHeight * (selected ? 0.5 : 0.6));
-  const p = ampPal(t);
-
   return v_flex().id("ork-amp").size_full().min_h(0).overflow_hidden()
     .bg(view.isBare ? t.chrome : t.surface).font_family(monoFontFamily())
     .text_color(t.foreground).text_size(TYPE.body).track_focus(view.focusHandle).tab_stop(true)
