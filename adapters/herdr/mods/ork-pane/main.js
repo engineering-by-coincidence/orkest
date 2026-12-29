@@ -29,6 +29,7 @@ import {
   taskLinks,
 } from "./shared/identity.js";
 import { paneUsage, terminalUsage } from "./shared/quota-live.js";
+import { checkShell, stopShellCheck } from "./shared/resume.js";
 
 export { isAgentPane, paneContext, paneUsage, taskCaption, taskLinks, terminalUsage };
 
@@ -41,15 +42,18 @@ export default class OrkPane extends View {
   }
 
   close() {
+    stopShellCheck(this);
     this.copyTimer?.cancel?.();
     this.copyTimer = null;
   }
 
-  render() {
+  render(cx) {
     const paneId = props()?.pane;
     const allPanes = panes();
     const source = allPanes.find((item) => item.pane === paneId);
-    const { paneInfo, liveTerm } = paneContext(source, focused(), terminals(), allPanes);
+    const list = terminals();
+    const { paneInfo: shown, liveTerm } = paneContext(source, focused(), list, allPanes);
+    const paneInfo = checkShell(this, cx, shown, list);
     if (!paneInfo) return div();
 
     const base = theme();
@@ -109,7 +113,7 @@ export default class OrkPane extends View {
     const model = identity.modelShort;
     const effort = identity.effortLabel || rawEffort;
     const state =
-      { working: "Working", blocked: "Needs you", done: "Done", idle: "Idle" }[st] || "Unknown";
+      { working: "Working", blocked: "Needs you", done: "Done", idle: "Idle" }[st] || (paneInfo.resumed ? "Live" : "Unknown");
     const stateColor = st === "blocked" ? t.blocked : t.muted;
     const tint = paneInfo.focused ? sigColor : t.muted;
     const botTint = st === "blocked" ? t.blocked : tint;

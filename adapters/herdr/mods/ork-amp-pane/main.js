@@ -51,6 +51,7 @@ import {
   taskLinks,
 } from "./shared/identity.js";
 import { paneUsage, terminalUsage } from "./shared/quota-live.js";
+import { checkShell, stopShellCheck } from "./shared/resume.js";
 import {
   EQ_BANDS,
   formatClock,
@@ -116,6 +117,7 @@ export default class AmpPane extends View {
   }
 
   close() {
+    stopShellCheck(this);
     this.isDisposed = true;
     this.copyTimer?.cancel?.();
     this.copyTimer = null;
@@ -284,7 +286,9 @@ export default class AmpPane extends View {
     const paneId = props()?.pane;
     const allPanes = panes();
     const source = allPanes.find((item) => item.pane === paneId);
-    const { paneInfo, liveTerm } = paneContext(source, focused(), terminals(), allPanes);
+    const list = terminals();
+    const { paneInfo: shown, liveTerm } = paneContext(source, focused(), list, allPanes);
+    const paneInfo = checkShell(this, cx, shown, list);
     this.displayedPane = paneInfo;
     if (!paneInfo) return div();
 
@@ -346,7 +350,7 @@ export default class AmpPane extends View {
     const model = identity.modelShort;
     const effort = identity.effortLabel || rawEffort;
     const state =
-      { working: "WORKING", blocked: "NEEDS YOU", done: "DONE", idle: "IDLE" }[st] || "UNKNOWN";
+      { working: "WORKING", blocked: "NEEDS YOU", done: "DONE", idle: "IDLE" }[st] || (paneInfo.resumed ? "LIVE" : "UNKNOWN");
     const stateColor = st === "blocked" ? t.blocked : t.muted;
     const botTint = st === "blocked" ? t.blocked : paneInfo.focused ? sigColor : t.muted;
     const links = taskLinks(rawFocus).slice(0, width >= 700 ? 2 : Number(width >= 360));
