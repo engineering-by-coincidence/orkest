@@ -297,6 +297,9 @@ mod tests {
             fs::set_permissions(&fake_cargo, fs::Permissions::from_mode(0o755)).unwrap();
 
             let mut context = Context::capture();
+            // The pre-push hook discovers adapter tests from the root as well as running Cargo.
+            // This probe must never launch the real suites a second time.
+            context.root = dir.to_path_buf();
             context.cargo = fake_cargo.into_os_string();
             context.ci = true;
             assert!(run(&context, "pre-push", &[]));
@@ -311,6 +314,8 @@ mod tests {
                 "--exact",
                 "hooks::tests::a_hook_starts_cargo_without_git_variables",
             ])
+            .env_clear()
+            .env("PATH", &dir)
             .env(PROBE, &seen)
             .env("HOME", &dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
