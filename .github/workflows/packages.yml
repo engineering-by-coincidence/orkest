@@ -1,4 +1,4 @@
-name: Release packages
+name: Apple silicon packages for v0.2.0
 
 on:
   push:
@@ -14,32 +14,36 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: macos-15, platform: macos-arm64}
-          - {runner: macos-15-intel, platform: macos-x86_64}
-          - {runner: ubuntu-22.04, platform: linux-x86_64}
-          - {runner: ubuntu-22.04-arm, platform: linux-arm64}
+          - {runner: macos-26, variant: native}
+          - {runner: macos-15-intel, variant: universal}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
-      PACKAGE: ork-${{ matrix.platform }}
+      PACKAGE: ork-macos-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: da9fd908d49a2c2c9767655cc6c4a123f7c80569 # v0.2.0
           persist-credentials: false
       - run: rustup toolchain install
       - run: cargo build --release --locked --package ork
-      - name: Bundle the native binary and desktop adapters
+      - name: Build the Apple silicon slice alongside the Intel one
+        if: matrix.variant == 'universal'
+        run: |
+          set -eu
+          test "$(uname -m)" = x86_64
+          rustup target add aarch64-apple-darwin
+          cargo build --release --locked --package ork --target aarch64-apple-darwin
+          lipo -create target/release/ork target/aarch64-apple-darwin/release/ork -output target/universal
+          lipo -verify_arch arm64 x86_64 target/universal
+          codesign --force --sign - target/universal
+          codesign --verify --strict --all-architectures target/universal
+          mv target/universal target/release/ork
+      - name: Bundle the Apple silicon build and desktop adapters
         shell: bash
         run: |
           set -euo pipefail
-          case "$(uname -s)-$(uname -m)" in
-            Darwin-arm64) native=macos-arm64 ;;
-            Darwin-x86_64) native=macos-x86_64 ;;
-            Linux-aarch64) native=linux-arm64 ;;
-            Linux-x86_64) native=linux-x86_64 ;;
-            *) exit 1 ;;
-          esac
-          test "$PACKAGE" = "ork-$native"
+          lipo -verify_arch arm64 target/release/ork
           mkdir "$PACKAGE"
           git archive HEAD LICENSE README.md docs adapters/herdr adapters/macos adapters/plasma \
             ':(exclude)adapters/*/tests/*' | tar -xf - -C "$PACKAGE"
@@ -74,7 +78,7 @@ jobs:
           test -L "$HOME/.local/bin/ork"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ env.PACKAGE }}
+          name: ${{ env.PACKAGE }}-${{ matrix.variant }}
           path: ${{ env.PACKAGE }}.tar.gz
           if-no-files-found: error
           retention-days: 3
