@@ -107,6 +107,14 @@ jobs:
             report=$(sh "$helper" box "$PWD" test.html)
             grep -q '<iframe sandbox .*&lt;script&gt;' "$report"
             if grep -q '<script>' "$report"; then exit 1; fi
+            printf '\000\000\000\030ftypisom\000\000\002\000isomiso2' > 'a b.mp4'
+            dd if=/dev/zero bs=1048576 count=8 >> 'a b.mp4' 2>/dev/null
+            info=$(sh "$helper" box "$PWD" "./a b.mp4")
+            read -r copy size checksum <<< "$info"
+            for offset in 0 4194304 8388608; do
+              sh "$helper" box "$PWD" "./a b.mp4" "$copy" "$offset" "$size" "$checksum"
+            done
+            cmp 'a b.mp4' "$copy"
           )
           sh install.sh
           changes=$(sh adapters/herdr/install.sh --check --ork "$HOME/.local/bin/ork")
