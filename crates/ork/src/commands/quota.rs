@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use ork_harness::usage::{self, Credits, Usage};
 use ork_harness::{Harness, Launcher, Worker};
 use ork_home::Home;
-use ork_quota::{Account, Mode, PaceNote, Quota, Reading, Window};
-use ork_sessions::Sessions;
+use ork_quota::{Account, ForModel, Mode, PaceNote, Quota, Reading, Window};
+use ork_sessions::{Session, Sessions};
 use rustix::process::setsid;
 use serde::Serialize;
 
@@ -90,20 +90,38 @@ pub(crate) fn can_probe(harness: &str, account: &str, environment: &Environment)
     session_probe(harness, account, environment).is_some()
 }
 
-/// Detached background entry point: asks one session's account and renews the labels in Herdr.
-pub(crate) fn refresh_session(harness: Harness, session_id: &str, environment: &Environment) {
-    let _ = setsid();
-    let Ok(home) = home(environment) else {
-        return;
-    };
+/// The only quota data Herdr carries between machines.
+pub(crate) fn windows(home: &Home, session: &Session) -> Option<ForModel> {
+    Quota::new(home.root()).cached_for_model(
+        &session.harness,
+        &session.account,
+        session.model.as_deref(),
+    )
+}
+
+/// A remote pane reads the same slice as the label. Only a detached hook refreshes an account.
+pub(crate) fn for_session(
+    harness: Harness,
+    session_id: &str,
+    label: bool,
+    environment: &Environment,
+) -> Result<(), Error> {
+    if !label {
+        let _ = setsid();
+    }
+    let home = home(environment)?;
     let sessions = Sessions::new(home.root());
     let now = environment::now().as_secs();
-    let Some(session) = sessions.get(harness.name(), session_id, now) else {
-        return;
-    };
+    let found = sessions
+        .get(harness.name(), session_id, now)
+        .filter(|it| it.id == session_id && it.harness == harness.name());
+    if label {
+        return output::line(&found.and_then(|session| windows(&home, &session)));
+    }
+    let Some(session) = found else { return Ok(()) };
     let Some((account, probe)) = session_probe(&session.harness, &session.account, environment)
     else {
-        return;
+        return Ok(());
     };
     let ran = Quota::new(home.root()).refresh_one(
         &account,
@@ -113,6 +131,7 @@ pub(crate) fn refresh_session(harness: Harness, session_id: &str, environment: &
     if ran {
         crate::herdr::renew_quotas(&home, &sessions, &session, None, environment);
     }
+    Ok(())
 }
 
 fn single_account(

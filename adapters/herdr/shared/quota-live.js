@@ -136,7 +136,7 @@ export function remoteUsage(labels = {}, now = Date.now()) {
   if (parts.length === 0) return unavailableRemote("Remote label has no valid quota windows.");
   const label = usageLabel(parts, stale);
   return {
-    remoteSnapshot: { raw, session, harness, model, validUntil, staleAt: stale ? null : staleAt },
+    remoteSnapshot: { raw, session, harness, model, readSec, validUntil, staleAt: stale ? null : staleAt },
     label,
     warning,
     stale: Boolean(stale || hasStaleWindow),
@@ -387,6 +387,7 @@ export function terminalUsage(telemetry, address, term, harness, model, now = Da
           label: "Stale · " + reading.label,
           warning: true,
           stale: true,
+          remoteSnapshot: snapshot,
           windows: reading.windows,
           hint: "Waiting for a newer remote reading.",
         };
