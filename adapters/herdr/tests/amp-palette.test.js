@@ -166,6 +166,21 @@ describe("shared pane-model, structured quota windows, remote isolation, and wal
     assert.equal(ctx.liveTerm.labels["ork.name"], "mars-a1");
   });
 
+  it("keeps the resumed conversation in an unfocused header when Herdr reports only the shell", () => {
+    const source = { terminal: "t1", pane: "p1", program: { shell: true }, app: null };
+    const host = { address: "t1", labels: { "ork.session": "s", "ork.harness": "claude-code" } };
+    const child = { address: "t2", parent: "t1", state: "live", labels: { "ork.session": "s" },
+      program: { agent: true }, report: { app: "claude-code" } };
+    const shown = (terms, focused = { pane: "p2" }) => paneContext(source, focused, [host, ...terms]).paneInfo.terminal;
+    assert.equal(shown([child]), "t2");
+    assert.equal(shown([child], { pane: "p1", shown: null }), "t1");
+    assert.equal(paneContext(source, null, [host, child], [{ terminal: "t2" }]).paneInfo.terminal, "t1");
+    assert.equal(shown([{ ...child, state: "finished" }]), "t1");
+    assert.equal(shown([{ ...child, report: { app: "codex" } }]), "t1");
+    assert.equal(shown([{ ...child, parent: "t3" }]), "t1");
+    assert.equal(shown([child, { ...child, address: "t3" }]), "t1");
+  });
+
   it("emits structured windows on percentage readings without string re-parsing", () => {
     const nowSec = 1_780_000_000;
     const nowMs = nowSec * 1000;
