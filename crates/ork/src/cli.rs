@@ -96,6 +96,9 @@ pub(crate) enum Command {
         harness: Option<Harness>,
         #[arg(long, hide = true, requires = "harness")]
         session: Option<String>,
+        /// Read one Herdr session's cached window label without probing its account.
+        #[arg(long, hide = true, requires = "session", conflicts_with_all = ["on", "refresh", "cached"])]
+        label: bool,
     },
     /// Hand a task to another model, which works here by itself.
     ///

@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createMockCx, getHerdrCalls, resetHerdrStubs } from "./helpers/herdr-stubs.js";
+
+const { readPaneQuota } = await import("../shared/remote-quota.js");
+const now = Math.floor(Date.now() / 1000);
+const label = (left, age = 0) => JSON.stringify({ read: now - age, windows: [{ minutes: 300, name: "5h", left }] });
+
+test("a missing or expired remote label recovers only from that session's source cache", async () => {
+  const cx = createMockCx(), view = {};
+  let retry;
+  cx.timer.after = (_ms, callback) => { retry = callback; return { cancel() {} }; };
+  const labels = { "ork.session": "session-1", "ork.harness": "codex", "ork.quota": label(8, 4000) };
+  const term = { address: "box/t1", state: "live", labels };
+  const telemetry = { byTerminal: { "box/t1": { label: "local 100%" } } };
+  const read = () => readPaneQuota(view, cx, telemetry, term.address, term, "codex", "");
+  let response = label(32);
+  resetHerdrStubs({ isChecking: false, exec: async () => ({ code: 0, stdout: response }) });
+  assert.equal(read().label, "Remote · unavailable");
+  read();
+  await Promise.all(cx.spawned);
+  assert.equal(getHerdrCalls().exec.length, 1);
+  const call = getHerdrCalls().exec[0];
+  assert.equal(call.opts.on, "box");
+  assert.deepEqual(call.args.slice(-6), ["quota", "--label", "--harness", "codex", "--session", "session-1"]);
+  assert.match(read().label, /32%/);
+  response = label(27);
+  retry(cx);
+  read();
+  await Promise.all(cx.spawned);
+  assert.match(read().label, /27%/);
+  labels["ork.quota"] = label(13);
+  assert.match(read().label, /13%/);
+  delete labels["ork.quota"];
+  read();
+  await Promise.resolve();
+  labels["ork.session"] = "session-2";
+  response = "null";
+  assert.equal(read().label, "Remote · unavailable");
+  await Promise.all(cx.spawned);
+  assert.match(read().hint, /prompt/);
+  delete labels["ork.session"];
+  read();
+  assert.equal(getHerdrCalls().exec.length, 4);
+});
+
+test("the source cannot roll back a newer label or use the client account", async () => {
+  const cx = createMockCx(), view = {}, address = "remote/t2";
+  const labels = { "ork.session": "abc", "ork.harness": "codex", "ork.quota": label(42, 940) };
+  const term = { address, state: "live", labels };
+  const read = () => readPaneQuota(view, cx, {}, address, term, "codex", "");
+  resetHerdrStubs({ isChecking: false, exec: async () => ({ code: 0, stdout: label(30, 1200) }) });
+  read();
+  await Promise.all(cx.spawned);
+  assert.match(read().label, /42%/);
+  assert.ok(read().stale);
+  delete labels["ork.quota"];
+  resetHerdrStubs({ isChecking: false, exec: async () => ({ code: 2 }) });
+  read();
+  await Promise.all(cx.spawned);
+  assert.equal(read().label, "Remote · unavailable");
+  assert.match(read().hint, /source machine/);
+});

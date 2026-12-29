@@ -263,9 +263,7 @@ fn write_labels(
 }
 
 fn quota_label(home: &Home, session: &Session) -> Option<String> {
-    Quota::new(home.root())
-        .cached_for_model(&session.harness, &session.account, session.model.as_deref())
-        .and_then(|slice| serde_json::to_string(&slice).ok())
+    quota::windows(home, session).and_then(|slice| serde_json::to_string(&slice).ok())
 }
 
 fn maybe_refresh_quota(home: &Home, session: &Session, environment: &Environment) {

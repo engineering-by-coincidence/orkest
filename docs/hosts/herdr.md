@@ -75,6 +75,13 @@ old, a hook starts at most one detached background process (`setsid`, no standar
 not waited on). It asks that single account, merges the answer into `quota/readings.json`, and
 renews the session's `ork.quota` label. Sessions outside Herdr and delegated workers never start it.
 
+When a remote pane has a missing or stale label, its header asks the terminal's own machine
+through Herdr Core for `ork quota --label --harness <harness> --session <id>`. This internal
+request returns only the cached windows above for the exact open session, or `null`. It never
+requests a vendor refresh. It retries once a minute while visible and stops when the label is
+fresh. A reading older than an hour is discarded. After restoring a shell the session may need
+its first prompt to register its account again. A local account cannot fill that gap.
+
 ## Worker labels
 
 When `ork run` or `ork consult` starts a worker from a terminal of Herdr, it opens a child terminal

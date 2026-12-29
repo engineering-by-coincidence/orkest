@@ -72,9 +72,10 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             cached,
             harness,
             session,
+            label,
         } => {
             if let (Some(harness), Some(session)) = (harness, session) {
-                quota::refresh_session(*harness, session, environment);
+                quota::for_session(*harness, session, *label, environment)?;
             } else {
                 output::emit(&quota::run(*refresh, *cached, environment)?, format)?;
             }

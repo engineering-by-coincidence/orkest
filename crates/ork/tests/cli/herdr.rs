@@ -305,6 +305,39 @@ fn codex_shared_server_labels_one_window_and_refuses_ambiguous_twins() {
 }
 
 #[test]
+fn remote_quota_recovery_returns_only_the_open_sessions_current_model_windows() {
+    let sandbox = Sandbox::new();
+    let core = StandInCore::start(&sandbox);
+    core.add_own_terminal("t1", Path::new("/"));
+    claude(
+        &sandbox,
+        "Current session: 40% used\nCurrent week (Fable): 5% used",
+    );
+    read_quota(&sandbox, &[]);
+    let begins = event(
+        "UserPromptSubmit",
+        ID,
+        json!({ "model": "claude-opus-4-7" }),
+    );
+    send_in(&sandbox, &core, "t1", "claude-code", &begins);
+    let mut expected: Value = serde_json::from_str(&core.labels("t1")["ork.quota"]).unwrap();
+    assert_eq!(expected["windows"].as_array().unwrap().len(), 1);
+    expected["windows"][0]["left"] = json!(25.0);
+    change_saved(&sandbox, |saved| {
+        saved[0]["usage"]["pools"][0]["windows"][0]["left"] = json!(25.0);
+    });
+    let read = |harness: &str, id: &str| {
+        let result = sandbox.ork(&["quota", "--label", "--harness", harness, "--session", id]);
+        assert_eq!(result.code, Some(0), "{}", result.stderr);
+        serde_json::from_str::<Value>(&result.stdout).unwrap()
+    };
+    assert_eq!(read("claude-code", ID), expected);
+    assert_eq!(read("codex", ID), Value::Null);
+    assert_eq!(read("claude-code", "missing"), Value::Null);
+    assert_eq!(sandbox.ork(&["quota", "--label"]).code, Some(2));
+}
+
+#[test]
 fn a_reading_that_something_else_asked_for_reaches_every_session_of_the_account() {
     let sandbox = Sandbox::new();
     let core = StandInCore::start(&sandbox);
