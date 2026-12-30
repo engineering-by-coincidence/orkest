@@ -63,7 +63,7 @@ describe("installed Winamp chrome mods: pane, tabs, side, deck, toast, and empty
         },
       },
       {
-        address: "t2",
+        address: "t2", pid: 7,
         state: "live",
         cwd: "/work/app",
         program: { key: "zsh", name: "zsh", shell: true, agent: false },

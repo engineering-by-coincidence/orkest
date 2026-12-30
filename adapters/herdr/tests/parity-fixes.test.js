@@ -18,33 +18,7 @@ import {
 } from "./helpers/herdr-stubs.js";
 import { withInstalledMods } from "./helpers/installed-mods.js";
 
-function findElementById(node, targetId) {
-  if (!node || typeof node !== "object") return null;
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      const hit = findElementById(item, targetId);
-      if (hit) return hit;
-    }
-    return null;
-  }
-  if (node.elementId === targetId) return node;
-  for (const child of node.childrenList || []) {
-    const hit = findElementById(child, targetId);
-    if (hit) return hit;
-  }
-  return null;
-}
-
-function collectAttrValues(node, attrName, out = []) {
-  if (!node || typeof node !== "object") return out;
-  if (Array.isArray(node)) {
-    for (const item of node) collectAttrValues(item, attrName, out);
-    return out;
-  }
-  if (node.attrs && attrName in node.attrs) out.push(node.attrs[attrName]);
-  for (const child of node.childrenList || []) collectAttrValues(child, attrName, out);
-  return out;
-}
+import { collectAttrValues, findElementById } from "./helpers/element-tree.js";
 
 describe("GPUI parity regression fixes", () => {
   let herdrHome;

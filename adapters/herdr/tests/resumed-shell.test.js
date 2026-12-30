@@ -18,8 +18,8 @@ const term = { address: pane.terminal, pid: 7, foreground: { pid: 42 }, labels, 
 test("both headers recognize a live resume inside Bash and retire it when it exits", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ork-shell-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, "ps"), '#!/bin/sh\nprintf "%s\\n" "$ROWS"\n', { mode: 0o700 });
-  writeFileSync(join(dir, "pgrep"), "#!/bin/sh\necho 5\n", { mode: 0o700 });
+  writeFileSync(join(dir, "ps"), '#!/bin/sh\nprintf "%s\\n" "${ROWS:-bash}"\n', { mode: 0o700 });
+  writeFileSync(join(dir, "pgrep"), '#!/bin/sh\n[ -n "$ROWS" ] && echo 5\n', { mode: 0o700 });
   execFileSync("sh", [fileURLToPath(new URL("../install.sh", import.meta.url)), "--ork", join(dir, "ps")], {
     env: { ...process.env, HERDR_APP_HOME: dir },
   });
@@ -50,6 +50,12 @@ test("both headers recognize a live resume inside Bash and retire it when it exi
     rows = "42 codex codex resume other\n43 codex codex resume " + session + "\n42 echo echo resume " + session;
     cx.intervals.find((i) => i.ms >= 5000).fn(cx);
     await Promise.all(cx.spawned.slice(-1));
+    assert.doesNotMatch(header(), /Resume mars/);
+    await resumeInPane(target, cx);
+    assert.deepEqual(getHerdrCalls().hc, []);
+    rows = "";
+    cx.intervals.find((i) => i.ms >= 5000).fn(cx);
+    await Promise.all(cx.spawned.slice(-1));
     assert.match(header(), /Resume mars/);
     assert.equal(confirmedPanes()[0].program.name, "bash");
     assert.equal(visibleAgents().length, 0);
@@ -62,12 +68,14 @@ test("the Winamp roster discovers a restored shell before its tab is opened", as
   resetHerdrStubs({ panes: [{ ...pane, tab: "hidden" }], terminals: [term], isChecking: false, exec });
   await refreshBackground();
   assert.equal(visibleAgents()[0].address, term.address);
+  const second = { ...term, address: "box/t9", pid: 15 };
+  assert.equal(resumeTarget({ ...pane, terminal: second.address }, [term, second]).existing, term.address);
 });
 
 test("a restored Claude child must resume this exact conversation directly under the shell", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ork-claude-shell-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, "ps"), '#!/bin/sh\nprintf "%s\\n" "$ROWS"\n', { mode: 0o700 });
+  writeFileSync(join(dir, "ps"), '#!/bin/sh\nprintf "%s\\n" "${ROWS:-bash}"\n', { mode: 0o700 });
   writeFileSync(join(dir, "pgrep"), '#!/bin/sh\n[ "$4" = claude ] && echo 5\n', { mode: 0o700 });
   const shell = { ...term, labels: { ...labels, "ork.harness": "claude-code" } };
   let rows;
@@ -168,4 +176,35 @@ test("only show the child that was created under this shell on this machine", as
     assert.deepEqual(getHerdrCalls().run, parent === term.address
       ? [{ name: "terminal.show", args: { pane: "p1", terminal: "box/t2" } }] : []);
   }
+});
+
+test("a restored Antigravity shell cannot launch a second copy, including during startup", async () => {
+  const shell = { ...term, labels: { ...labels, "ork.harness": "antigravity" } };
+  const target = resumeTarget(pane, [shell]);
+  assert.equal(resumeTarget(pane, [{ ...shell, pid: null, foreground: null }]), null);
+  for (const stdout of ["1", "", "unknown"]) {
+    const exec = async (cmd, args) => {
+      assert.equal(args.at(-1), "agy");
+      return { code: 0, stdout };
+    };
+    resetHerdrStubs({ panes: [pane], terminals: [shell], isChecking: false, exec });
+    const cx = createMockCx(), view = {};
+    checkShell(view, cx, pane, [shell]);
+    await Promise.all(cx.spawned);
+    const shown = checkShell(view, cx, pane, [shell]);
+    if (stdout === "1") assert.equal(shown.program.key, "agy");
+    assert.equal(resumeTarget(shown, [shell]), null);
+    await resumeInPane(target, cx);
+    assert.deepEqual(getHerdrCalls().hc, []);
+  }
+});
+
+test("a successful launch with delayed terminal metadata cannot be retried immediately", async () => {
+  const exec = async () => ({ code: 0, stdout: "0" });
+  const hc = async () => ({ code: 0, stdout: '{"address":"box/t7"}' });
+  resetHerdrStubs({ panes: [pane], terminals: [term], exec, hc });
+  const target = resumeTarget(pane, [term]);
+  await resumeInPane(target, createMockCx());
+  await resumeInPane(target, createMockCx());
+  assert.equal(getHerdrCalls().hc.length, 1);
 });
