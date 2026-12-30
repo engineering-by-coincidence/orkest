@@ -2,6 +2,7 @@
 // Agents, mail, worker runs, and account quotas share a dock or floating view.
 
 import { InputState, ScrollHandle } from "gpui-base";
+import { hasUsageDock } from "./shared/block-visibility.js";
 import { AgentDesk } from "./shared/desk.js";
 import {
   checking,
@@ -235,6 +236,10 @@ export default class OrkMod extends AgentDesk {
   async applyCommand(command, asyncCx) {
     if (command === "focus") {
       this.focusHandle?.focus?.();
+      return;
+    }
+    if (["usage", "quota"].includes(command) && hasUsageDock(layout())) {
+      run("ork-amp.usage");
       return;
     }
     if (["agents", "inbox", "peers", "usage", "quota"].includes(command)) {

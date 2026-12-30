@@ -20,22 +20,6 @@ export function renderProgramIcon(program, size, color) {
     : image(program.icon).w(size).h(size).flex_none();
 }
 
-function renderActionButton(t, id, iconName, label, command, args) {
-  return div()
-    .id(id)
-    .p(3)
-    .rounded(4)
-    .text_color(t.dim)
-    .tooltip(label)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => {
-      cx.stop_propagation();
-      run(command, args);
-    })
-    .child(svg(`mods/pane/${iconName}.svg`).size(13));
-}
-
 export function renderUsageButton(paneId, reading, t) {
   const label = reading?.label || "Usage";
   return Button.new("ph-usage-" + paneId)
@@ -133,42 +117,6 @@ export function appendZoomPill(container, paneId, paneInfo, allPanes, t) {
   );
 }
 
-export function appendHoverControls(container, paneId, paneInfo, t) {
-  return container.child(
-    h_flex()
-      .flex_none()
-      .items_center()
-      .gap(2)
-      .child(
-        renderActionButton(t, `ph-r-${paneId}`, "split-right", "Split right", "pane.split", {
-          direction: "right",
-          pane: paneId,
-        }),
-      )
-      .child(
-        renderActionButton(t, `ph-d-${paneId}`, "split-down", "Split down", "pane.split", {
-          direction: "down",
-          pane: paneId,
-        }),
-      )
-      .child(
-        renderActionButton(
-          t,
-          `ph-z-${paneId}`,
-          paneInfo.zoomed ? "unzoom" : "zoom",
-          paneInfo.zoomed ? "Unzoom pane" : "Zoom pane",
-          "pane.zoom",
-          { pane: paneId },
-        ),
-      )
-      .child(
-        renderActionButton(t, `ph-x-${paneId}`, "close", "Close pane", "pane.close", {
-          pane: paneId,
-        }),
-      ),
-  );
-}
-
 export function renderPlainShellHeader(view, paneId, paneInfo, allPanes, t, background) {
   const resume = resumeTarget(paneInfo, terminals());
   const fallbackTitle =
@@ -177,6 +125,7 @@ export function renderPlainShellHeader(view, paneId, paneInfo, allPanes, t, back
       : null;
   const displayName =
     paneInfo.name ||
+    (["ork", "ork-amp"].includes(paneInfo.mod) && "Orkest") ||
     ((paneInfo.program?.agent || paneInfo.program?.shell) && paneInfo.program.name) ||
     fallbackTitle ||
     paneInfo.program?.name ||
@@ -193,8 +142,9 @@ export function renderPlainShellHeader(view, paneId, paneInfo, allPanes, t, back
     .items_center()
     .when(!background, (el) => el.bg(t.background))
     .text_size(PRIMARY)
-    .on_hover((isHovered, cx) => {
-      view.isHovered = isHovered;
+    .on_size_change(({ width }, cx) => {
+      if (Math.abs(view.barWidth - width) < 4) return;
+      view.barWidth = width;
       cx.notify();
     })
     .on_click(() => run("pane.focus", { pane: paneId }))
@@ -208,15 +158,14 @@ export function renderPlainShellHeader(view, paneId, paneInfo, allPanes, t, back
     )
     .child(
       div()
-        .flex_none()
+        .min_w(0).flex_initial()
         .truncate()
         .max_w(220)
         .font_medium()
         .text_color(paneInfo.focused ? t.foreground : t.muted)
         .child(displayName),
     )
-    .when(paneInfo.zoomed, (el) => appendZoomPill(el, paneId, paneInfo, allPanes, t))
+    .when(paneInfo.zoomed && view.barWidth >= 380, (el) => appendZoomPill(el, paneId, paneInfo, allPanes, t))
     .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(locationText))
-    .when(Boolean(resume), (el) => el.child(resumeButton(resume, t)))
-    .when(view.isHovered, (el) => appendHoverControls(el, paneId, paneInfo, t));
+    .when(Boolean(resume), (el) => el.child(resumeButton(resume, t)));
 }

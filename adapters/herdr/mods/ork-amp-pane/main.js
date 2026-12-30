@@ -50,6 +50,7 @@ import {
   taskCaption,
   taskLinks,
 } from "./shared/identity.js";
+import { renderDetails } from "./shared/pane-details.js";
 import { paneUsage, terminalUsage } from "./shared/quota-live.js";
 import { readPaneQuota, stopPaneQuota } from "./shared/remote-quota.js";
 import { checkShell, stopShellCheck } from "./shared/resume.js";
@@ -74,8 +75,13 @@ import { getVisMode, setPaneVisMode } from "./vis-meters.js";
 export { isAgentPane, paneContext, paneUsage, taskCaption, taskLinks, terminalUsage };
 
 export default class AmpPane extends View {
-  init(_props, cx) {
-    this.isHovered = false;
+  init(initial, cx) {
+    if (!initial?.forPane && (initial?.role || props()?.role) === "details") {
+      this.details = new Map();
+      if (!checking()) this.startCommandLoop(cx);
+      return;
+    }
+    this.paneId = initial?.forPane;
     this.isTickerHovered = false;
     this.isCopied = false;
     this.barWidth = 720;
@@ -111,13 +117,19 @@ export default class AmpPane extends View {
     this.soloUntil = 0;
     this.soloStep = 0;
     this.soloSeed = 0;
-    if (!checking()) {
+    if (!checking() && !this.paneId) {
       this.startSampler(cx);
       this.startCommandLoop(cx);
     }
   }
 
   close() {
+    if (this.details) {
+      this.isDisposed = true;
+      for (const child of this.details.values()) child.close();
+      this.details.clear();
+      return;
+    }
     stopShellCheck(this);
     stopPaneQuota(this);
     this.isDisposed = true;
@@ -238,10 +250,13 @@ export default class AmpPane extends View {
           toggleStatusExpand(asyncCx, true);
           asyncCx.notify();
         } else if (command === "vis") {
-          const myPane = props()?.pane;
-          if (myPane && focused()?.pane === myPane) this.cycleVisualizer(asyncCx, myPane);
+          const id = focused()?.pane;
+          if (this.details) this.details.get(id)?.cycleVisualizer(asyncCx, id);
+          else if (id && props()?.pane === id) this.cycleVisualizer(asyncCx, id);
         } else if (command === "phosphor") {
-          this.cyclePhosphor(asyncCx, true);
+          if (this.details) {
+            for (const child of this.details.values()) child.cyclePhosphor(asyncCx, true);
+          } else this.cyclePhosphor(asyncCx, true);
         }
       }
     });
@@ -282,10 +297,11 @@ export default class AmpPane extends View {
   }
 
   render(cx) {
+    if (this.details) return renderDetails(this.details, AmpPane, cx);
     if (!checking() && herdrWindow()?.visible && !this.sampler) {
       this.startSampler(cx);
     }
-    const paneId = props()?.pane;
+    const paneId = this.paneId || props()?.pane;
     const allPanes = panes();
     const source = allPanes.find((item) => item.pane === paneId);
     const list = terminals();
@@ -337,7 +353,7 @@ export default class AmpPane extends View {
     const sigColor = t[martianColorKey(fullAgentName)] || t.accent;
 
     const st = resolvePaneStatus(paneInfo.status, field("state"));
-    const rawFocus = field("focus");
+    const rawFocus = field("focus") || sharedAgent?.task || "";
     const repo = repoBasename(paneInfo.cwd);
     const cleanPaneTitle =
       paneInfo.title &&
@@ -349,7 +365,7 @@ export default class AmpPane extends View {
     const task = rawFocus || cleanPaneTitle || repo;
     const width = this.barWidth / (Number(settings().zoom) || 1);
     const available =
-      width - (this.isHovered ? 96 : 0) - (paneInfo.zoomed && width >= 350 ? 94 : 0);
+      width - (paneInfo.zoomed && width >= 350 ? 94 : 0);
     const model = identity.modelShort;
     const effort = identity.effortLabel || rawEffort;
     const state =

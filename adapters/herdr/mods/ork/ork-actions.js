@@ -6,6 +6,7 @@ import {
   exec,
   hc,
   home,
+  layout,
   notify,
   readTextFile,
   setBadge,
@@ -14,6 +15,7 @@ import {
   terminals,
 } from "herdr";
 
+import { hasUsageDock } from "./shared/block-visibility.js";
 import {
   applyQuotaPayload,
   publishTelemetryFor,
@@ -40,7 +42,7 @@ export function readOrkJson(view, args, timeout = 7000) {
 }
 
 export function publishOrkTelemetry(view) {
-  publishTelemetryFor(view, { setSharedFn: setShared, terminalsFn: terminals });
+  if (!hasUsageDock(layout())) publishTelemetryFor(view, { setSharedFn: setShared, terminalsFn: terminals });
 }
 
 export function refreshBalancesForView(view) {
@@ -87,6 +89,7 @@ export async function refreshAllForView(view, cx, { forceQuota = false } = {}) {
     const { forceAllowed, shouldReadCache, shouldFetchQuota } = quotaRefreshPlan(view, {
       usageOpen,
       panelShown,
+      manageQuota: !hasUsageDock(layout()),
       forceQuota,
     });
     if (shouldReadCache) {

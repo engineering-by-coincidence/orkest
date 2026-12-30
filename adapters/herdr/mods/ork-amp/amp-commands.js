@@ -1,7 +1,8 @@
 // Usage dock and desktop command routing for the AMP desk.
-import { shared } from "herdr";
+import { hasUsageDock } from "./shared/block-visibility.js";
+import { layout, shared } from "herdr";
 import { isAmpUsageOpen } from "./amp-actions.js";
-import { AMP_USAGE_DOCK_KEY, AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palette.js";
+import { AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palette.js";
 
 export async function applyAmpCommand(view, command, asyncCx) {
   if (view.isUsageDock) {
@@ -29,7 +30,7 @@ export async function applyAmpCommand(view, command, asyncCx) {
     return;
   }
   if (command === "usage" || command === "quota") {
-    if (Boolean(shared(AMP_USAGE_DOCK_KEY)) && !view.overlayId) return;
+    if (hasUsageDock(layout())) return;
     view.navigate(command);
     view.focusHandle?.focus?.();
     asyncCx.notify();

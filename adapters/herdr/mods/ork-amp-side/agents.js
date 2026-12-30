@@ -15,13 +15,12 @@ import {
   spaces,
   terminals,
 } from "herdr";
-import { visibleAgents as agents } from "./shared/restored.js";
+import { visibleAgents as agents } from "./shared/navigation.js";
 import { refreshBackground } from "./shared/resume.js";
 
 import {
   appIcon,
   groupedBySpace,
-  labelsFor,
   mark,
   renderAgentRow,
   renderAgentSubRow,
@@ -193,12 +192,12 @@ export class AgentList {
     }
   }
 
-  rows(t, rail) {
+  rows(t, rail, roster) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
     const focus = focused();
     const shown = focus?.shown || focus?.terminal || (!focus?.pane && focus?.agent);
-    const list = agents().map((source) => {
+    const list = roster.map((source) => {
       const agent = focus ? { ...source, focused: shown === source.address } : source;
       const request = this.pendingPins.get(agent.address);
       if (!request?.visible) return agent;
@@ -281,7 +280,6 @@ export class AgentList {
       );
     }
 
-    const titles = labelsFor(ordered.map(({ agent }) => agent));
     const spaceColors = shared("space.colors") || {};
     const activeSpaceId = spaces().find((s) => s.active)?.id || "";
     const groups = pinned.length ? [{ id: "pinned", label: "PINNED", members: pinned }] : [];
@@ -424,7 +422,6 @@ export class AgentList {
                 this,
                 t,
                 a,
-                titles.get(a.address),
                 kids,
                 now,
                 byPriority,

@@ -9,18 +9,6 @@
   },
   "palette": [
     {
-      "title": "Orkest Amp: Open Agents Panel",
-      "command": "pane.split",
-      "args": {
-        "direction": "right",
-        "mod": "ork-amp",
-        "props": {
-          "mode": "agents"
-        }
-      },
-      "words": "amp winamp orkest agents sessions workers"
-    },
-    {
       "title": "Orkest Amp: Floating Desk",
       "command": "mod.open",
       "args": {
@@ -30,14 +18,7 @@
     },
     {
       "title": "Orkest Amp: Usage",
-      "command": "pane.split",
-      "args": {
-        "direction": "right",
-        "mod": "ork-amp",
-        "props": {
-          "mode": "usage"
-        }
-      },
+      "command": "ork-amp.usage",
       "words": "amp winamp orkest quota monitor usage limits balances"
     },
     {

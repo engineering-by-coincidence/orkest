@@ -1,0 +1,13 @@
+{
+  "title": "Orkest Go to",
+  "place": "none",
+  "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 620, "height": 0.8 },
+  "palette": [
+    {
+      "title": "Orkest: Go to tab, space or agent",
+      "command": "mod.open",
+      "args": { "name": "ork-picker" },
+      "words": "orkest search find task agent session all spaces"
+    }
+  ]
+}

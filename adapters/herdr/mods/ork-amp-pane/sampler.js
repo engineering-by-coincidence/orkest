@@ -1,5 +1,6 @@
 // Terminal-output spectrum sampler and WindowShade / Expanded layout height controls for `ork-amp-pane`.
 
+import { findNode } from "./shared/sidebar.js";
 import {
   agents,
   checking,
@@ -53,37 +54,11 @@ function rowDiffScore(prev, next) {
 }
 
 export function setLayoutPaneHeight(height) {
-  const root = layout();
-  if (!root || typeof root !== "object") return;
-  const clone = JSON.parse(JSON.stringify(root));
-  let changed = false;
-  const walk = (node) => {
-    if (!node || typeof node !== "object") return;
-    if (node.id === "main" && node.content?.pane?.header) {
-      if (node.content.pane.header.height !== height) {
-        node.content.pane.header.height = height;
-        changed = true;
-      }
-    }
-    if (Array.isArray(node.children)) node.children.forEach(walk);
-  };
-  walk(clone);
-  if (changed) run("layout.set", { layout: clone });
+  run("layout.resize", { id: "pane-details", px: height });
 }
 
 export function getLayoutPaneHeight() {
-  const root = layout();
-  const findMain = (node) => {
-    if (!node || typeof node !== "object") return null;
-    if (node.id === "main") return node;
-    for (const c of node.children ?? []) {
-      const hit = findMain(c);
-      if (hit) return hit;
-    }
-    return null;
-  };
-  const h = findMain(root)?.content?.pane?.header?.height;
-  return typeof h === "number" ? h : FULL_HEIGHT;
+  return findNode(layout(), "pane-details")?.size?.px || FULL_HEIGHT;
 }
 
 export function isShadedLayout() {
@@ -124,7 +99,7 @@ export function toggleStatusExpand(_cx = null, dedupe = false) {
 }
 
 export function publishPaneStreaming(view, next) {
-  const paneId = props()?.pane;
+  const paneId = view.paneId || props()?.pane;
   if (!paneId || checking()) return;
   if (view.publishedStreaming === next) return;
   view.publishedStreaming = next;
@@ -136,7 +111,7 @@ export function publishPaneStreaming(view, next) {
 }
 
 export function samplePaneActivity(view, cx) {
-  const paneId = props()?.pane;
+  const paneId = view.paneId || props()?.pane;
   const paneInfo = view.displayedPane;
   const tab = focused()?.tab;
   if (!paneInfo || paneInfo.pane !== paneId || (tab && tab !== paneInfo.tab)) return;

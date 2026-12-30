@@ -99,32 +99,6 @@ export function tabLabelMaxWidth(tabWidth, tabCount, isActive, isCompact, should
   return Math.min(singleCap, Math.max(Math.min(minFloor, singleCap), Math.min(maxCap, share)));
 }
 
-export function cleanTitle(raw) {
-  return (raw ?? "")
-    .replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "")
-    .replace(/^\[ [!.] \] /u, "")
-    .replace(/\s*\|\s*[0-9a-f]{6,}[0-9a-f-….]*$/iu, "")
-    .trim();
-}
-
-export function tabLabel(tab, lead) {
-  const prog = lead?.program?.name;
-  const base = tab.named ? tab.name : prog ?? "Terminal";
-  if (!lead?.program?.agent) return base;
-  const live = cleanTitle(lead.title);
-  const strippedPath = (lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, "");
-  const isPath = /^[~/]|^[A-Za-z]:\\/u.test(strippedPath);
-  const isTelling = Boolean(
-    live &&
-    live !== lead.terminal &&
-    live !== prog &&
-    !isPath &&
-    !live.includes("@") &&
-    live.toLowerCase() !== lead.program.key,
-  );
-  return (tab.name === prog || !tab.named) && isTelling ? live : base;
-}
-
 export function shownPanel(panel, body) {
   return panel && !panel.hidden ? body?.active ?? null : null;
 }

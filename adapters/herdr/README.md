@@ -3,10 +3,40 @@
 Herdr Desktop integration for `ork`, shipping two workspace looks on one shared data and action
 layer (`adapters/herdr/shared/*.js`).
 
+### Find a session
+
+Agent tabs show the task alongside the space and host when there’s room. A custom tab title takes precedence.
+Hover for the full title and agent name. When a task is missing, the tab uses the live terminal
+title, agent name or tab number. Launch commands are ignored. A single pane shows the
+agent and its branch or model below the tab.
+
+A split tab lists the panes together. Each pane pairs its agent with its task. Hover over
+the title or focus an action with the keyboard to show the controls for that pane. Herdr’s
+split, zoom and close shortcuts still work from the terminal. The status row below the terminals
+follows the widths of side-by-side panes. Stacked panes share that row. Zoom shows only the
+selected pane’s details.
+
+For custom layouts, use `ork-pane-title` as the 28px top header. Put the `pane-details` block from
+the matching layout immediately below `main` in a non-resizable column. Keep the existing height
+for this block if you prefer a different deck size.
+
+Click the magnifier beside **Agents** in Amp or run **Orkest: Go to tab, space or agent** in
+the command palette. Search across spaces by task, agent name, tab, space or machine.
+Enter focuses the matching pane or previews a helper. Clear the search to create a tab or space.
+Ctrl+D closes a single-pane tab.
+
+To bind Cmd+P on macOS, merge `"cmd-p": "mod.open:ork-picker"` into the `"layout:ork-amp"` or
+`"layout:ork"` section of `keys.json`. For a custom layout, use its name after `layout:`.
+Remove this binding if you uninstall the plugin.
+
+The **Floating Desk** keeps session actions such as snooze, worker follow and steering available
+on demand. If a quota monitor is visible, `4` toggles it. Otherwise the desk has a Usage drawer.
+
 ### Coordination
 
 Use the Herdr sidebar to find a terminal. The Orkest dock opens on **Coordination** across spaces.
-It shows requests for input, the local build and test gate, and worktrees with several active sessions.
+Switching spaces keeps requests from all spaces in view. Shared worktrees and the build and test
+gate cover this computer.
 Expand a worktree to see the tasks. Sharing a checkout is a reason to coordinate before editing.
 It does not establish that the sessions are writing to the same files.
 
@@ -48,7 +78,7 @@ Close it to cancel or discard the remote copy on this computer.
   `ork mail send` delivery, delegated worker `Follow` / `Steer` controls, and the `Usage` drawer
   with subscription quotas, Kiro credit details, OpenRouter balances and spending, and manual
   OpenAI/Gemini API balances.
-- **`ork-pane`** — two-row terminal header showing the agent's Martian accent, harness icon, model
+- **`ork-pane`** — two-row status display showing the agent's Martian accent, harness icon, model
   and 4-bar effort meter, working/idle/needs-you status, current focus caption with clickable
   PR/MR/ticket links, live per-pane quota readout (including remote `ork.quota` labels), and a
   `Resume <name>` button on exited shell panes.
@@ -66,7 +96,7 @@ Close it to cancel or discard the remote copy on this computer.
 - **`ork-amp-pane`** — Winamp terminal deck with `WindowShade` (30px), full (54px), and expanded
   (104px) modes, 5 VFD visualizers (`spectrum`, `wave`, `vu`, `spark`, `off`), phosphor presets,
   VFD fuel matrix, and `Resume <name>` on exited shell panes.
-- **`ork-amp-tabs`** — beveled tab rack with mini streaming EQ pip and `ORKEST` dock switch.
+- **`ork-amp-tabs`** — single-line tabs with mini streaming EQ pip and `ORKEST` dock switch.
 - **`ork-amp-side`** — brushed-metal sidebar for spaces, worktrees, machines, pinned agents, and
   custom drag-ordered agent lists.
 - **`ork-amp-toast`** — VFD notification toast (falls back to plain styling outside `ork-amp`).
@@ -113,7 +143,7 @@ installed `shared/ork-bin.js` copies so Herdr Desktop finds the binary even with
 
 - **Plain look:** run **`Orkest: Switch to Orkest Layout`** from the command palette (or pick
   **`ork`** under **Settings → Look → Layout**), then click **`Orkest`** in the tab bar (or run
-  **`Orkest: Toggle Dock Panel`**) to open the agents and usage dock.
+  **`Orkest: Toggle Dock Panel`**) to open Coordination.
 - **Winamp look:** run **`Orkest Amp: Switch to Orkest Amp Layout`** from the command palette (or
   pick **`ork-amp`** under **Settings → Look → Layout**). `layouts/ork-amp.json` pairs
   `ork-amp-subtle` (dark) and `ork-amp-silver` (light) automatically, or you can pick
@@ -143,5 +173,6 @@ Remove every unmodified file written by `install.sh` (add `--check` to preview f
 ## Attribution
 
 [LICENSE-APACHE](LICENSE-APACHE) (Apache-2.0) covers `mods/ork-tabs/*`, `mods/ork-amp-tabs/*`,
-`mods/ork-amp-side/*`, `shared/sidebar.js`, `layouts/ork.json`, and `layouts/ork-amp.json`, which
+`mods/ork-amp-side/*`, `shared/sidebar.js`, `shared/navigation.js`, `shared/tab-strip.js`,
+`layouts/ork.json`, and `layouts/ork-amp.json`, which
 derive from Herdr's `sheet-tabs` and `sheet-side` mods and `main` layout and have been changed.

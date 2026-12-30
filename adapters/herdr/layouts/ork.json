@@ -254,27 +254,40 @@
               },
               "children": [
                 {
-                  "id": "main",
-                  "type": "block",
-                  "background": "border",
-                  "content": {
-                    "tab": "active",
-                    "pane": {
-                      "gap": 1,
-                      "background": "background",
-                      "border": { "width": 1, "color": "background" },
-                      "focus": { "width": 1, "color": "accent" },
-                      "focus_lone": false,
-                      "veil": 0.15,
-                      "lone": true,
-                      "header": {
-                        "content": { "mod": "ork-pane" },
-                        "position": "bottom",
-                        "program_background": true,
-                        "height": 60
+                  "id": "center",
+                  "type": "column",
+                  "resizable": false,
+                  "children": [
+                    {
+                      "id": "main",
+                      "type": "block",
+                      "background": "border",
+                      "content": {
+                        "tab": "active",
+                        "pane": {
+                          "gap": 1,
+                          "background": "background",
+                          "border": { "width": 1, "color": "background" },
+                          "focus": { "width": 1, "color": "accent" },
+                          "focus_lone": false,
+                          "veil": 0.15,
+                          "lone": true,
+                          "header": {
+                            "content": { "mod": "ork-pane-title" },
+                            "position": "top",
+                            "program_background": true,
+                            "height": 28
+                          }
+                        }
                       }
+                    },
+                    {
+                      "id": "pane-details",
+                      "type": "block",
+                      "size": { "px": 60 },
+                      "content": { "mod": "ork-pane", "props": { "role": "details" } }
                     }
-                  }
+                  ]
                 },
                 {
                   "id": "panel",

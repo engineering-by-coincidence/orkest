@@ -8,7 +8,6 @@ export const AMP_VIS_MODES_KEY = "ork-amp.visModes";
 export const AMP_SHADE_AT_KEY = "ork-amp.shadeAt";
 export const AMP_EXPAND_AT_KEY = "ork-amp.expandAt";
 export const AMP_STREAMING_KEY = "ork-amp.streaming";
-export const AMP_USAGE_DOCK_KEY = "ork-amp.usageDock";
 export const AMP_USAGE_DOCK_OPEN_KEY = "ork-amp.usageDockOpen";
 export const AMP_AGENTS_SORT_KEY = "agents.sort";
 

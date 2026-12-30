@@ -3,7 +3,8 @@
 
 import { Button, h_flex, v_flex } from "gpui-base";
 import { div, svg } from "gpui-kit";
-import { run, settings, shared } from "herdr";
+import { hasUsageDock } from "./shared/block-visibility.js";
+import { layout, run, settings, shared } from "herdr";
 
 import { toggleWindowShade } from "./sampler.js";
 import { ampMonoFont } from "./shared/amp-palette.js";
@@ -40,31 +41,6 @@ export function faceplateGrooves(paneId, focused, p) {
     }).child(div().w_full().h(1).bg(hi)).child(div().w_full().h(1).bg(lo));
 }
 
-export function renderShadeButton(paneId, shaded, t, p, inLcd = false) {
-  const label = shaded ? "Expand full deck" : "WindowShade (compact bar)";
-  const ink = inLcd ? p.lcdUnitFocus : t.dim;
-  return div().id(`ph-shade-${paneId}`).size(18).flex_none().flex().items_center()
-    .justify_center().rounded(2).cursor_pointer().tooltip(label).accessibility_label(label)
-    .text_color(ink).hover((s) =>
-      s.bg(inLcd ? p.lcdSlotHover : t.hover).text_color(inLcd ? p.lcdInkFocus : t.foreground),
-    ).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
-      cx.stop_propagation();
-      toggleWindowShade(cx);
-    }).child(
-      v_flex().items_center().justify_center().gap(2).child(div().w(8).h(1.5).bg(ink))
-        .when(shaded, (el) => el.child(div().w(8).h(1.5).bg(p.lcdPhosphor))),
-    );
-}
-
-function renderActionButton(t, id, iconName, label, command, args) {
-  return div().id(id).p(3).rounded(2).text_color(t.dim).tooltip(label)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
-      cx.stop_propagation();
-      run(command, args);
-    }).child(svg(`mods/pane/${iconName}.svg`).size(12));
-}
-
 export function renderUsageBay(
   paneId,
   reading,
@@ -88,8 +64,10 @@ export function renderUsageBay(
       : null;
   const openUsage = (_e, cx) => {
     cx.stop_propagation();
-    run("layout.select", { stack: "panel-body", child: "ork" });
-    run("layout.show", { id: "panel" });
+    if (!hasUsageDock(layout())) {
+      run("layout.select", { stack: "panel-body", child: "ork" });
+      run("layout.show", { id: "panel" });
+    }
     run("ork-amp.usage");
   };
 
@@ -210,34 +188,5 @@ export function appendZoomPill(container, paneId, paneInfo, allPanes, t) {
         run("pane.zoom", { pane: paneId });
       }).child(svg("mods/pane/unzoom.svg").size(10.5))
       .child(`ZOOMED · ${allPanes.filter((o) => o.tab === paneInfo.tab).length}`),
-  );
-}
-
-export function appendHoverControls(container, paneId, paneInfo, t) {
-  return container.child(
-    h_flex().flex_none().items_center().gap(1).child(
-        renderActionButton(t, `ph-r-${paneId}`, "split-right", "Split right", "pane.split", {
-          direction: "right",
-          pane: paneId,
-        }),
-      ).child(
-        renderActionButton(t, `ph-d-${paneId}`, "split-down", "Split down", "pane.split", {
-          direction: "down",
-          pane: paneId,
-        }),
-      ).child(
-        renderActionButton(
-          t,
-          `ph-z-${paneId}`,
-          paneInfo.zoomed ? "unzoom" : "zoom",
-          paneInfo.zoomed ? "Unzoom pane" : "Zoom pane",
-          "pane.zoom",
-          { pane: paneId },
-        ),
-      ).child(
-        renderActionButton(t, `ph-x-${paneId}`, "close", "Close pane", "pane.close", {
-          pane: paneId,
-        }),
-      ),
   );
 }

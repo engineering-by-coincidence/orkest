@@ -1,11 +1,13 @@
 // Polling, quota cadence, telemetry merging (panel + usage-dock), and screen reading for `ork-amp`.
 
+import { hasUsageDock } from "./shared/block-visibility.js";
 import {
   appHome,
   checking,
   exec,
   hc,
   home,
+  layout,
   notify,
   readTextFile,
   setBadge,
@@ -15,7 +17,7 @@ import {
   terminals,
 } from "herdr";
 
-import { AMP_USAGE_DOCK_KEY, AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palette.js";
+import { AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palette.js";
 import {
   applyQuotaPayload,
   quotaRefreshPlan,
@@ -59,7 +61,7 @@ export function publishAmpTelemetry(view) {
   const base = prev && typeof prev === "object" ? { ...prev } : {};
   const termList = terminals();
   const snapshot = buildTelemetrySnapshot(view.statusData, view.quotaAccounts, termList, view.statusFailed);
-  const hasDockedUsage = Boolean(shared(AMP_USAGE_DOCK_KEY)) && !view.overlayId;
+  const hasDockedUsage = hasUsageDock(layout());
   const quotaSource = view.quotaRaw === undefined ? undefined : view.quotaRaw;
   const terminalReadings = (statusSource) =>
     Object.fromEntries(
@@ -147,7 +149,7 @@ export async function refreshAllForAmpView(view, cx, { forceQuota = false } = {}
   try {
     cx.notify();
     const dockOwnsQuota =
-      Boolean(shared(AMP_USAGE_DOCK_KEY)) && !view.isUsageDock && !view.overlayId;
+      !view.isUsageDock && hasUsageDock(layout());
     const shouldManageQuota = view.isUsageDock || !dockOwnsQuota;
     const panelShown = view.isPanelShown ? view.isPanelShown() : true;
     const usageOpen = isAmpUsageOpen(view);

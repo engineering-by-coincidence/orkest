@@ -19,9 +19,10 @@ export function coordinationBar(view, t, { iconButton, GUTTER, TYPE, renderQuiet
     cx.notify();
   }).accessibility_label(tip).tooltip(tip);
   if (view.coordination) {
-    if (p) bar.child(div().text_size(tk.type.label).text_color(p.sectionLabel).font_semibold().child("COORDINATION"))
-      .child(ampGrooves(p, 2, 0));
-    else bar.child(div().min_w(0).flex_1().truncate().text_size(TYPE.body).font_semibold().child("Coordination"));
+    bar.child(v_flex().min_w(0).flex_1()
+      .child(div().truncate().text_size(tk?.type.label || TYPE.body).text_color(p?.sectionLabel || t.foreground)
+        .font_semibold().child(p ? "COORDINATION" : "Coordination"))
+      .child(div().truncate().text_size(tk?.type.badge || TYPE.meta).text_color(t.muted).child("All spaces")));
     if (!view.statusData?.gate?.quiet) {
       bar.child(action("coord-message", "Message", "peers", "Choose a recipient (1)"));
       bar.child(action("coord-new", "New", "new-agent", "Launch an agent (2)"));
@@ -149,6 +150,7 @@ export function renderCoordination(view, t, controls) {
       .child(text(p ? message.toUpperCase() : message, p?.lcdPhosphor || t.foreground).font_semibold());
     body.child(div().px(GUTTER).pt(GUTTER).flex_none().child(line));
   }
+  body.child(band().pt(GUTTER).child(text("This computer", t.muted).font_semibold()));
   if (groups.length) heading("Shared worktrees", String(groups.length), true);
   for (const group of groups) {
     const name = repoBasename(group.project || group.path);

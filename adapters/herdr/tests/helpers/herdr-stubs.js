@@ -151,7 +151,11 @@ class ScrollHandleStub {
   release() {}
 }
 
-class ViewStub {}
+class ViewStub {
+  constructor(props) {
+    if (props) this.init?.(props, createMockCx());
+  }
+}
 
 function defaultLayout() {
   return {

@@ -8,7 +8,8 @@ import { test } from "node:test";
 import { collectElementTexts, createMockCx, getHerdrCalls, resetHerdrStubs } from "./helpers/herdr-stubs.js";
 
 const { refreshBackground, resumeInPane, resumeTarget } = await import("../shared/resume.js");
-const { confirmedPanes, visibleAgents } = await import("../shared/restored.js");
+const { confirmedPanes } = await import("../shared/restored.js");
+const { visibleAgents } = await import("../shared/navigation.js");
 const session = "12345678-1234-4abc-bdef-012345678901";
 const labels = { "ork.session": session, "ork.harness": "codex", "ork.name": "mars-demo" };
 const pane = { pane: "p1", terminal: "box/t1", cwd: "/repo", program: { name: "bash", shell: true } };
