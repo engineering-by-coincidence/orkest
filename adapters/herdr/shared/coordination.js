@@ -24,8 +24,6 @@ export function coordinationBar(view, t, { iconButton, GUTTER, TYPE, renderQuiet
         .font_semibold().child(p ? "COORDINATION" : "Coordination"))
       .child(div().truncate().text_size(tk?.type.badge || TYPE.meta).text_color(t.muted).child("All spaces")));
     if (!view.statusData?.gate?.quiet) {
-      bar.child(action("coord-message", "Message", "peers", "Choose a recipient (1)"));
-      bar.child(action("coord-new", "New", "new-agent", "Launch an agent (2)"));
       bar.child(iconButton("machine-options", "workspace-chrome/monitor", "This machine · Pause for reboot and resume points", t,
         (_ev, cx) => { view.machineOpen = !view.machineOpen; cx.notify(); }).when(Boolean(view.machineOpen),
         (el) => el.bg(t.selected).text_color(t.foreground)));

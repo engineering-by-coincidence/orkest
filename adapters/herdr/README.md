@@ -44,9 +44,9 @@ The Orkest switch highlights queued checks and shows the count on hover. Request
 priority. The gate lists commands in order of elapsed wait. Reasons explain why each command is queued.
 Click the last check to see timings and history on this machine. Results cover all gated commands.
 
-**Message** opens a recipient search. **New** opens the launch form. Click a request or a task in a shared worktree to open one
-session with its actions and its own draft. With panel focus, press `5` to go back,
-`1` to pick a recipient, `2` for a new agent, or `R` to refresh.
+Start an agent from **+** beside the tabs. Herdr lists the agents installed on the selected machine.
+Click a request or a task in a shared worktree to open that session’s actions and draft.
+With panel focus, press `1` to pick a recipient, `2` for the launch form, `5` to go back or `R` to refresh.
 The monitor icon opens **This machine**. **Pause for reboot** requests checkpoints. Check waiting agents, running
 commands and [resume points](../../docs/quiet.md) before restarting. **Resume** allows new work.
 When an agent needs input, the Orkest switch and its request light up. Click anywhere
