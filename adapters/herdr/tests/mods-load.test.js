@@ -2,12 +2,7 @@
 // against an installed copy of `ork`, `ork-pane`, and `ork-tabs` with Herdr/GPUI stand-ins.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 
 import {
   collectElementTexts,
@@ -17,60 +12,22 @@ import {
   resetHerdrStubs,
   setChecking,
 } from "./helpers/herdr-stubs.js";
-
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
-const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
-
-function listJsFiles(dir) {
-  const results = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) results.push(...listJsFiles(full));
-    else if (entry.isFile() && entry.name.endsWith(".js")) results.push(full);
-  }
-  return results.sort();
-}
+import { withInstalledMods } from "./helpers/installed-mods.js";
 
 describe("installed Herdr mods: load, init, render, and actions", () => {
-  let tempRoot;
-  let herdrHome;
   let fakeOrk;
   let OrkMod;
   let OrkPane;
   let OrkTabs;
   let resumeModule;
 
-  before(async () => {
-    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-mods-"));
-    herdrHome = path.join(tempRoot, "herdr-home");
-    fakeOrk = path.join(tempRoot, "bin", "ork");
-    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
-    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeOrk, 0o755);
-
-    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
-      env: { ...process.env, HERDR_APP_HOME: herdrHome },
-    });
-
-    const jsFiles = listJsFiles(path.join(herdrHome, "mods"));
-    assert.ok(jsFiles.length >= 15, "expected installed mod and shared JS files");
-    for (const file of jsFiles) {
-      await import(pathToFileURL(file).href);
-    }
-
-    OrkMod = (await import(pathToFileURL(path.join(herdrHome, "mods/ork/main.js")).href)).default;
-    OrkPane = (await import(pathToFileURL(path.join(herdrHome, "mods/ork-pane/main.js")).href))
-      .default;
-    OrkTabs = (await import(pathToFileURL(path.join(herdrHome, "mods/ork-tabs/main.js")).href))
-      .default;
-    resumeModule = await import(
-      pathToFileURL(path.join(herdrHome, "mods/ork-pane/shared/resume.js")).href
-    );
-  });
-
-  after(() => {
-    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+  withInstalledMods(async ({ loadMod, fakeOrk: executable, loadAll, loadFile }) => {
+    fakeOrk = executable;
+    assert.ok(await loadAll() >= 15, "expected installed mod and shared JS files");
+    OrkMod = await loadMod("ork");
+    OrkPane = await loadMod("ork-pane");
+    OrkTabs = await loadMod("ork-tabs");
+    resumeModule = await loadFile("ork-pane/shared/resume.js");
   });
 
   it("initializes and renders ork, ork-pane, and ork-tabs with populated sessions, runs, and readings", async () => {

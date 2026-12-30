@@ -3,12 +3,9 @@
 // manual API balances, Kiro `credits.parts[]` Details disclosure, and OpenRouter spending rows.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 
 import {
   collectElementTexts,
@@ -18,37 +15,17 @@ import {
   setChecking,
   setLayout,
 } from "./helpers/herdr-stubs.js";
-
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
-const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
+import { withInstalledMods } from "./helpers/installed-mods.js";
 
 describe("Orkest plugin review behaviors", () => {
-  let tempRoot;
   let herdrHome;
-  let fakeOrk;
   let OrkMod;
   let OrkTabs;
 
-  before(async () => {
-    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-review-"));
-    herdrHome = path.join(tempRoot, "herdr-home");
-    fakeOrk = path.join(tempRoot, "bin", "ork");
-    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
-    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeOrk, 0o755);
-
-    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
-      env: { ...process.env, HERDR_APP_HOME: herdrHome },
-    });
-
-    OrkMod = (await import(pathToFileURL(path.join(herdrHome, "mods/ork/main.js")).href)).default;
-    OrkTabs = (await import(pathToFileURL(path.join(herdrHome, "mods/ork-tabs/main.js")).href))
-      .default;
-  });
-
-  after(() => {
-    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+  withInstalledMods(async ({ loadMod, herdrHome: home }) => {
+    herdrHome = home;
+    OrkMod = await loadMod("ork");
+    OrkTabs = await loadMod("ork-tabs");
   });
 
   it("keeps Orkest in user-facing titles, search words, and 82px tab button while keys stay ork", () => {

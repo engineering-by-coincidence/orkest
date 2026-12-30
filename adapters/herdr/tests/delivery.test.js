@@ -2,44 +2,19 @@
 // and worker steering waiting vs failure messages in both Plain and Winamp Herdr mods.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 
 import { deliverAgentMessage, resolveSelectedRow, sameSessionRow } from "../shared/controller.js";
 import { collectElementTexts, createMockCx, getHerdrCalls, resetHerdrStubs, setChecking } from "./helpers/herdr-stubs.js";
-
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
-const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
+import { withInstalledMods } from "./helpers/installed-mods.js";
 
 describe("Herdr session delivery and worker steering safety", () => {
-  let tempRoot;
-  let herdrHome;
   let OrkMod;
   let OrkAmpMod;
 
-  before(async () => {
-    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-delivery-"));
-    herdrHome = path.join(tempRoot, "herdr-home");
-    const fakeOrk = path.join(tempRoot, "bin", "ork");
-    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
-    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeOrk, 0o755);
-    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
-      env: { ...process.env, HERDR_APP_HOME: herdrHome },
-    });
-    const loadMod = async (modName) =>
-      (await import(pathToFileURL(path.join(herdrHome, `mods/${modName}/main.js`)).href)).default;
+  withInstalledMods(async ({ loadMod }) => {
     OrkMod = await loadMod("ork");
     OrkAmpMod = await loadMod("ork-amp");
-  });
-
-  after(() => {
-    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
   });
 
   it("re-checks ork.session and idle state right before typing, mailing instead on mismatch", async () => {

@@ -2,12 +2,7 @@
 // `ork-amp-tabs`, `ork-amp-side` (all parts + menus), `ork-amp-deck`, `ork-amp-toast`, and empty/failed states.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 
 import {
   collectElementTexts,
@@ -15,24 +10,9 @@ import {
   resetHerdrStubs,
   setChecking,
 } from "./helpers/herdr-stubs.js";
-
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
-const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
-
-function listJsFiles(dir) {
-  const out = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...listJsFiles(full));
-    else if (entry.isFile() && entry.name.endsWith(".js")) out.push(full);
-  }
-  return out.sort();
-}
+import { withInstalledMods } from "./helpers/installed-mods.js";
 
 describe("installed Winamp chrome mods: pane, tabs, side, deck, toast, and empty/failed states", () => {
-  let tempRoot;
-  let herdrHome;
   let OrkAmp;
   let OrkAmpPane;
   let OrkAmpTabs;
@@ -40,34 +20,14 @@ describe("installed Winamp chrome mods: pane, tabs, side, deck, toast, and empty
   let OrkAmpDeck;
   let OrkAmpToast;
 
-  before(async () => {
-    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-amp-chrome-"));
-    herdrHome = path.join(tempRoot, "herdr-home");
-    const fakeOrk = path.join(tempRoot, "bin", "ork");
-    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
-    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeOrk, 0o755);
-
-    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
-      env: { ...process.env, HERDR_APP_HOME: herdrHome },
-    });
-
-    for (const file of listJsFiles(path.join(herdrHome, "mods"))) {
-      await import(pathToFileURL(file).href);
-    }
-
-    const loadMod = (rel) => import(pathToFileURL(path.join(herdrHome, rel)).href);
-    OrkAmp = (await loadMod("mods/ork-amp/main.js")).default;
-    OrkAmpPane = (await loadMod("mods/ork-amp-pane/main.js")).default;
-    OrkAmpTabs = (await loadMod("mods/ork-amp-tabs/main.js")).default;
-    const sideModule = await loadMod("mods/ork-amp-side/main.js");
-    OrkAmpSide = sideModule.default;
-    OrkAmpDeck = (await loadMod("mods/ork-amp-deck/main.js")).default;
-    OrkAmpToast = (await loadMod("mods/ork-amp-toast/main.js")).default;
-  });
-
-  after(() => {
-    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+  withInstalledMods(async ({ loadMod, loadAll }) => {
+    await loadAll();
+    OrkAmp = await loadMod("ork-amp");
+    OrkAmpPane = await loadMod("ork-amp-pane");
+    OrkAmpTabs = await loadMod("ork-amp-tabs");
+    OrkAmpSide = await loadMod("ork-amp-side");
+    OrkAmpDeck = await loadMod("ork-amp-deck");
+    OrkAmpToast = await loadMod("ork-amp-toast");
   });
 
   it("renders ork-amp-pane (all visualizers & deck heights), ork-amp-tabs, ork-amp-side, ork-amp-deck, and ork-amp-toast", async () => {

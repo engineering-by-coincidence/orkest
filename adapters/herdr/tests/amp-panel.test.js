@@ -3,12 +3,9 @@
 // and `usage-dock` role).
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 
 import {
   collectElementTexts,
@@ -18,30 +15,13 @@ import {
   setChecking,
   setLayout,
 } from "./helpers/herdr-stubs.js";
-
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
-const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
+import { withInstalledMods } from "./helpers/installed-mods.js";
 
 describe("installed ork-amp panel, floating desk, quota monitor, and usage-dock role", () => {
-  let tempRoot;
-  let herdrHome;
-  let fakeOrk;
   let OrkAmp;
   let OrkPlain;
 
-  before(async () => {
-    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-amp-panel-"));
-    herdrHome = path.join(tempRoot, "herdr-home");
-    fakeOrk = path.join(tempRoot, "bin", "ork");
-    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
-    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeOrk, 0o755);
-
-    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
-      env: { ...process.env, HERDR_APP_HOME: herdrHome },
-    });
-
+  withInstalledMods(async ({ loadMod, herdrHome }) => {
     for (const rel of [
       "layouts/ork-amp.json",
       "layouts/ork-amp.svg",
@@ -53,14 +33,8 @@ describe("installed ork-amp panel, floating desk, quota monitor, and usage-dock 
       assert.equal(existsSync(path.join(herdrHome, rel)), true, `missing installed ${rel}`);
     }
 
-    OrkAmp = (await import(pathToFileURL(path.join(herdrHome, "mods/ork-amp/main.js")).href))
-      .default;
-    OrkPlain = (await import(pathToFileURL(path.join(herdrHome, "mods/ork/main.js")).href))
-      .default;
-  });
-
-  after(() => {
-    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+    OrkAmp = await loadMod("ork-amp");
+    OrkPlain = await loadMod("ork");
   });
 
   it("renders ork-amp panel, floating desk, sub-agent tree, quota monitor, remote isolation, and usage-dock", async () => {
