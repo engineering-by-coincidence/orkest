@@ -7,17 +7,12 @@ import { Background, div, image, svg } from "gpui-kit";
 import { closeOverlay, openOverlay, props, run, settings, spaces } from "herdr";
 
 import { AMP_FULL_RECT, ampLedPip, ampMiniStreamEq, ampPaintPath } from "./shared/amp-ui.js";
-import { tabLabel, tabLabelMaxWidth } from "./shared/sidebar.js";
-import { confirmedPanes } from "./shared/restored.js";
+import { tabCaption } from "./shared/tab-strip.js";
+import { tabLabelMaxWidth } from "./shared/sidebar.js";
+import { navigationPanes, tabContext } from "./shared/navigation.js";
 import { attentionGlow } from "./shared/attention.js";
 
-export const TAB_HEIGHT = 35;
-
-export function winampGripStrip(p) {
-  return v_flex().flex_1().min_w(20).h(TAB_HEIGHT).self_end().justify_center().px(18).gap(3)
-    .child(div().w_full().h(1).bg(p.grooveHiIdle))
-    .child(div().w_full().h(1).bg(p.grooveLoIdle));
-}
+export const TAB_HEIGHT = 46;
 
 export function renderTabIconButton(
   id,
@@ -136,8 +131,9 @@ export function renderRightControls(view, ctx) {
 
 export function renderHiddenTabsMenu(view, t, monoFont) {
   const close = () => closeOverlay(props().overlay);
-  const allPanes = confirmedPanes();
-  const tabs = (spaces().find((s) => s.active)?.tabs ?? []).filter((tab) =>
+  const allPanes = navigationPanes();
+  const space = spaces().find((s) => s.active);
+  const tabs = (space?.tabs ?? []).filter((tab) =>
     view.menu.ids.includes(tab.id),
   );
   const pick = (tab) => {
@@ -163,10 +159,7 @@ export function renderHiddenTabsMenu(view, t, monoFont) {
       keyCx.notify();
     }).children(
       tabs.map((tab, idx) => {
-        const lead =
-          allPanes.find((p) => p.tab === tab.id && p.program?.agent) ??
-          allPanes.find((p) => p.tab === tab.id);
-        const program = lead?.program;
+        const { program, name, hint, location } = tabContext(space, tab, allPanes);
         return h_flex().id(`hidden-tab-${tab.id}`).h(31).px(8).gap(9).rounded(2).items_center()
           .flex_none().text_color(t.foreground)
           .when(idx === view.menu.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
@@ -178,7 +171,7 @@ export function renderHiddenTabsMenu(view, t, monoFont) {
                     : image(program.icon).size(14),
                 ),
               ),
-          ).child(div().flex_1().min_w(0).truncate().child(tabLabel(tab, lead)))
+          ).child(div().flex_1().min_w(0).truncate().tooltip(hint).child(location ? name + " · " + location : name))
           .when(tab.status === "working", (el) => el.child(ampLedPip(t.working, true)))
           .when(tab.status === "blocked" || tab.status === "done", (el) =>
             el.child(ampLedPip(t[tab.status], tab.status === "blocked")),
@@ -207,10 +200,8 @@ export function renderTabSlot(view, tabInfo, idx, ctx) {
     tabWidth,
   } = ctx;
   const tabPanes = allPanes.filter((pItem) => pItem.tab === tabInfo.id);
-  const lead = tabPanes.find((pItem) => pItem.program?.agent) ?? tabPanes[0];
-  const isTabStreaming = tabPanes.some((pItem) => Boolean(streamingMap[pItem.pane]));
-  const program = lead?.program;
-  const name = tabLabel(tabInfo, lead);
+  const isTabStreaming = tabPanes.some((item) => Boolean(streamingMap[item.pane]));
+  const { program, name, hint, location } = tabContext(space, tabInfo, allPanes);
   const hasProgramSheet = Boolean(tabInfo.active && sheetColor);
   const ink = tabInfo.active ? activeTabInk : t.muted;
   const shouldSqueeze = Boolean(tabInfo.active && isNarrowTab);
@@ -222,15 +213,14 @@ export function renderTabSlot(view, tabInfo, idx, ctx) {
     shouldSqueeze,
   );
 
-  const tabEl = h_flex().id(`tab-${tabInfo.id}`).relative().h(TAB_HEIGHT - 2)
-    .px(shouldSqueeze ? 5 : 12).gap(shouldSqueeze ? 4 : 7).rounded_t(3).items_center()
-    .flex_none().font_family(monoFont).text_size(11.5).tooltip(name).border_t_1().border_l_1()
-    .border_r_1().border_color(tabInfo.active ? t.border : p.switchBorder)
+  const tabEl = h_flex().id(`tab-${tabInfo.id}`).relative().h(29)
+    .px(shouldSqueeze ? 5 : 12).gap(shouldSqueeze ? 4 : 7).rounded(5).items_center()
+    .flex_none().font_family(monoFont).text_size(11.5).tooltip(hint).accessibility_label(hint)
     .when(tabInfo.active, (el) =>
       el.bg(activeTabBg).font_medium().when(Number.isFinite(tabWidth), (inner) =>
           inner.max_w(Math.max(0, tabWidth - (isCompact ? 0 : 12))),
-        ).child(div().absolute().top(0).left(0).right(0).h(2).bg(p.lcdPeak)),
-    ).when(!tabInfo.active, (el) => el.bg(p.switchBg).hover((s) => s.bg(t.hover)))
+        ),
+    ).when(!tabInfo.active, (el) => el.hover((s) => s.bg(t.hover)))
     .when(!hasProgramSheet && tabInfo.active, (el) => el.hover((s) => s.bg(activeTabBg)))
     .text_color(ink).on_mouse_down("left", (event, downCx) => {
       downCx.stop_propagation();
@@ -260,7 +250,7 @@ export function renderTabSlot(view, tabInfo, idx, ctx) {
               : image(program.icon).size(13),
           ),
       ),
-    ).child(div().min_w(0).max_w(labelMaxW).truncate().child(name))
+    ).child(tabCaption(name, location, labelMaxW))
     .when(!shouldSqueeze && Boolean(tabInfo.zoomed), (el) =>
       el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)),
     ).when(!shouldSqueeze && tabInfo.status === "working", (el) =>
@@ -283,7 +273,7 @@ export function renderTabSlot(view, tabInfo, idx, ctx) {
       ),
     );
 
-  return h_flex().id(`tab-slot-${tabInfo.id}`).relative().h(TAB_HEIGHT).items_end().flex_none()
+  return h_flex().id(`tab-slot-${tabInfo.id}`).relative().h(TAB_HEIGHT).items_center().flex_none()
     .mr(3).on_size_change((size, sizeCx) => {
       view.widths.set(tabInfo.id, size.width / (Number(settings().zoom) || 1));
       if (idx <= active) {

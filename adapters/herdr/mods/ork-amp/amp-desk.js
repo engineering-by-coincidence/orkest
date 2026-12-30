@@ -1,9 +1,10 @@
 // Main right-hand / floating Winamp desk shell renderer and state lifecycle helpers for `ork-amp`.
 /* eslint-disable unicorn/max-nested-calls -- GPUI fluent element trees compose nested .child(...) calls. */
 
+import { hasUsageDock } from "./shared/block-visibility.js";
 import { h_flex, InputState, ScrollHandle, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
-import { checking, window as herdrWindow, setShared, settings, shared } from "herdr";
+import { window as herdrWindow, layout, settings } from "herdr";
 
 import { renderInbox } from "./amp-inbox.js";
 import { renderQuota } from "./amp-usage.js";
@@ -22,7 +23,6 @@ import {
   renderHeader,
   TYPE,
 } from "./amp-widgets.js";
-import { AMP_USAGE_DOCK_KEY } from "./shared/amp-palette.js";
 import { coordinationBar, renderCoordination } from "./shared/coordination.js";
 import { parseJsonSafe } from "./shared/controller.js";
 import { destination, summarizeCounts } from "./shared/model.js";
@@ -138,7 +138,6 @@ export function initAmpViewState(view, startProps, cx) {
 
 export function releaseAmpViewState(view) {
   view.isDisposed = true;
-  if (view.isUsageDock && !checking()) setShared(AMP_USAGE_DOCK_KEY, false);
   view.drawerExit?.cancel();
   view.dockAnimTimer?.cancel?.();
   view.dockAnimTimer = null;
@@ -171,7 +170,7 @@ export function releaseAmpViewState(view) {
 }
 
 export function renderAmpDeskPanel(view, t) {
-  const showSidebarUsage = !Boolean(shared(AMP_USAGE_DOCK_KEY)) || Boolean(view.overlayId);
+  const showSidebarUsage = !hasUsageDock(layout());
   if (!showSidebarUsage && view.mode === "usage") view.mode = "agents";
 
   const p = ampPal(t);

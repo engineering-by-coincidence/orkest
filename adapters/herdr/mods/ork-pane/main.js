@@ -7,7 +7,6 @@ import { div, svg, View } from "gpui-kit";
 import { focused, panes, props, run, settings, shared, terminals, theme } from "herdr";
 
 import {
-  appendHoverControls,
   appendZoomPill,
   isAgentPane,
   paneContext,
@@ -28,6 +27,7 @@ import {
   taskCaption,
   taskLinks,
 } from "./shared/identity.js";
+import { renderDetails } from "./shared/pane-details.js";
 import { paneUsage, terminalUsage } from "./shared/quota-live.js";
 import { readPaneQuota, stopPaneQuota } from "./shared/remote-quota.js";
 import { checkShell, stopShellCheck } from "./shared/resume.js";
@@ -35,14 +35,24 @@ import { checkShell, stopShellCheck } from "./shared/resume.js";
 export { isAgentPane, paneContext, paneUsage, taskCaption, taskLinks, terminalUsage };
 
 export default class OrkPane extends View {
-  init() {
-    this.isHovered = false;
+  init(initial, cx) {
+    if (!initial?.forPane && (initial?.role || props()?.role) === "details") {
+      this.details = new Map();
+      return;
+    }
+    this.paneId = initial?.forPane;
     this.isCopied = false;
     this.barWidth = 720;
     this.copyTimer = null;
   }
 
   close() {
+    if (this.details) {
+      this.isDisposed = true;
+      for (const child of this.details.values()) child.close();
+      this.details.clear();
+      return;
+    }
     stopShellCheck(this);
     stopPaneQuota(this);
     this.copyTimer?.cancel?.();
@@ -50,7 +60,8 @@ export default class OrkPane extends View {
   }
 
   render(cx) {
-    const paneId = props()?.pane;
+    if (this.details) return renderDetails(this.details, OrkPane, cx);
+    const paneId = this.paneId || props()?.pane;
     const allPanes = panes();
     const source = allPanes.find((item) => item.pane === paneId);
     const list = terminals();
@@ -100,7 +111,7 @@ export default class OrkPane extends View {
     const sigColor = t[martianColorKey(fullAgentName)] || t.accent;
 
     const st = resolvePaneStatus(paneInfo.status, field("state"));
-    const rawFocus = field("focus");
+    const rawFocus = field("focus") || sharedAgent?.task || "";
     const repo = repoBasename(paneInfo.cwd);
     const cleanPaneTitle =
       paneInfo.title &&
@@ -112,7 +123,7 @@ export default class OrkPane extends View {
     const task = rawFocus || cleanPaneTitle || repo;
     const width = this.barWidth / (Number(settings().zoom) || 1);
     const available =
-      width - (this.isHovered ? 94 : 0) - (paneInfo.zoomed && width >= 350 ? 96 : 0);
+      width - (paneInfo.zoomed && width >= 350 ? 96 : 0);
     const model = identity.modelShort;
     const effort = identity.effortLabel || rawEffort;
     const state =
@@ -155,10 +166,6 @@ export default class OrkPane extends View {
       .on_size_change(({ width: nextWidth }, cx) => {
         if (Math.abs(nextWidth - this.barWidth) < 4) return;
         this.barWidth = nextWidth;
-        cx.notify();
-      })
-      .on_hover((isHovered, cx) => {
-        this.isHovered = isHovered;
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: paneId }))
@@ -266,8 +273,7 @@ export default class OrkPane extends View {
                 .tooltip(state)
                 .when(available >= 205, (line) => line.child(state)),
             ),
-          )
-          .when(this.isHovered, (el) => appendHoverControls(el, paneId, paneInfo, t)),
+          ),
       )
       .child(
         h_flex()

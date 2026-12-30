@@ -1,6 +1,7 @@
 // The plain and AMP desks own the same navigation, selection, drafts and keyboard actions.
+import { hasUsageDock } from "./block-visibility.js";
 import { View } from "gpui-kit";
-import { agents, closeOverlay, exec, hc, home, panes, run, spaces, terminals } from "herdr";
+import { agents, closeOverlay, exec, hc, home, layout, panes, run, spaces, terminals } from "herdr";
 import { deliverAgentMessage, execOrkFor, launchHarnessTab, resolveSelectedRow, runOrkJsonFor } from "./controller.js";
 import { agentDirectory, destination, nextPollDelayMs } from "./model.js";
 
@@ -307,7 +308,8 @@ export class AgentDesk extends View {
     if (!atRoot && !atDrawer) return;
     if (key === "4" || (key === "escape" && this.mode === "usage" && !this.editingWallet)) {
       cx.stop_propagation();
-      this.toggleUsage(this.mode !== "usage", cx);
+      if (hasUsageDock(layout())) run("ork-amp.usage");
+      else this.toggleUsage(this.mode !== "usage", cx);
       return;
     }
     if (atDrawer && (key === "enter" || key === "space")) return;

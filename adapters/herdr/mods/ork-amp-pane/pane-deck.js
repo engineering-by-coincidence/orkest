@@ -6,13 +6,11 @@ import { Background, div, svg } from "gpui-kit";
 import { run } from "herdr";
 
 import {
-  appendHoverControls,
   appendZoomPill,
   botIconPath,
   faceplateGrooves,
   ledDot,
   renderEffortBadge,
-  renderShadeButton,
   renderUsageBay,
 } from "./pane-widgets.js";
 import { AMP_FULL_RECT, ampPaintPath } from "./shared/amp-ui.js";
@@ -29,7 +27,6 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
     botTint,
     captionText,
     clockDisplay,
-    details,
     displayName,
     displayTaskText,
     effort,
@@ -79,9 +76,6 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
       if (Math.abs(nextW - view.barWidth) < 4) return;
       view.barWidth = nextW;
       sizeCx.notify();
-    }).on_hover((isHovered, hoverCx) => {
-      view.isHovered = isHovered;
-      hoverCx.notify();
     }).on_click(() => run("pane.focus", { pane: paneId })).child(
       h_flex().w_full().h(19).items_center().gap(6).child(
           h_flex().flex_initial().min_w(0).h(19).items_center().gap(12).child(
@@ -172,8 +166,7 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
               .when(st === "blocked" && available < 205, (line) => line.child(div().child("!")))
               .when(available >= 205, (line) => line.child(etched(div().child(state)))),
           ),
-        ).when(view.isHovered, (el) => appendHoverControls(el, paneId, paneInfo, t))
-        .child(renderShadeButton(paneId, false, t, p, false)),
+        ),
     ).child(
       h_flex().w_full().when(expanded, (el) => el.flex_1().min_h(0).mt(2))
         .when(!expanded, (el) => el.h(25)).items_center().gap(5).child(

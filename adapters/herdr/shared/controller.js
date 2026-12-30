@@ -1,6 +1,7 @@
 // Shared `ork` CLI transport, coalesced polling, quota cadence, balances, messaging, and launches.
 // Takes Herdr hooks as parameters or uses `herdr` only through callers so Node tests can stub it.
 
+import { blockVisible } from "./block-visibility.js";
 import { buildLaunchArgv, cleanText, isRemoteTerminal } from "./identity.js";
 import { buildTelemetrySnapshot } from "./model.js";
 import { orkCandidates } from "./ork-bin.js";
@@ -52,21 +53,6 @@ function findLayoutNode(node, id) {
   return null;
 }
 
-function findPathToBlock(node, targetId, modName, role) {
-  if (!node || typeof node !== "object") return null;
-  if (
-    (targetId && node.id === targetId) ||
-    (role && node.content?.mod === modName && node.content?.props?.role === role)
-  ) {
-    return [node];
-  }
-  for (const child of Array.isArray(node.children) ? node.children : []) {
-    const subPath = findPathToBlock(child, targetId, modName, role);
-    if (subPath) return [node, ...subPath];
-  }
-  return null;
-}
-
 function layoutHasMod(node, modName) {
   if (!node || typeof node !== "object") return false;
   if (node.content?.mod === modName) return true;
@@ -98,20 +84,7 @@ export function isOrkPanelShown({
 } = {}) {
   if (windowInfo?.visible === false) return false;
   if (overlayId) return true;
-  if (blockId) {
-    const chain = findPathToBlock(root, blockId, modName, blockId);
-    if (!chain) return true;
-    for (let i = 0; i < chain.length; i++) {
-      const node = chain[i];
-      if (node.hidden === true) return false;
-      if (typeof node.size?.px === "number" && node.size.px <= 0) return false;
-      if (node.type === "stack" && chain[i + 1]) {
-        const activeId = node.active ?? node.children?.[0]?.id;
-        if (activeId && chain[i + 1].id !== activeId) return false;
-      }
-    }
-    return true;
-  }
+  if (blockId) return blockVisible(root, blockId, modName);
   if (!isBare) {
     const modPanes = Array.isArray(panesList)
       ? panesList.filter((p) => p?.mod === modName)

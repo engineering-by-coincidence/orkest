@@ -3,8 +3,10 @@
 
 import { Button, h_flex, Input, Toggle, v_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
-import { checking, closeOverlay, focused, window as herdrWindow, settings, terminals, theme } from "herdr";
+import { checking, closeOverlay, focused, window as herdrWindow, layout, settings, shared, terminals, theme } from "herdr";
 
+import { hasUsageDock } from "./shared/block-visibility.js";
+import { ampMonoFont } from "./shared/amp-palette.js";
 import { coordinationBar, renderCoordination } from "./shared/coordination.js";
 import { refreshWhenShown } from "./shared/controller.js";
 import { activeTerminal, summarizeCounts } from "./shared/model.js";
@@ -24,8 +26,7 @@ export function renderHarnessIcon(iconPath, tint, size, color) {
 }
 
 export function monoFontFamily() {
-  const raw = settings()?.font_family;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : "";
+  return ampMonoFont(settings(), shared);
 }
 
 export function control(id, t) {
@@ -279,6 +280,8 @@ export function renderOrkRoot(view, cx, renderInboxFn, renderQuotaFn) {
     view.peekTerminal = "";
   }
   const t = theme();
+  const showUsage = !hasUsageDock(layout());
+  if (!showUsage && view.mode === "usage") view.mode = "agents";
   const controls = { control, iconButton, GUTTER, TYPE, renderQuietButton };
   const inbox = view.coordination ? null : view.inbox();
   if (inbox && !view.deskAction) view.followFocus(inbox);
@@ -286,7 +289,7 @@ export function renderOrkRoot(view, cx, renderInboxFn, renderQuotaFn) {
   const drawerHeight = Math.round(view.deckHeight * (selected ? 0.5 : 0.6));
 
   return v_flex()
-    .id("ork")
+    .id("ork").font_family(monoFontFamily())
     .size_full()
     .min_h(0)
     .overflow_hidden()
@@ -372,7 +375,7 @@ export function renderOrkRoot(view, cx, renderInboxFn, renderQuotaFn) {
         .child(v_flex().flex_1().min_h(0).overflow_hidden().child(
           inbox ? renderInboxFn(view, t, inbox) : renderCoordination(view, t, controls),
         ))
-        .child(
+        .when(showUsage, (body) => body.child(
           drawer(view, "usage-drawer", view.mode === "usage" ? drawerHeight : 0)
             .bg(t.surface)
             .when(view.mode === "usage" || Boolean(view.drawerExit), (el) =>
@@ -386,7 +389,7 @@ export function renderOrkRoot(view, cx, renderInboxFn, renderQuotaFn) {
                   .child(renderQuotaFn(view, t)),
               ),
             ),
-        ),
+        ))
     )
-    .child(renderUsageToggle(view, t));
+    .when(showUsage, (el) => el.child(renderUsageToggle(view, t)));
 }

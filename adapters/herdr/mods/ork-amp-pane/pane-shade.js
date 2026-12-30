@@ -5,7 +5,7 @@ import { h_flex } from "gpui-base";
 import { Background, div } from "gpui-kit";
 import { run, settings } from "herdr";
 
-import { ledDot, renderShadeButton, renderUsageBay } from "./pane-widgets.js";
+import { ledDot, renderUsageBay } from "./pane-widgets.js";
 import { AMP_FULL_RECT, ampPaintPath } from "./shared/amp-ui.js";
 import { lcdClock, lcdTransport } from "./vfd.js";
 import { lcdVisualizer } from "./vis-meters.js";
@@ -52,9 +52,6 @@ export function renderShadedPaneDeck(view, ctx) {
       view.barWidth = nextW;
       view.barHeight = logicalH;
       sizeCx.notify();
-    }).on_hover((isHovered, hoverCx) => {
-      view.isHovered = isHovered;
-      hoverCx.notify();
     }).on_click(() => run("pane.focus", { pane: paneId })).child(
       div().w_full().h(24).rounded(2).border_r_1().border_b_1()
         .border_color(paneInfo.focused ? p.lcdInsetLight : p.switchBorder).child(
@@ -131,7 +128,7 @@ export function renderShadedPaneDeck(view, ctx) {
                 div().text_size(12).font_bold().text_color(t.blocked).accessibility_label(state)
                   .tooltip(state).child("!"),
               ),
-            ).child(renderShadeButton(paneId, true, t, p, true)),
+            ),
         ),
     );
 }

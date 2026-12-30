@@ -285,13 +285,19 @@
                           "veil": 0.15,
                           "lone": true,
                           "header": {
-                            "content": { "mod": "ork-amp-pane" },
-                            "position": "bottom",
+                            "content": { "mod": "ork-pane-title" },
+                            "position": "top",
                             "program_background": true,
-                            "height": 54
+                            "height": 28
                           }
                         }
                       }
+                    },
+                    {
+                      "id": "pane-details",
+                      "type": "block",
+                      "size": { "px": 54 },
+                      "content": { "mod": "ork-amp-pane", "props": { "role": "details" } }
                     },
                     {
                       "id": "usage-dock",

@@ -5,7 +5,7 @@ import { h_flex } from "gpui-base";
 import { Background, div, image, svg } from "gpui-kit";
 import { home, run, settings, shared, terminals } from "herdr";
 
-import { appendHoverControls, appendZoomPill } from "./pane-widgets.js";
+import { appendZoomPill } from "./pane-widgets.js";
 import { ampMonoFont } from "./shared/amp-palette.js";
 import { AMP_FULL_RECT, ampPaintPath } from "./shared/amp-ui.js";
 import { formatFolderPath } from "./shared/identity.js";
@@ -27,6 +27,7 @@ export function renderPlainShellHeader(view, paneId, paneInfo, allPanes, t, p, b
       : null;
   const displayName =
     paneInfo.name ||
+    (["ork", "ork-amp"].includes(paneInfo.mod) && "Orkest") ||
     ((paneInfo.program?.agent || paneInfo.program?.shell) && paneInfo.program.name) ||
     fallbackTitle ||
     paneInfo.program?.name ||
@@ -49,18 +50,18 @@ export function renderPlainShellHeader(view, paneId, paneInfo, allPanes, t, p, b
           ),
         ).absolute().top(0).left(0).size_full(),
       ),
-    ).text_size(SECONDARY).on_hover((isHovered, cx) => {
-      view.isHovered = isHovered;
+    ).text_size(SECONDARY).on_size_change(({ width }, cx) => {
+      if (Math.abs(view.barWidth - width) < 4) return;
+      view.barWidth = width;
       cx.notify();
     }).on_click(() => run("pane.focus", { pane: paneId })).when(Boolean(pic), (el) =>
       el.child(
         div().flex_none().opacity(paneInfo.focused || background ? 1 : 0.6).child(pic),
       ),
     ).child(
-      div().flex_none().truncate().max_w(220).font_medium()
+      div().min_w(0).flex_initial().truncate().max_w(220).font_medium()
         .text_color(paneInfo.focused ? t.foreground : t.muted).child(displayName),
-    ).when(paneInfo.zoomed, (el) => appendZoomPill(el, paneId, paneInfo, allPanes, t))
+    ).when(paneInfo.zoomed && view.barWidth >= 380, (el) => appendZoomPill(el, paneId, paneInfo, allPanes, t))
     .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(locationText))
-    .when(Boolean(resume), (el) => el.child(resumeButton(resume, t)))
-    .when(view.isHovered, (el) => appendHoverControls(el, paneId, paneInfo, t));
+    .when(Boolean(resume), (el) => el.child(resumeButton(resume, t)));
 }

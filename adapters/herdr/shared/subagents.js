@@ -279,6 +279,7 @@ export function buildTelemetrySnapshot(statusData, quotaAccounts = [], terminals
       session: peer.session,
       runId: peer.runId ?? null,
       fullName: peer.name,
+      task: peer.rawFocus,
       shortName: identity.shortName,
       harness: peer.harness,
       modelShort: identity.modelShort,

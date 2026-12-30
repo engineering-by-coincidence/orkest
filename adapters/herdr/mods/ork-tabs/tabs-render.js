@@ -6,8 +6,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { Background, div, image, PathBuilder, svg } from "gpui-kit";
 import { closeOverlay, openOverlay, props, run, settings, spaces } from "herdr";
 
-import { tabLabel, tabLabelMaxWidth } from "./shared/sidebar.js";
-import { confirmedPanes } from "./shared/restored.js";
+import { tabCaption } from "./shared/tab-strip.js";
+import { tabLabelMaxWidth } from "./shared/sidebar.js";
+import { navigationPanes, tabContext } from "./shared/navigation.js";
 import { attentionGlow } from "./shared/attention.js";
 
 export const TAB_HEIGHT = 35;
@@ -152,8 +153,9 @@ export function renderRightControls(view, ctx) {
 
 export function renderHiddenTabsMenu(view, t) {
   const close = () => closeOverlay(props().overlay);
-  const allPanes = confirmedPanes();
-  const tabs = (spaces().find((s) => s.active)?.tabs ?? []).filter((tab) =>
+  const allPanes = navigationPanes();
+  const space = spaces().find((s) => s.active);
+  const tabs = (space?.tabs ?? []).filter((tab) =>
     view.menu.ids.includes(tab.id),
   );
   const pick = (tab) => {
@@ -188,10 +190,7 @@ export function renderHiddenTabsMenu(view, t) {
     })
     .children(
       tabs.map((tab, idx) => {
-        const lead =
-          allPanes.find((p) => p.tab === tab.id && p.program?.agent) ??
-          allPanes.find((p) => p.tab === tab.id);
-        const program = lead?.program;
+        const { program, name, hint, location } = tabContext(space, tab, allPanes);
         return h_flex()
           .id(`hidden-tab-${tab.id}`)
           .h(31)
@@ -217,7 +216,7 @@ export function renderHiddenTabsMenu(view, t) {
                 ),
               ),
           )
-          .child(div().flex_1().min_w(0).truncate().child(tabLabel(tab, lead)))
+          .child(div().flex_1().min_w(0).truncate().tooltip(hint).child(location ? name + " · " + location : name))
           .when(tab.status === "working", (el) =>
             el.child(
               svg("mods/workspace-chrome/spinner.svg")
@@ -249,11 +248,7 @@ export function renderTabSlot(view, tabInfo, idx, ctx) {
     t,
     tabWidth,
   } = ctx;
-  const lead =
-    allPanes.find((p) => p.tab === tabInfo.id && p.program?.agent) ??
-    allPanes.find((p) => p.tab === tabInfo.id);
-  const program = lead?.program;
-  const name = tabLabel(tabInfo, lead);
+  const { program, name, hint, location } = tabContext(space, tabInfo, allPanes);
   const hasProgramSheet = Boolean(tabInfo.active && sheetColor);
   const ink = tabInfo.active ? sheetInk ?? t.foreground : t.muted;
   const shouldSqueeze = Boolean(tabInfo.active && isNarrowTab);
@@ -273,8 +268,8 @@ export function renderTabSlot(view, tabInfo, idx, ctx) {
     .rounded_t(9)
     .items_center()
     .flex_none()
-    .text_size(12.5)
-    .tooltip(name)
+    .text_size(11.5)
+    .tooltip(hint).accessibility_label(hint)
     .when(tabInfo.active, (el) =>
       el
         .bg(sheetColor ?? t.background)
@@ -320,7 +315,7 @@ export function renderTabSlot(view, tabInfo, idx, ctx) {
           ),
       ),
     )
-    .child(div().min_w(0).max_w(labelMaxW).truncate().child(name))
+    .child(tabCaption(name, location, labelMaxW))
     .when(!shouldSqueeze && Boolean(tabInfo.zoomed), (el) =>
       el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)),
     )

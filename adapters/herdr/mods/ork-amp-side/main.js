@@ -20,7 +20,7 @@ import {
   theme,
   updates,
 } from "herdr";
-import { visibleAgents as agents } from "./shared/restored.js";
+import { visibleAgents as agents } from "./shared/navigation.js";
 
 import { AgentList, groupedBySpace } from "./agents.js";
 import { formatShortcut, icon, SidebarMenu } from "./menus.js";
@@ -126,9 +126,8 @@ export default class AmpSide extends View {
       .child(brushedBg(p.barTop, p.barBot)).child(this.search(t, p, mac, width)).child(toggle);
   }
 
-  agentsTitle(t, p) {
+  agentsTitle(t, p, list) {
     const mono = ampMonoFont(settings(), shared);
-    const list = agents();
     const needs = groupedBySpace() ? list.filter((a) => a.status === "blocked").length : 0;
     return h_flex().gap(6).items_center().flex_none().child(
         div().font_family(mono).text_size(10.5).font_semibold().text_color(p.sectionLabel)
@@ -246,6 +245,7 @@ export default class AmpSide extends View {
   }
 
   agentList(t, p, narrow) {
+    const list = agents();
     const mono = ampMonoFont(settings(), shared);
     const mode = groupedBySpace() ? "grouped" : "priority";
     const sort = ampSegmentedSwitch(
@@ -268,8 +268,11 @@ export default class AmpSide extends View {
       },
     );
     return v_flex().size_full().min_h(0).text_size(13).when(!narrow, (el) =>
-        el.child(this.heading(t, p, this.agentsTitle(t, p), sort, false).mt(4)),
-      ).when(!narrow && agents().length === 0, (el) =>
+        el.child(this.heading(t, p, this.agentsTitle(t, p, list), h_flex().items_center().gap(4)
+          .child(this.button(t, p, "find-agent", "search", "Find a task or agent in all spaces",
+            () => run("mod.open", { name: "ork-picker" })).accessibility_label("Find a task or agent in all spaces"))
+          .child(sort)).mt(4)),
+      ).when(!narrow && list.length === 0, (el) =>
         el.child(
           div().px(14).text_size(12).line_height("18px").text_color(t.dim)
             .tooltip("Older versions and agents inside tmux may not report it.")
@@ -277,7 +280,7 @@ export default class AmpSide extends View {
         ),
       ).child(
         v_flex().id("sheet-agents").flex_1().min_h(0).pb(6).when(narrow, (el) => el.gap(2))
-          .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow)),
+          .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow, list)),
       ).when(narrow, (el) =>
         el.child(
           h_flex().h(28).flex_none().items_center().justify_center().child(

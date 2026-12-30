@@ -1,5 +1,6 @@
 // Winamp-styled GPUI panel & bottom usage-dock mod (`ork-amp`) for Herdr Desktop (`layouts/ork-amp.json`).
 
+import { hasUsageDock } from "./shared/block-visibility.js";
 import { AgentDesk } from "./shared/desk.js";
 import {
   checking,
@@ -13,7 +14,6 @@ import {
   panes,
   props,
   run,
-  setShared,
   shared,
   spaces,
   theme,
@@ -34,7 +34,7 @@ import {
   FOLDED_HELPERS_KEY,
   GROUPS_STORAGE_KEY,
 } from "./amp-widgets.js";
-import { AMP_USAGE_DOCK_KEY, AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palette.js";
+import { AMP_USAGE_DOCK_OPEN_KEY } from "./shared/amp-palette.js";
 import {
   followWorkerRun,
   isOrkPanelShown,
@@ -51,7 +51,6 @@ export default class OrkAmpMod extends AgentDesk {
     initAmpViewState(this, startProps, cx);
 
     if (checking()) return;
-    if (this.isUsageDock) setShared(AMP_USAGE_DOCK_KEY, true);
 
     if (!this.reduceMotion && herdrWindow()?.platform === "macos") {
       cx.spawn(async () => {
@@ -97,7 +96,7 @@ export default class OrkAmpMod extends AgentDesk {
     if (this.isUsageDock) {
       return Boolean(shared(AMP_USAGE_DOCK_OPEN_KEY)) || this.deckHeight >= 90;
     }
-    if (Boolean(shared(AMP_USAGE_DOCK_KEY)) && !this.overlayId) return false;
+    if (hasUsageDock(layout())) return false;
     return this.mode === "usage";
   }
 

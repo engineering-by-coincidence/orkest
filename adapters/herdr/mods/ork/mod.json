@@ -9,18 +9,6 @@
   },
   "palette": [
     {
-      "title": "Orkest: Open Agents Panel",
-      "command": "pane.split",
-      "args": {
-        "direction": "right",
-        "mod": "ork",
-        "props": {
-          "mode": "agents"
-        }
-      },
-      "words": "orkest agents sessions workers"
-    },
-    {
       "title": "Orkest: Floating Desk",
       "command": "mod.open",
       "args": {
@@ -30,14 +18,7 @@
     },
     {
       "title": "Orkest: Usage",
-      "command": "pane.split",
-      "args": {
-        "direction": "right",
-        "mod": "ork",
-        "props": {
-          "mode": "usage"
-        }
-      },
+      "command": "ork.usage",
       "words": "orkest quota monitor usage limits"
     },
     {

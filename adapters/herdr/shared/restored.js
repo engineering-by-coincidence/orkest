@@ -1,5 +1,5 @@
 // Share the result, never the process list. Each match belongs to one shell and session.
-import { agents, panes, setShared, shared, spaces, terminals } from "herdr";
+import { panes, setShared, shared, terminals } from "herdr";
 import { resolvePaneStatus } from "./pane-model.js";
 
 const KEY = "ork.restoredShells";
@@ -33,16 +33,4 @@ export function confirmedPanes() {
     return { ...resumed(pane), title: labels["ork.focus"] || pane.title,
       status: resolvePaneStatus(pane.status, labels["ork.state"]) || "live" };
   });
-}
-
-export function visibleAgents() {
-  const native = agents();
-  const extra = confirmedPanes().filter((p) => p.resumed && !native.some((a) => a.address === p.terminal));
-  if (!extra.length) return native;
-  const all = spaces();
-  return native.concat(extra.map((p) => {
-    const space = all.find((s) => s.tabs.some((tab) => tab.id === p.tab));
-    return { ...p, address: p.terminal, pane_name: p.name, space: space?.id, space_name: space?.name,
-      tab_name: space?.tabs.find((tab) => tab.id === p.tab)?.name || p.title, seq: 0 };
-  }));
 }
