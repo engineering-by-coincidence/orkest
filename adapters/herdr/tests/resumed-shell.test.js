@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { collectElementTexts, createMockCx, getHerdrCalls, resetHerdrStubs } from "./helpers/herdr-stubs.js";
 
-const { refreshBackground, resumeInPane, resumeTarget } = await import("../shared/resume.js");
+const { checkShell, refreshBackground, resumeInPane, resumeTarget } = await import("../shared/resume.js");
 const { confirmedPanes } = await import("../shared/restored.js");
 const { visibleAgents } = await import("../shared/navigation.js");
 const session = "12345678-1234-4abc-bdef-012345678901";
@@ -107,6 +107,36 @@ test("stale checks and clicks cannot attach a session to a recycled terminal", a
   await resumeInPane(target, createMockCx());
   assert.equal(getHerdrCalls().exec.length, 1);
   assert.deepEqual(getHerdrCalls().hc, []);
+});
+
+test("an agent inside Bash takes precedence over a matching terminal, even during a Show click", async () => {
+  const all = [term, { ...term, address: "box/t2", program: { key: "codex", agent: true } }];
+  const view = {}, cx = createMockCx(), target = resumeTarget(pane, all);
+  let live = "1";
+  const exec = async () => ({ code: 0, stdout: live });
+  resetHerdrStubs({ panes: [{ ...pane, tab: "hidden" }], terminals: all, isChecking: false, exec });
+  await refreshBackground();
+  assert.equal(confirmedPanes()[0].program.key, "codex");
+  const header = () => checkShell(view, cx, pane, all);
+  assert.equal(resumeTarget(header(), all), null);
+  await Promise.all(cx.spawned);
+  assert.equal(header().program.key, "codex");
+  live = "0";
+  cx.intervals[0].fn(cx);
+  await Promise.all(cx.spawned);
+  assert.equal(resumeTarget(header(), all).existing, "box/t2");
+  live = "1";
+  await resumeInPane(target, cx);
+  assert.deepEqual(getHerdrCalls().run, []);
+  live = "0";
+  await resumeInPane(target, cx);
+  assert.deepEqual(getHerdrCalls().run, [{ name: "terminal.show", args: { pane: "p1", terminal: "box/t2" } }]);
+  assert.deepEqual(getHerdrCalls().hc, []);
+  // When the other terminal exits the header must check again before offering Resume.
+  all.pop();
+  assert.equal(resumeTarget(header(), all), null);
+  await Promise.all(cx.spawned);
+  assert.deepEqual(resumeTarget(header(), all), resumeTarget(pane, [term]));
 });
 
 test("Show requires one exact live agent on this machine and never silently becomes Resume", async () => {

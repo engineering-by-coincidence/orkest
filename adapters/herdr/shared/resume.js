@@ -122,7 +122,7 @@ export async function refreshBackground() {
   for (const pane of panes()) {
     if (pane.tab === active || !pane.program?.shell) continue;
     const target = resumeTarget(pane, list);
-    if (!canProbe(target) || target.existing) continue;
+    if (!canProbe(target)) continue;
     const live = await running(target);
     if (current(target)) publishShell(target, live);
   }
@@ -130,8 +130,8 @@ export async function refreshBackground() {
 
 export function checkShell(view, cx, pane, list) {
   const target = cx && !checking() && pane?.program?.shell && resumeTarget(pane, list);
-  const key = canProbe(target) && !target.existing
-    ? JSON.stringify([target.key, target.terminal, target.pid, target.created, target.cwd]) : null;
+  const key = canProbe(target)
+    ? JSON.stringify([target.key, target.terminal, target.pid, target.created, target.cwd, target.existing]) : null;
   if (view.shellCheck?.key !== key && view.shellCheck) stopShellCheck(view);
   if (!key) return pane;
   if (!view.shellCheck) {
@@ -176,12 +176,6 @@ export async function resumeInPane(target, cx) {
     notify({ title: "The terminal has changed", level: "warning" });
     return;
   }
-  if (next.existing) {
-    const visible = panes().find((pane) => pane.terminal === next.existing);
-    if (visible) run("pane.focus", { pane: visible.pane });
-    else run("terminal.show", { pane: next.pane, terminal: next.existing });
-    return;
-  }
   const started = Date.now();
   launching.set(next.key, started);
   cx.notify();
@@ -192,6 +186,13 @@ export async function resumeInPane(target, cx) {
         notify({ title: live ? "Already running in this pane" : "Couldn’t verify the session. Try again.", level: "warning" });
         return;
       }
+    }
+    // A restored shell can already own the session even if another tab also matches.
+    if (next.existing) {
+      const visible = panes().find((pane) => pane.terminal === next.existing);
+      if (visible) run("pane.focus", { pane: visible.pane });
+      else run("terminal.show", { pane: next.pane, terminal: next.existing });
+      return;
     }
     const result = await hc(next.args);
     if (result.code !== 0) throw new Error("Launch failed");
@@ -224,7 +225,7 @@ export async function resumeInPane(target, cx) {
 
 export function resumeButton(target, t) {
   const isBusy = isLaunching(target);
-  const label = isBusy ? "Resuming…" : (target.existing ? "Show " : "Resume ") + target.name;
+  const label = isBusy ? (target.existing ? "Checking…" : "Resuming…") : (target.existing ? "Show " : "Resume ") + target.name;
   return Button.new("resume-" + target.pane)
     .tab_stop(true)
     .flex_none()
