@@ -349,21 +349,22 @@ fn install_mid_run_codex(sandbox: &Sandbox, rollout_lines: &str, kept_file: &Pat
 {"type":"item.completed","item":{"type":"agent_message","text":"Working."}}"#;
     let finish = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ANSWER"}}
 {"type":"turn.completed"}"#;
+    // The watchdog may interrupt as soon as the session and its credit event are visible.
     let script = format!(
         "[ \"$ORK_RUN\" = quota ] && exit 1\n\
          /bin/cat > /dev/null\n\
          echo partial > '{}'\n\
          /bin/mkdir -p '{}'\n\
+         trap 'echo > \"{}\"; exit 1' INT\n\
          {}\n\
          /bin/cat <<'ROLLOUT' > '{}'\n{rollout_lines}\nROLLOUT\n\
-         trap 'echo > \"{}\"; exit 1' INT\n\
          i=0; while [ $((i += 1)) -le 60 ]; do /bin/sleep 0.05; done\n\
          {}",
         kept_file.display(),
         rollout_dir.display(),
+        stopped.display(),
         print(start),
         rollout.display(),
-        stopped.display(),
         print(finish),
     );
     sandbox.script("bin/codex", &script);
