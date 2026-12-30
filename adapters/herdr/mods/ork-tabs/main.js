@@ -238,7 +238,7 @@ export default class OrkTabs extends TabStrip {
             renderTabIconButton(
               "tab-new",
               svg("mods/workspace-chrome/plus.svg").size(15),
-              "New tab",
+              "New tab or start an agent",
               () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }),
               t,
               stop,

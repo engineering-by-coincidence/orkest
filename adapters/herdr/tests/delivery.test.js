@@ -321,7 +321,9 @@ describe("Herdr session delivery and worker steering safety", () => {
       setChecking(false);
       await view.refreshAll(cx);
       const shown = text();
-      assert.match(shown, /Coordination.*Message.*New/iu);
+      assert.match(shown, /Coordination.*All spaces/iu);
+      assert.doesNotMatch(shown, /\b(?:Message|New)\b/iu);
+      assert.ok(find(view.render(cx), "coord-refresh"));
       assert.doesNotMatch(shown, /Directory/u);
       assert.match(shown, /Needs attention.*Confirm import/iu);
       assert.doesNotMatch(shown, /Inspect/u);
@@ -354,7 +356,7 @@ describe("Herdr session delivery and worker steering safety", () => {
       click("inspect-tree" + row.id);
       assert.equal(view.inboxInput.value(), "Draft kept");
       click("desk-inbox");
-      click("coord-message");
+      view.handleKeyDown({ key: "1" }, cx);
       assert.match(text(), /Choose a recipient.*Check indexing/u);
       view.agentSearch.set_value("indexing");
       assert.doesNotMatch(text(), /Fix storage/u);
@@ -363,7 +365,7 @@ describe("Herdr session delivery and worker steering safety", () => {
       assert.equal(view.inboxInput.value(), "Draft kept");
       assert.ok(view.composing);
       click("desk-inbox");
-      click("coord-new");
+      view.handleKeyDown({ key: "2" }, cx);
       assert.ok(view.showMission);
       click("cancel-start");
       assert.ok(view.coordination);

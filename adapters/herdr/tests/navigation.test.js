@@ -46,6 +46,12 @@ for (const style of ["ork", "ork-amp"]) {
       resetHerdrStubs({ ...world, props, spaces: [{ ...spaces[0], tabs: namedTabs }] });
       const strip = await mount(style + "-tabs", props);
       assert.equal(strip.render(cx).attrs.font_family, "Menlo");
+      if (!props.hidden) {
+        const add = find(strip.render(cx), "tab-new");
+        assert.match(add.attrs.accessibility_label, /start an agent/i);
+        add.handlers.on_click({}, cx);
+        assert.equal(getHerdrCalls().overlays.at(-1).mod, "new-menu");
+      }
       const labels = text(strip);
       assert.match(labels, /Power menu.*tardigr8.*box/);
       assert.match(labels, /mars.*tardigr8.*box/i);
