@@ -295,6 +295,8 @@ fn assert_ork2_guide(harness: &str, text: &str) {
         "--in",
         "read-only",
         "topic",
+        "hc run --bg",
+        "--label 'ork.focus=",
         "`ork2 <command> --help`",
         &access(harness, "status", "status").replace("`ork ", "`ork2 "),
         &access(harness, "mail send <name> '...'", "mail_send").replace("`ork ", "`ork2 "),

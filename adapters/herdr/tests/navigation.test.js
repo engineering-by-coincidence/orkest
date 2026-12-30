@@ -138,6 +138,68 @@ test("Go to can preview a helper without a pane and never closes the other half 
   assert.deepEqual(getHerdrCalls().run, [{ name: "terminal.peek", args: { terminal: "box/helper" } }]);
 });
 
+test("background tasks show intent, keep the original alias searchable and preview the right host", async () => {
+  const props = { part: "agents" };
+  const jobs = [
+    { name: "oldcopy", argv: ["nice", "-n", "10", "bash", "/private/cachecopy.sh"] },
+    { name: "trial", argv: ["bash", "./drill-after.sh"] },
+    { name: "verify", argv: ["ionice", "-c3", "nice", "-n", "2", "bash", "./check-cache.sh"] },
+    { name: "integration", argv: ["bash", "./integrated-check.sh"] },
+    { name: "rebuild", argv: ["demo-recovery", "run"] },
+    { name: "watchci", argv: ["/bin/gh", "run", "watch", "1234"] },
+    { name: "check-web", argv: ["sh", "-c", "echo private"], title: "echo private" },
+    { name: "backup", labels: { "ork.focus": "Save the report" }, argv: ["cargo", "test"] },
+  ].map((k) => ({ ...k, address: "box/" + k.name, state: "live", parent: "box/a", created_ms: Date.now() - 365000 }));
+  resetHerdrStubs({ ...world, props, terminals: [...terminals, ...jobs] });
+  const sidebar = await mount("ork-amp-side", props);
+  const content = text(sidebar);
+  assert.match(content, /BACKGROUND TASKS.*8/);
+  for (const title of ["Copy cache", "Run drill", "Check cache", "Run integration checks", "Run recovery",
+    "Watch GitHub Actions", "Check web", "Save the report"]) assert.ok(content.includes(title), title);
+  assert.doesNotMatch(content, /oldcopy|private|cargo|\.sh/);
+  const row = find(sidebar.render(cx), "helper-box/a-box/oldcopy");
+  assert.match(row.attrs.tooltip, /Copy cache.*oldcopy/);
+  assert.match(row.attrs.accessibility_label, /Copy cache.*6m/i);
+  assert.ok(row.attrs.tab_stop);
+  row.handlers.on_click({}, cx);
+  assert.deepEqual(getHerdrCalls().run.at(-1), { name: "terminal.peek", args: { terminal: "box/oldcopy" } });
+  find(sidebar.render(cx), "helper-fold-box/a").handlers.on_click({}, cx);
+  assert.doesNotMatch(text(sidebar), /Copy cache/);
+  jobs[0].status = "blocked";
+  assert.match(text(sidebar), /Copy cache/);
+  assert.ok(!find(sidebar.render(cx), "helper-fold-box/a").handlers.on_click);
+  jobs[0].status = null;
+  assert.doesNotMatch(text(sidebar), /Copy cache/);
+  const go = await mount("ork-picker");
+  for (const q of ["oldcopy", "copy cache"]) {
+    go.input.set_value(q);
+    assert.match(text(go), /Copy cache/);
+  }
+  go.input.set_value("private");
+  assert.match(text(go), /No matches/);
+});
+
+test("background task names stay safe with wrappers, missing arguments and hidden commands", async () => {
+  const { describeHelper } = await import(join(dir, "mods/ork-picker/shared/navigation.js"));
+  const describe = (argv, extras = {}) => describeHelper({
+    address: "t42", name: "verify_files", title: "private", argv, ...extras,
+  });
+  for (const args of [undefined, null, [], [null], ["bash", "-c", "run private.sh"], ["env", "SECRET=private"]]) {
+    const entry = describe(args);
+    assert.equal(entry.agent.task, "Verify files");
+    assert.doesNotMatch(JSON.stringify(entry), /private/);
+  }
+  const cmd = ["ork", "gate", "--exclusive", "--", "cargo", "test", "--", "private"];
+  assert.equal(describe(cmd).agent.task, "Run Rust tests");
+  assert.equal(describe(cmd, { labels: { "ork.focus": "  Review\n exports " } }).agent.task, "Review exports");
+  assert.equal(describe(cmd, { program, title: "Review changes" }).agent.task, "Review changes");
+  assert.equal(describe(cmd, { labels: { "ork.state": "asking" } }).status, "blocked");
+  const labels = { "ork.session": "restored", "ork.focus": "Review changes" };
+  const shell = describe(cmd, { program: { shell: true }, labels, title: "echo private" });
+  assert.equal(shell.agent.task, "Review changes");
+  assert.doesNotMatch(JSON.stringify(shell), /private/);
+});
+
 test("generic terminal names fall back to distinct tab numbers, live titles beat the fallback", async () => {
   const list = panes.map(({ terminal }) => ({ address: terminal, state: "live", name: "Claude Code" }));
   resetHerdrStubs({ ...world, terminals: list, panes: [panes[0], panes[1], { ...panes[2], title: "✳ Check mail" }] });

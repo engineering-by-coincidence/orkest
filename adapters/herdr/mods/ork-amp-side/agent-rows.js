@@ -1,9 +1,10 @@
 // Derived from Herdr's sheet-side mod (Apache-2.0); changed.
 /* eslint-disable unicorn/max-nested-calls -- GPUI fluent element trees compose nested .child(...) calls. */
 
-import { h_flex, v_flex } from "gpui-base";
+import { Button, h_flex, v_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
 import { run, settings, shared } from "herdr";
+import { contextLine, describeHelper } from "./shared/navigation.js";
 
 import {
   AMP_AGENTS_SORT_KEY,
@@ -97,13 +98,9 @@ export function renderAgentRow(
   listView,
   t,
   a,
-  members,
   now,
   byPriority,
-  folded,
-  forced,
   labels,
-  onToggleHelpers,
 ) {
   const p = resolveAmpPalette(t, settings(), shared);
   const monoFont = ampMonoFont(settings(), shared);
@@ -128,11 +125,6 @@ export function renderAgentRow(
       : !full && agent && title && agent !== title
         ? title
         : "";
-  const helperStatus = members.reduce(
-    (top, kid) => (urgency(kid.status) > urgency(top) ? kid.status : top),
-    null,
-  );
-
   return applyListRow(
     v_flex().id(`agent-${a.address}`).py(subtitle ? 6 : 7).gap(3),
     p,
@@ -162,8 +154,7 @@ export function renderAgentRow(
           el.child(
             h_flex().id(`agent-icon-${a.address}`).w(AMP_TOKENS.agentRow.iconSlot)
               .h(AMP_TOKENS.agentRow.iconSlot).flex_none().items_center().justify_center()
-              .child(pic)
-              .when(members.length > 0 && !forced, (iconEl) => iconEl.on_click(onToggleHelpers)),
+              .child(pic),
           ),
         ).child(
           etched(
@@ -180,24 +171,6 @@ export function renderAgentRow(
           ),
         ).child(div().flex_1()).when(Boolean(machine), (el) =>
           el.child(svg("mods/workspace-chrome/server.svg").size(12).flex_none().text_color(t.dim)),
-        ).when(members.length > 0, (el) =>
-          el.child(
-            h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
-              .text_size(AMP_TOKENS.agentRow.metaSize)
-              .text_color(folded ? (t[helperStatus] ?? t.dim) : t.dim).when(!forced, (btn) =>
-                btn.h(16).px(3).rounded(2).cursor_pointer()
-                  .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                  .on_click(onToggleHelpers).tooltip(folded ? "Show helpers" : "Hide helpers"),
-              ).child(
-                ampChevron(
-                  `helper-chevron-${a.address}`,
-                  !folded,
-                  folded ? (t[helperStatus] ?? t.dim) : t.dim,
-                  10,
-                  settings().reduce_motion === true,
-                ),
-              ).when(folded, (btn) => btn.child(String(members.length))),
-          ),
         ).when(listView.hovered === a.address, (el) =>
           el.child(
             div().id(`pin-${a.address}`).p(2).rounded(2).flex_none().text_color(t.dim)
@@ -228,14 +201,35 @@ export function renderAgentRow(
     );
 }
 
-export function renderAgentSubRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
+export function taskDisclosure(t, parent, kids, folded, forced, toggle) {
+  const mono = ampMonoFont(settings(), shared);
+  const label = kids.every(({ terminal }) => terminal.program?.agent) ? "Helpers" : "Background tasks";
+  const id = `helper-fold-${parent}`;
+  const action = (folded ? "Show " : "Hide ") + label.toLowerCase();
+  const row = forced ? h_flex().id(id) : Button.new(id).tab_stop(true).flex().cursor_pointer()
+    .on_click(toggle).hover((s) => s.bg(t.hover)).focus((s) => s.bg(t.selected)).tooltip(action);
+  return row.flex_none().w_full().h(AMP_TOKENS.header.groupHeight).pl(AMP_TOKENS.agentRow.contentInset)
+    .pr(AMP_TOKENS.row.pxSide).items_center().gap(AMP_TOKENS.agentRow.iconGap)
+    .accessibility_label(contextLine(forced ? label : action, String(kids.length)))
+    .when(Boolean(mono), (el) => el.font_family(mono)).text_size(AMP_TOKENS.type.section).text_color(t.muted)
+    .child(forced ? div().w(10) : ampChevron(id + "-arrow", !folded, t.muted, 10, settings().reduce_motion === true))
+    .child(div().flex_1().min_w(0).truncate().child(label.toUpperCase()))
+    .child(div().flex_none().text_color(t.accent).child(String(kids.length)));
+}
+
+export function renderAgentSubRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority, now) {
   const p = resolveAmpPalette(t, settings(), shared);
   const monoFont = ampMonoFont(settings(), shared);
   const etched = (el) => (monoFont ? el.font_family(monoFont) : el);
-  const pic = appIcon(k.program, 14, t);
+  const pic = appIcon(k.program, AMP_TOKENS.agentRow.iconSize, t);
+  const { agent } = describeHelper(k);
+  const title = agent.task || agent.alias || k.program?.name || "Agent";
+  const elapsed = k.created_ms > 0 && k.created_ms <= now ? age(now - k.created_ms) : "";
+  const state = k.status === "error" ? "Error" : sections[status] || "Live";
+  const hint = contextLine(title, k.name, k.program?.name, state, elapsed);
   return applyListRow(
-    h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(AMP_TOKENS.row.pxSide)
-      .items_center(),
+    Button.new(`helper-${parent}-${k.address}`).tab_stop(true).flex().focus((s) => s.bg(t.selected))
+      .h(26).pl(28).pr(AMP_TOKENS.row.pxSide).items_center(),
     p,
     {
       active: k.address === shown,
@@ -243,7 +237,7 @@ export function renderAgentSubRow(t, parent, { terminal: k, status, lines }, sho
       railColor: k.address === shown ? t.accent : null,
       divided: true,
     },
-  ).cursor_pointer().on_click(() =>
+  ).cursor_pointer().tooltip(hint).accessibility_label(hint).on_click(() =>
       run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }),
     ).children(
       lines.map((line) =>
@@ -253,9 +247,11 @@ export function renderAgentSubRow(t, parent, { terminal: k, status, lines }, sho
       ),
     ).when(Boolean(pic), (el) => el.child(div().mr(8).child(pic))).child(
       etched(
-        div().flex_1().min_w(0).truncate().text_size(10.5)
+        div().flex_1().min_w(0).truncate().text_size(AMP_TOKENS.agentRow.taskSize)
           .text_color(k.address === shown ? t.foreground : t.muted)
-          .child(k.name || k.template || k.program?.name || k.address),
+          .child(title),
       ),
-    ).child(mark(t, p, status, byPriority, false, `sub-${k.address}`));
+    ).when(Boolean(elapsed), (el) => el.child(etched(div().flex_none().ml(4)
+      .text_size(AMP_TOKENS.agentRow.badgeSize).text_color(t.dim).child(elapsed.toUpperCase()))))
+    .when(Boolean(status), (el) => el.child(mark(t, p, status, byPriority, false, `sub-${k.address}`)));
 }

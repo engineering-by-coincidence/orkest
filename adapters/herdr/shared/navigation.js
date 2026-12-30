@@ -1,6 +1,7 @@
 // Derived from Herdr's sheet-tabs and sheet-side mods (Apache-2.0); changed.
 // The terminal, including its machine prefix, owns the labels. A tab can have several agents.
 import { agents, focused, shared, spaces, terminals } from "herdr";
+import { backgroundTask } from "./background-task.js";
 import { cleanText, isRemoteTerminal, shortMartianName } from "./identity.js";
 import { isAgentPane, paneContext, resolvePaneStatus } from "./pane-model.js";
 import { confirmedPanes } from "./restored.js";
@@ -55,6 +56,16 @@ function describeAgent(pane, term, native, sessions) {
     agent: { full, alias, task, live, model: labels["ork.model"], name } };
 }
 
+export function describeHelper(term) {
+  const name = term.name || term.template;
+  const pane = { terminal: term.address, program: term.program, status: term.status, name, peek: true };
+  if (term.program?.agent) return describeAgent(pane, term);
+  // A restored shell can keep an agent's labels while its title contains a full command.
+  const helper = describeAgent(pane, { ...term, title: "" });
+  helper.agent.task ||= backgroundTask(term);
+  return helper;
+}
+
 // A helper without a pane belongs to its nearest ancestor with a pane, possibly on another machine.
 export function helperDestinations(panes) {
   const hosts = new Map(panes.filter((p) => p.terminal).map((p) => [p.terminal, p]));
@@ -71,8 +82,7 @@ export function helperDestinations(panes) {
     }
     const host = hosts.get(parent);
     if (!host) continue;
-    const pane = { tab: host.tab, terminal: term.address, title: term.title, program: term.program, status: term.status };
-    helpers.push(describeAgent({ ...pane, peek: true, name: term.name || term.template }, term));
+    helpers.push({ ...describeHelper(term), tab: host.tab });
   }
   return helpers;
 }
