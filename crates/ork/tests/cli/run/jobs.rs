@@ -17,6 +17,9 @@ const HOLD: &str = "echo > started; until [ -e ../release ]; do /bin/sleep 0.01;
 
 const CHECK: &str = "/bin/sh check.sh";
 
+/// What the gate calls that.
+const NAME: &str = "check.sh";
+
 /// Codex, which does this and notes how it went, and then answers.
 fn working(command: &str) -> Sandbox {
     let begin = r#"{"type":"thread.started","thread_id":"s-1"}"#;
@@ -56,7 +59,7 @@ fn steps(sandbox: &Sandbox, run: u32) -> Vec<(String, Step)> {
 }
 
 fn check_steps(steps: &[Step]) -> Vec<(String, Step)> {
-    steps.iter().map(|step| (CHECK.to_owned(), *step)).collect()
+    steps.iter().map(|step| (NAME.to_owned(), *step)).collect()
 }
 
 /// Everything that is in the gate, whoever it belongs to.
@@ -91,7 +94,7 @@ fn two_runs_at_a_time_have_only_their_own_commands() {
     let first = start(&sandbox, "one", HOLD);
     wait_until("the first check", || sandbox.path("one/started").exists());
     let second = start(&sandbox, "two", "exit 3");
-    let command = CHECK.to_owned();
+    let command = NAME.to_owned();
     let record = sandbox.ork_home().join("runs/2/record.json");
     wait_until("the second run", || record.exists());
     wait_until("the second check", || {
@@ -120,19 +123,57 @@ fn two_runs_at_a_time_have_only_their_own_commands() {
     assert_eq!(fs::read_to_string(sandbox.path("two/code")).unwrap(), "3\n");
 }
 
+/// How the checks of the first run ended, as its overview shows them.
+fn marks(sandbox: &Sandbox) -> Vec<Mark> {
+    let points = overview(sandbox, 1, &[]).points.into_iter();
+    points.map(|point| point.mark).collect()
+}
+
 #[test]
 fn a_check_that_passes_does_not_settle_the_failure_of_another() {
     let gate = |only: &str| format!("'{ORK}' gate -- {CHECK} {only}");
     let sandbox = working(&format!("{}\n{}", gate("tickets"), gate("'a  few' lib")));
     check(&sandbox, "[ \"$1\" != tickets ]");
     assert_answered(&sandbox.ork(&HAND));
-    let points = overview(&sandbox, 1, &[]).points.into_iter();
-    let points: Vec<_> = points.map(|point| (point.mark, point.text)).collect();
-    let expected = [
-        (Mark::Failed, format!("{CHECK} tickets")),
-        (Mark::Passed, format!("{CHECK} a few lib")),
-    ];
-    assert_eq!(points, expected);
+    assert_eq!(marks(&sandbox), [Mark::Failed, Mark::Passed]);
+
+    // Nor does the same one in another directory.
+    let gate = format!("'{ORK}' gate -- {CHECK}");
+    let sandbox = working(&format!("{gate}\ncd other\n{gate}\ncd ..\n{gate}"));
+    check(&sandbox, "[ -e tried ] || ! echo > tried");
+    fs::create_dir(sandbox.path("other")).unwrap();
+    fs::write(sandbox.path("other/check.sh"), "exit 3").unwrap();
+    assert_answered(&sandbox.ork(&HAND));
+    assert_eq!(marks(&sandbox), [Mark::Failed, Mark::Passed]);
+}
+
+#[test]
+fn an_argument_can_be_a_secret_so_no_event_has_one() {
+    let sandbox = working(&format!(
+        "'{ORK}' gate -- /usr/bin/env KEY=hunter2 {CHECK} --token=hunter2 hunter2"
+    ));
+    check(&sandbox, "");
+    assert_answered(&sandbox.ork(&HAND));
+    assert_eq!(marks(&sandbox), [Mark::Passed]);
+    let text = fs::read_to_string(sandbox.ork_home().join("runs/1/events.jsonl")).unwrap();
+    assert!(!text.contains("hunter2"), "{text}");
+}
+
+#[test]
+fn a_run_can_end_before_its_check() {
+    let gate = format!("'{ORK}' gate -- {CHECK}");
+    let sandbox = working(&format!(
+        "{gate} > /dev/null 2>&1 &\nuntil [ -e started ]; do /bin/sleep 0.01; done"
+    ));
+    check(
+        &sandbox,
+        "echo > started; until [ -e release ]; do /bin/sleep 0.01; done",
+    );
+    let run = sandbox.ork(&HAND);
+    fs::write(sandbox.path("release"), "").unwrap();
+    assert_eq!(run.stdout, "ANSWER\n", "{}", run.stderr);
+    let seen = overview(&sandbox, 1, &[]);
+    assert_eq!((seen.state, seen.unfinished.len()), (State::Answered, 1));
 }
 
 #[test]
@@ -149,7 +190,8 @@ fn a_command_that_is_deferred_never_ran() {
     assert_eq!(fs::read_to_string(sandbox.path("code")).unwrap(), "75\n");
     assert!(!sandbox.path("started").exists());
     assert_eq!(steps(&sandbox, 1), check_steps(&[Step::Deferred]));
-    assert_eq!(overview(&sandbox, 1, &[]).points, []);
+    let seen = overview(&sandbox, 1, &[]);
+    assert_eq!((seen.points.len(), seen.unfinished.len()), (0, 1));
 }
 
 #[test]

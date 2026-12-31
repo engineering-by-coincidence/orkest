@@ -151,7 +151,7 @@ The overview keeps apart what is established and what a worker says about itself
 | --- | --- |
 | `✓` passed, `✗` failed | The gate ran this command and saw how it ended. A failure stays until the same command passes. |
 | `•` reported, `→` next | The worker says so. |
-| `⚠` | The worker says that it is blocked. Work that it calls done, or a check that passes, clears this. |
+| `⚠` | The worker says that it is blocked. Work that it calls done clears this, and so does a check that had failed and passes now. |
 | `!` | A tool failed, and the worker has said and done nothing since. |
 
 Only commands run through `ork gate` count as checks. While one waits, the page says what runs
@@ -160,8 +160,9 @@ change direction or are blocked, with `Done:`, `Blocked:` and `Next:` in front w
 Under what a worker said last stands what it has thought since. One that does neither is shown with
 its last action.
 
-The run and the gate write these events to `events.jsonl` beside the log of the run, commands with
-their arguments, and nothing leaves the machine. In a pipe, with `--json`, with `--on` and with
+The run and the gate write these events to `events.jsonl` beside the log of the run, checks without
+their arguments, and nothing leaves the machine. A sandbox that keeps commands from writing to
+`~/.cache/ork` hides the checks in it from this page. In a pipe, with `--json`, with `--on` and with
 `TERM=dumb` the flag changes nothing. `NO_COLOR` takes the colours away.
 
 ## Which terminal gets them

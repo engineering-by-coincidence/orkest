@@ -53,7 +53,11 @@ pub enum What {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Job {
     pub pid: u32,
+    /// The tool and what it does. Its other arguments can hold a secret, so nobody writes them down.
     pub command: String,
+    /// A number made of the whole command and its directory. A command that passes says nothing about
+    /// another one with the same name.
+    pub check: u64,
     pub step: Step,
 }
 
@@ -104,6 +108,9 @@ pub struct Overview {
     /// the gate saw fail is among the points. Nothing once the run is over, for its end makes the
     /// tool fail that the worker had going.
     pub trouble: Option<Note>,
+    /// The commands that the gate did not see the end of, or that never got their turn. Only for a run
+    /// that is over, because until then they can still end or be tried again.
+    pub unfinished: Vec<String>,
     /// Milestones and checks, the oldest first.
     pub points: Vec<Point>,
     /// How many earlier points were left out.
@@ -184,11 +191,11 @@ pub struct Story {
     last_event: Option<u64>,
 }
 
-/// A command that waits in the gate or runs in it, unless its gate was killed.
+/// A command that waits in the gate or runs in it, unless its gate was killed, or that never got its
+/// turn.
 #[derive(Debug)]
 struct Pending {
-    pid: u32,
-    command: String,
+    job: Job,
     since: u64,
 }
 
@@ -235,6 +242,9 @@ impl Story {
                 .unwrap_or((State::Working, self.last_step.unwrap_or(started))),
         };
         let last_words = self.last_words.as_ref().filter(|_| is_over);
+        let jobs = self.jobs.iter().filter(|_| is_over);
+        let mut unfinished: Vec<_> = jobs.map(|it| it.job.command.clone()).collect();
+        unfinished.dedup();
         let (points, earlier) = self.points.shown();
         Overview {
             state,
@@ -244,6 +254,7 @@ impl Story {
             blocker: self.blocker.clone().filter(|_| !is_over),
             next: self.next.clone().filter(|_| !is_over),
             trouble: self.trouble.clone().filter(|_| !is_over),
+            unfinished,
             points,
             earlier,
         }
@@ -253,18 +264,21 @@ impl Story {
     /// What was written down about a command proves nothing by itself, because a gate that is
     /// killed leaves it like that.
     fn in_the_gate(&self, live: &[Live]) -> Option<(State, u64)> {
-        let there = |job: &Pending| live.iter().find(|it| it.pid == job.pid);
-        let waiting = self.jobs.iter().find_map(|job| {
+        let there = |it: &Pending| {
+            let is_in_it = it.job.step != Step::Deferred;
+            live.iter().find(|live| is_in_it && live.pid == it.job.pid)
+        };
+        let waiting = self.jobs.iter().find_map(|it| {
             let state = State::Queued {
-                command: job.command.clone(),
-                reason: there(job)?.waits_for.clone()?,
+                command: it.job.command.clone(),
+                reason: there(it)?.waits_for.clone()?,
             };
-            Some((state, job.since))
+            Some((state, it.since))
         });
         waiting.or_else(|| {
-            let job = self.jobs.iter().find(|job| there(job).is_some())?;
-            let command = job.command.clone();
-            Some((State::Checking { command }, job.since))
+            let it = self.jobs.iter().find(|it| there(it).is_some())?;
+            let command = it.job.command.clone();
+            Some((State::Checking { command }, it.since))
         })
     }
 
@@ -279,7 +293,7 @@ impl Story {
             self.blocker = note(at, blocked);
             self.last_words = self.blocker.as_ref().map(|blocker| {
                 let text = speech.text.as_deref().unwrap_or_default();
-                let text = format!("{text} Blocked: {}", blocker.text);
+                let text = format!("{text}\nBlocked: {}", blocker.text);
                 let text = text.trim_start().to_owned();
                 Note { at, text }
             });
@@ -295,25 +309,26 @@ impl Story {
 
     fn note_step(&mut self, at: u64, job: &Job) {
         self.last_step = Some(at);
-        self.jobs.retain(|it| it.pid != job.pid);
+        let is_over = matches!(job.step, Step::Passed | Step::Failed);
+        // One that gets its turn now makes up for the same one that never got it, or was killed.
+        self.jobs.retain(|it| {
+            let is_settled = is_over || it.job.step == Step::Deferred;
+            it.job.pid != job.pid && !(is_settled && it.job.check == job.check)
+        });
         match job.step {
-            Step::Queued | Step::Started => {
+            Step::Queued | Step::Started | Step::Deferred => {
                 if self.jobs.len() >= MOST_JOBS {
                     self.jobs.remove(0);
                 }
-                self.jobs.push(Pending {
-                    pid: job.pid,
-                    command: job.command.clone(),
-                    since: at,
-                });
+                let job = job.clone();
+                self.jobs.push(Pending { job, since: at });
             }
-            Step::Passed => {
-                self.points.passed(at, &job.command);
-                self.blocker = None;
-                self.last_words = None;
+            // Another command that passes does not show that what stopped the worker is over.
+            Step::Passed if self.points.passed(at, job) => {
+                (self.blocker, self.last_words) = (None, None);
             }
-            Step::Failed => self.points.failed(at, &job.command),
-            Step::Deferred => {}
+            Step::Passed => {}
+            Step::Failed => self.points.failed(at, job),
         }
     }
 

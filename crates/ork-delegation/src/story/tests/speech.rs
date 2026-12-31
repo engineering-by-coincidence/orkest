@@ -43,7 +43,7 @@ fn a_marker_can_be_the_heading_of_a_list() {
     assert_eq!(points(&seen), ["says the lock", "says the test"]);
     assert_eq!(text(seen.blocker.as_ref()), Some("no key; no network"));
     assert_eq!(seen.next, None);
-    let rest = "That is all. - And this is no part of it.";
+    let rest = "That is all.\n- And this is no part of it.";
     assert_eq!(text(seen.latest.as_ref()), Some(rest));
     let other = "Done:\n## Files\n- a.txt";
     let seen = overview(&story([said(other)]));
@@ -54,10 +54,43 @@ fn a_marker_can_be_the_heading_of_a_list() {
 }
 
 #[test]
-fn the_latest_is_the_first_paragraph_without_markers() {
-    let message = "## Report\n\nDone: a\nI fixed\n  the lock.\nNext: b\nIt holds.\n\nMore.";
-    assert_eq!(latest(message).unwrap(), "I fixed the lock. It holds.");
-    assert_eq!(latest("Fixed.\n# More\nText.").unwrap(), "Fixed.");
+fn a_marker_can_be_the_heading_of_a_paragraph() {
+    let report = "I look.\n\n**Blocked:**\nThe registry\nrefuses my token.\n\nNext:\n\nAsk for one.\n\
+        - And this is no part of it.";
+    let seen = overview(&story([said("Blocked: no network"), said(report)]));
+    let blocker = "The registry refuses my token.";
+    assert_eq!(text(seen.blocker.as_ref()), Some(blocker));
+    assert_eq!(text(seen.next.as_ref()), Some("Ask for one."));
+    let rest = "I look.\n- And this is no part of it.";
+    assert_eq!(text(seen.latest.as_ref()), Some(rest));
+}
+
+#[test]
+fn only_a_word_for_nothing_means_that_nothing_is_blocked() {
+    for (line, blocker) in [
+        ("none", None),
+        ("**None.**", None),
+        ("nothing right now", None),
+        ("Not blocked.", None),
+        ("Nothing works", Some("Nothing works")),
+        ("none of the tests run", Some("none of the tests run")),
+        ("no key yet", Some("no key yet")),
+    ] {
+        let seen = overview(&story([said(&format!("Blocked: {line}"))]));
+        assert_eq!(text(seen.blocker.as_ref()), blocker, "{line}");
+    }
+}
+
+#[test]
+fn the_latest_is_all_but_the_markers() {
+    let message = "## Report\n\nDone: a\nI fixed\n  the lock.\nNext: b\nIt holds.\n\nTwo tests fail:\n\
+        - one\n- two";
+    let expected = "I fixed the lock. It holds.\nTwo tests fail:\n- one\n- two";
+    assert_eq!(latest(message).unwrap(), expected);
+    assert_eq!(latest("Fixed.\n# More\nText.").unwrap(), "Fixed.\nText.");
+    // Nobody reads all of a long one here.
+    let long = latest(&"Line.\n\n".repeat(10_000)).unwrap();
+    assert!((2000..2100).contains(&long.len()), "{}", long.len());
     // What has nothing but markers does not hide what was said before.
     let seen = overview(&story([said("I look."), said("Next: b")]));
     assert_eq!(text(seen.latest.as_ref()), Some("I look."));

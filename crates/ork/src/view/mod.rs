@@ -167,6 +167,9 @@ impl View {
         seen.events.into_iter().for_each(|it| self.story.add(it));
         let (started, live) = (self.started, &self.live);
         self.about = self.story.overview(&self.standing, started, live);
+        // A worker can be silent for long before its time is up.
+        let end = self.seconds.map(|seconds| started + seconds);
+        self.about.since = self.about.since.max(end.unwrap_or_default());
         self.is_fresh = false;
     }
 

@@ -41,6 +41,7 @@ fn job(command: &str, step: Step) -> What {
     What::Job(Job {
         pid: 7,
         command: command.to_owned(),
+        check: 1,
         step,
     })
 }
@@ -55,6 +56,7 @@ fn quiet() -> Overview {
         blocker: None,
         next: None,
         trouble: None,
+        unfinished: Vec::new(),
         points: Vec::new(),
         earlier: 0,
     }

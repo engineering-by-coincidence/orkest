@@ -115,6 +115,11 @@ impl Facts<'_> {
             State::Stopped => say(Tone::Plain, "From outside, without an answer"),
             State::Working | State::Answered => {}
         }
+        if !self.overview.unfinished.is_empty() {
+            let commands = self.overview.unfinished.join(", ");
+            let text = format!("Not verified. The gate saw no result of {commands}");
+            say(Tone::Bad, &text);
+        }
         if let Some(failed) = self.last_failed()
             && !matches!(state, State::Queued { .. })
         {
@@ -137,10 +142,21 @@ impl Facts<'_> {
     /// What the worker said last and has thought since, or what is known in place of that.
     fn update(self, room: usize) -> Vec<Line> {
         let Overview {
-            latest, thought, ..
+            latest,
+            thought,
+            blocker,
+            next,
+            points,
+            ..
         } = self.overview;
         if latest.is_none() && thought.is_none() {
-            return self.silence(room);
+            // What it has marked stands right below.
+            let has_marked = points.iter().any(|it| it.mark == Mark::Reported);
+            return if has_marked || blocker.is_some() || next.is_some() {
+                Vec::new()
+            } else {
+                self.silence(room)
+            };
         }
         let told = |note: &Note, verb: &str, most: usize, page: &str| {
             let text = note.text.lines().filter(|it| !it.trim().is_empty());

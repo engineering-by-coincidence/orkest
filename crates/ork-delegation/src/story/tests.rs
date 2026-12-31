@@ -4,14 +4,27 @@ mod activity;
 mod overview;
 mod speech;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use super::{Event, Job, Live, Mark, Overview, Standing, Step, Story, What};
 
 /// When every run here begins.
 const STARTED: u64 = 1_000;
 
+/// A step of a command, which has no other with the same name.
 fn job(pid: u32, command: &str, step: Step) -> What {
-    let command = command.to_owned();
-    What::Job(Job { pid, command, step })
+    let mut check = DefaultHasher::new();
+    command.hash(&mut check);
+    job_of(check.finish(), pid, command, step)
+}
+
+fn job_of(check: u64, pid: u32, command: &str, step: Step) -> What {
+    What::Job(Job {
+        pid,
+        command: command.to_owned(),
+        check,
+        step,
+    })
 }
 
 fn said(text: &str) -> What {

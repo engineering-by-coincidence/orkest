@@ -1,6 +1,6 @@
 //! The first thing that someone sees of a run.
 
-use super::{STARTED, did, failed, job, overview, points, runs, said, story, text, waits};
+use super::{STARTED, did, failed, job, job_of, overview, points, runs, said, story, text, waits};
 use crate::{Event, Live, Mark, Note, Standing, State, Step, Story, What};
 
 fn at(story: &mut Story, minute: u64, what: What) {
@@ -162,6 +162,37 @@ fn a_deferred_command_is_neither_a_success_nor_a_failure() {
 }
 
 #[test]
+fn a_run_that_ends_without_the_result_of_a_check_says_so() {
+    let end = |story: &Story| {
+        let seen = story.overview(&Standing::Answered, STARTED, &[]);
+        seen.unfinished
+    };
+    for step in [Step::Queued, Step::Started, Step::Deferred] {
+        let mut story = story([job(7, "cargo test", step), said("All done.")]);
+        assert_eq!(overview(&story).unfinished, Vec::<String>::new());
+        assert_eq!(end(&story), ["cargo test"]);
+        // Another check changes nothing, and the same one settles it, also from another process.
+        at(&mut story, 1, job(8, "cargo fmt", Step::Failed));
+        assert_eq!(end(&story), ["cargo test"]);
+        at(&mut story, 2, job(9, "cargo test", Step::Passed));
+        assert_eq!(end(&story), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_check_that_passes_elsewhere_does_not_settle_a_failure() {
+    let mut story = story([
+        job_of(1, 7, "npm test", Step::Failed),
+        job_of(2, 8, "npm test", Step::Passed),
+    ]);
+    let seen = points(&overview(&story));
+    assert_eq!(seen, ["failed npm test", "passed npm test"]);
+    at(&mut story, 1, job_of(1, 9, "npm test", Step::Passed));
+    let seen = points(&overview(&story));
+    assert_eq!(seen, ["passed npm test", "passed npm test"]);
+}
+
+#[test]
 fn a_run_that_is_over_says_how_it_ended() {
     let story = story([
         said("Next: more."),
@@ -177,6 +208,7 @@ fn a_run_that_is_over_says_how_it_ended() {
         let seen = story.overview(&standing, STARTED, &[runs(7)]);
         assert_eq!((seen.state, seen.since), (state, STARTED + 3));
         assert_eq!((seen.next, seen.blocker), (None, None));
+        assert_eq!(seen.unfinished, ["cargo test"]);
     }
     let nothing = Story::default().overview(&Standing::Stopped, STARTED, &[]);
     assert_eq!((nothing.state, nothing.since), (State::Stopped, STARTED));
@@ -193,9 +225,11 @@ fn a_run_that_ends_blocked_still_shows_it() {
     assert_eq!(seen.blocker, None);
 
     at(&mut story, 2, said("Not published.\nBlocked: no key"));
-    let last = "Not published. Blocked: no key";
+    let last = "Not published.\nBlocked: no key";
+    // Another check has nothing to do with the key.
+    at(&mut story, 3, job(7, "cargo fmt", Step::Passed));
     assert_eq!(text(end(&story).latest.as_ref()), Some(last));
-    at(&mut story, 3, job(7, "cargo test", Step::Passed));
+    at(&mut story, 4, said("Not published."));
     let last = "Not published.";
     assert_eq!(text(end(&story).latest.as_ref()), Some(last));
 }
@@ -217,14 +251,17 @@ fn a_blocker_lasts_until_something_shows_that_it_is_over() {
         said("Next: ask for one."),
         said("Done:"),
         did("Bash ls"),
+        said("Blocked:"),
         job(7, "cargo test", Step::Failed),
+        job(7, "cargo test", Step::Passed),
     ] {
         assert_eq!(after(what.clone()), blocker, "{what:?}");
     }
     for what in [
         said("Done: found the key."),
         said("Blocked: none."),
-        job(7, "cargo test", Step::Passed),
+        said("Blocked: **none** at the moment."),
+        said("Blocked: No blockers."),
     ] {
         assert_eq!(after(what.clone()), None, "{what:?}");
     }

@@ -105,8 +105,6 @@ fn a_blocker_is_the_word_of_the_worker() {
  Says it is blocked
  cargo test runs
 
- No update yet.
-
  !  psql: could not connect to server   tool failed 12m ago
  ⚠  Blocked: No access to the staging          said 14m ago
     database, so the migration cannot be
@@ -114,7 +112,7 @@ fn a_blocker_is_the_word_of_the_worker() {
 
  [1 Overview]  2 Activity   3 Raw output            q close
 ";
-    assert_eq!(overview(&about, &[], (60, 14)), expected);
+    assert_eq!(overview(&about, &[], (60, 12)), expected);
 }
 
 #[test]
@@ -149,6 +147,32 @@ fn a_failed_check_stays_after_the_end() {
 }
 
 #[test]
+fn a_run_that_ended_before_its_checks_is_not_verified() {
+    let about = Overview {
+        state: State::Answered,
+        since: NOW - 300,
+        latest: Some(note(3540, "All changes are in.")),
+        unfinished: vec!["cargo test".to_owned(), "tsc".to_owned()],
+        ..quiet()
+    };
+    let expected = r"
+ ◉  Refine night clouds                              1h 04m
+
+ FINISHED                                            5m ago
+ Not verified. The gate saw no result of cargo test, tsc
+
+ All changes are in.
+ said 5m ago
+
+
+
+
+ [1 Overview]  2 Activity   3 Raw output            q close
+";
+    assert_eq!(overview(&about, &[], (60, 12)), expected);
+}
+
+#[test]
 fn an_older_failure_stays_in_sight_when_a_wider_check_has_passed_since() {
     let about = Overview {
         points: vec![
@@ -163,11 +187,11 @@ fn an_older_failure_stays_in_sight_when_a_wider_check_has_passed_since() {
 
  WORKING
 
- No update yet.
-
  ✗  cargo test --test tickets                        failed
  ✓  cargo test                                       passed
  •  Fixed the parser                               reported
+
+
 
 
  [1 Overview]  2 Activity   3 Raw output            q close

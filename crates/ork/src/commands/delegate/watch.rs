@@ -37,6 +37,11 @@ pub(super) fn watch(
     gate: Gate,
     environment: &Environment,
 ) -> Result<End, Error> {
+    // It can have ended since its record was read, and then this has how.
+    let record = match runs.standing(record) {
+        Standing::Stopped => &runs.find(record.id).unwrap_or_else(|_| record.clone()),
+        _ => record,
+    };
     let standing = runs.standing(record);
     let goes_on = standing == Standing::GoesOn;
     let mut watch = runs.watch(record.id).map_err(Error::Look)?;

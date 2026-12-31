@@ -1,19 +1,24 @@
 //! What a worker says, taken apart: what it marks as done, blocked or next, and the rest.
 
+use std::iter::Peekable;
+
 /// The most letters of a text in an overview.
 const LONGEST: usize = 400;
+
+/// About how many bytes of a message an overview has. No page shows as many of them.
+const ENOUGH: usize = 2000;
 
 /// The marks of a list item.
 const BULLETS: [&str; 4] = ["- ", "* ", "+ ", "• "];
 
-/// One message. A list is missing if the worker did not use that marker, and empty if it wrote that
-/// there is nothing, as in "Blocked: none".
+/// One message. A list is missing if the worker wrote nothing behind that marker, and empty if it wrote
+/// that there is nothing, as in "Blocked: none".
 #[derive(Debug, Default)]
 pub(super) struct Speech {
     pub(super) done: Option<Vec<String>>,
     pub(super) blocked: Option<Vec<String>>,
     pub(super) next: Option<Vec<String>>,
-    /// The first paragraph without the lines that have a marker.
+    /// All but what belongs to a marker, with a line for each paragraph and each item of a list.
     pub(super) text: Option<String>,
     /// The first sentence of that.
     pub(super) opening: Option<String>,
@@ -29,27 +34,57 @@ enum Marker {
 impl Speech {
     pub(super) fn read(message: &str) -> Self {
         let mut speech = Self::default();
-        // A marker with nothing behind it is the heading of the list below it.
-        let mut list = None;
         let mut others = Vec::new();
-        for line in message.lines().map(str::trim) {
-            if let Some((marker, text)) = marked(line) {
-                speech.mark(marker, text);
-                list = text.is_empty().then_some(marker);
-            } else if let (Some(marker), Some(item)) = (list, item(line)) {
-                speech.mark(marker, item);
-            } else {
-                list = list.filter(|_| line.is_empty());
-                others.push(line);
+        let mut lines = message.lines().map(str::trim).peekable();
+        while let Some(line) = lines.next() {
+            match marked(line) {
+                Some((marker, "")) => {
+                    speech.mark_below(marker, &mut lines);
+                    others.push("");
+                }
+                Some((marker, text)) => speech.mark(marker, text),
+                None => others.push(line),
             }
         }
-        let mut paragraphs = others.split(|line| line.is_empty() || line.starts_with('#'));
-        if let Some(lines) = paragraphs.find(|lines| !lines.is_empty()) {
-            let paragraph = lines.join(" ");
-            speech.text = Some(cut(&paragraph));
-            speech.opening = Some(cut(sentence(item(&paragraph).unwrap_or(&paragraph))));
+        let paragraphs = others.split(|line| line.is_empty() || line.starts_with('#'));
+        let parts = paragraphs.flat_map(|lines| lines.chunk_by(|_, next| item(next).is_none()));
+        for part in parts.map(|lines| lines.join(" ")) {
+            match &mut speech.text {
+                None => {
+                    speech.opening = Some(cut(sentence(item(&part).unwrap_or(&part))));
+                    speech.text = Some(cut(&part));
+                }
+                Some(text) if text.len() < ENOUGH => {
+                    text.push('\n');
+                    text.push_str(&cut(&part));
+                }
+                Some(_) => break,
+            }
         }
         speech
+    }
+
+    /// Takes what stands below a marker that has nothing behind it: a list, or else a paragraph.
+    fn mark_below<'a>(
+        &mut self,
+        marker: Marker,
+        lines: &mut Peekable<impl Iterator<Item = &'a str>>,
+    ) {
+        while lines.next_if(|line| line.is_empty()).is_some() {}
+        let mut paragraph = Vec::new();
+        while let Some(line) = lines.next_if(|line| is_plain(line)) {
+            paragraph.push(line);
+        }
+        if !paragraph.is_empty() {
+            self.mark(marker, &paragraph.join(" "));
+            return;
+        }
+        let is_in_list = |line: &&str| line.is_empty() || item(line).is_some();
+        while let Some(line) = lines.next_if(|line| is_in_list(line) && marked(line).is_none()) {
+            if let Some(item) = item(line) {
+                self.mark(marker, item);
+            }
+        }
     }
 
     pub(super) fn has_markers(&self) -> bool {
@@ -91,6 +126,12 @@ fn marked(line: &str) -> Option<(Marker, &str)> {
     Some((marker, text))
 }
 
+/// True for a line of a paragraph.
+fn is_plain(line: &str) -> bool {
+    let is_other = line.is_empty() || line.starts_with('#');
+    !is_other && item(line).is_none() && marked(line).is_none()
+}
+
 /// The text of a list item.
 fn item(line: &str) -> Option<&str> {
     let bullet = BULLETS.iter().find_map(|bullet| line.strip_prefix(bullet));
@@ -103,10 +144,19 @@ fn item(line: &str) -> Option<&str> {
     bullet.or_else(number).map(str::trim_start)
 }
 
+/// True for "none" and the like. "Nothing works" is something else.
 fn is_nothing(text: &str) -> bool {
-    let text = text.trim_end_matches('.');
-    let words = ["", "n/a", "no", "none", "nothing"];
-    words.iter().any(|word| text.eq_ignore_ascii_case(word))
+    let text = text.replace(['*', '_'], "").to_lowercase();
+    let text = text.trim_matches(['.', ' ']);
+    let times = [
+        "at the moment", "at present", "right now", "for now", "so far", "currently", "yet",
+    ];
+    let mut before = times.iter().filter_map(|time| text.strip_suffix(time));
+    let text = before.next().map_or(text, str::trim_end);
+    let words = [
+        "n/a", "no", "none", "nothing", "no blocker", "no blockers", "not blocked",
+    ];
+    words.contains(&text)
 }
 
 /// The first sentence. A dot in front of a small letter is part of an abbreviation.
