@@ -163,7 +163,7 @@ impl Gate {
         // A read-only sandbox can still use the original lock if no second file exists.
         let check = match self.open("check") {
             Ok(mut file) => {
-                if !try_take(&file)? {
+                if !take_check(&file)? {
                     // Peers have a marker each. The file itself can hold the name of an old check.
                     let peer = self.peers(false).ok().and_then(|mut peers| peers.pop());
                     let blocker = peer.or_else(|| read(&mut file));
@@ -198,7 +198,7 @@ impl Gate {
         start: Instant,
         measurement: &mut Measurement,
     ) -> io::Result<()> {
-        while !try_take(file)? {
+        while !take_check(file)? {
             plan.waiting(self, start)?;
             measurement.park("finishing check".into());
         }
@@ -236,7 +236,7 @@ impl Gate {
         .map_err(|_| "check unavailable")?;
         if local {
             check.try_lock_shared().map_err(|_| "check slot busy")?;
-        } else if !try_take(&check).map_err(|_| "check unavailable")? {
+        } else if !take_check(&check).map_err(|_| "check unavailable")? {
             return Err("check slot busy");
         }
         let asked = SystemTime::now();
@@ -271,6 +271,15 @@ fn try_take(file: &File) -> io::Result<bool> {
         Err(std::fs::TryLockError::WouldBlock) => Ok(false),
         Err(std::fs::TryLockError::Error(error)) => Err(error),
     }
+}
+
+/// Takes the check lock for one job alone, without the name that a killed one has left in it.
+fn take_check(file: &File) -> io::Result<bool> {
+    let taken = try_take(file)?;
+    if taken {
+        let _ = file.set_len(0);
+    }
+    Ok(taken)
 }
 
 fn wait_label(reason: &'static str, blocker: Option<&Holder>) -> String {

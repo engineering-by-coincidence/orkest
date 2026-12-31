@@ -140,14 +140,17 @@ fn one_harness_runs_three_independent_jobs_and_drains_before_an_exclusive_turn()
 fn a_name_left_by_an_earlier_holder_does_not_pass_while_peers_drain() {
     let s = setup();
     let (a, b) = s.repository();
+    // A check that was killed long ago left its name.
+    let old = r#"{"pid":7,"directory":"/","command":"old check"}"#;
+    fs::create_dir_all(s.ork_home().join("gate")).unwrap();
+    fs::write(s.ork_home().join("gate/check"), old).unwrap();
     let host = start(&s, &a, "CODEX_SESSION_ID", "one");
     wait_until("host", || a.join("started").exists());
+    assert_eq!(fs::read(s.ork_home().join("gate/check")).unwrap(), b"");
     let left = host.id().to_string();
     let peer = simulated(&s, &b);
     wait_until("peer", || b.join("started").exists());
     let peer_id = peer.id();
-    // A check that was killed long ago left its name as well.
-    let old = r#"{"pid":7,"directory":"/","command":"old check"}"#;
     fs::write(s.ork_home().join("gate/check"), old).unwrap();
     release(host, &a);
     let last = s.path("last");
