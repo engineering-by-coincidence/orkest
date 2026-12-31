@@ -6,7 +6,7 @@ Usage: ork [OPTIONS] <COMMAND>
 Commands:
   consult  Ask another model, which can read here but change nothing
   focus    Say what this session is doing, for the other agents
-  gate     Queue a build, test or check. One independent job may join when capacity permits
+  gate     Queue a build, test or check. Coordinate independent jobs across harnesses
   hook     Answer a harness hook. Harnesses call this; people do not
   mail     Send mail to other sessions, and read theirs
   mcp      Serve presence and mail as MCP tools. Harnesses start this; people do not
@@ -60,7 +60,7 @@ Options:
   -V, --version    Print version
 
 $ ork gate --help
-Queue a build, test or check. One independent job may join when capacity permits
+Queue a build, test or check. Coordinate independent jobs across harnesses
 
 Usage: ork gate [OPTIONS] [-- <COMMAND>...]
 

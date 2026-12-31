@@ -89,6 +89,9 @@ impl fmt::Display for Status {
             }
             writeln!(formatter, " — {}", entry.holder)?;
         }
+        for peer in &self.gate.peers {
+            writeln!(formatter, "gate peer: {peer}")?;
+        }
         if let Some(holder) = &self.gate.companion {
             writeln!(formatter, "gate check: {holder}")?;
         }

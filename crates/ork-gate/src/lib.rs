@@ -1,6 +1,6 @@
 //! Machine-wide scheduling for builds, tests and checks.
 //!
-//! A second lock can admit one independent job. The operating system releases
+//! Independent peers share a lock that drains before exclusive work. The OS releases
 //! both locks on exit, so a crash cannot leave the gate shut.
 
 mod benchmark;
@@ -9,6 +9,7 @@ mod exclusion;
 mod history;
 mod kind;
 mod logs;
+mod peers;
 mod policy;
 mod quiet;
 mod run;
@@ -44,6 +45,7 @@ pub use crate::trends::Report;
 /// waited for, so its process id cannot be reused; once this process dies, checking at once and
 /// every tenth of a second ends before the id can go to another process.
 const WATCH: &str = r#"
+exec 3>&2 2>/dev/null
 trap '' HUP INT QUIT TERM
 pid=$0
 read -r _
@@ -68,6 +70,8 @@ pub struct Gate {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Holder {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub exclusion: Option<Exclusion>,
     pub pid: u32,
     pub command: String,
@@ -79,6 +83,9 @@ impl fmt::Display for Holder {
         let directory = self.directory.display();
         let Self { pid, command, .. } = self;
         write!(formatter, "\"{command}\" in {directory}")?;
+        if let Some(harness) = &self.harness {
+            write!(formatter, " [{harness}]")?;
+        }
         if let Some(cause) = self.exclusion {
             write!(formatter, " [exclusive: {cause}]")?;
         }
@@ -100,6 +107,8 @@ pub struct Inside {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub companion: Option<Holder>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<Holder>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Waiting>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recent: Option<Recent>,
@@ -108,6 +117,7 @@ pub struct Inside {
 /// The right to run a heavy command. It ends when this value is dropped, or with the command if this
 /// process is killed.
 pub struct Turn {
+    peer: Option<peers::Peer>,
     lock: File,
     watch: Option<Child>,
     sharing: Option<File>,
@@ -145,6 +155,13 @@ impl Gate {
                 inside.companion = read(&mut lock);
             }
         }
+        inside.peers = self.peers(false)?;
+        if !inside.peers.is_empty() {
+            inside.is_taken = true;
+            if inside.holder.is_none() {
+                inside.holder = inside.peers.pop();
+            }
+        }
         Ok(inside)
     }
 
@@ -152,6 +169,7 @@ impl Gate {
         self.holders().is_ok_and(|inside| {
             inside.is_taken
                 && (inside.holder.is_none_or(|h| h.pid == pid)
+                    || inside.peers.iter().any(|h| h.pid == pid)
                     || inside.companion.is_some_and(|h| h.pid == pid))
         })
     }
@@ -198,11 +216,17 @@ impl Turn {
     /// because something that it leaves in the background would keep it.
     fn watch(&mut self, command: &Child) {
         let watch = |lock| {
+            // Keep a peer visible until the watchdog has stopped its orphaned command.
+            let marker = self
+                .peer
+                .as_ref()
+                .map(|p| p.marker.try_clone())
+                .transpose()?;
             Command::new("/bin/sh")
                 .args(["-c", WATCH, &command.id().to_string()])
                 .stdin(Stdio::piped())
                 .stdout(lock)
-                .stderr(Stdio::null())
+                .stderr(marker.map_or_else(Stdio::null, Stdio::from))
                 .spawn()
         };
         // If this fails, the command runs all the same.
@@ -215,7 +239,9 @@ impl Drop for Turn {
         // Revoke sharing before handing the primary lock to its successor.
         drop(self.sharing.take());
         // The next holder writes its own entry; this only keeps a stale one from being shown.
-        let _ = self.lock.set_len(0);
+        if self.peer.take().is_none() {
+            let _ = self.lock.set_len(0);
+        }
         // This releases it for the one that watches too, so nobody has to wait for that.
         let _ = self.lock.unlock();
         if let Some(watch) = &mut self.watch {

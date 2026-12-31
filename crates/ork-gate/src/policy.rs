@@ -21,6 +21,15 @@ impl Policy {
         }
         let policy = match (tool.as_str(), args) {
             ("cargo", [verb, rest @ ..]) => cargo(verb, rest),
+            ("node", [flag, file])
+                if flag == "--test"
+                    && local(file)
+                    && [".test.js", ".test.mjs", ".test.cjs"]
+                        .iter()
+                        .any(|suffix| file.ends_with(suffix)) =>
+            {
+                Self::Primary
+            }
             ("pytest", args) => pytest(args),
             ("python" | "python3", [m, p, args @ ..]) if m == "-m" && p == "pytest" => pytest(args),
             (

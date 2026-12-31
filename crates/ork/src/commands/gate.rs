@@ -146,6 +146,10 @@ fn enter(
     environment: &Environment,
 ) -> std::io::Result<Turn> {
     let holder = Holder {
+        harness: match environment.callers.as_slice() {
+            [one] => Some(one.harness.name().to_owned()),
+            _ => None,
+        },
         exclusion: plan.exclusion(words, explicit, environment.shared_resource.is_some()),
         pid: std::process::id(),
         command: ork_gate::summary(words),

@@ -25,6 +25,7 @@ struct Period {
     overlap_ms: u64,
     all: Outcomes,
     shared: Outcomes,
+    same_harness: Outcomes,
     focused_shared: Outcomes,
     primary_shared: Outcomes,
     focused_queued: Outcomes,
@@ -178,6 +179,7 @@ impl Data<'_> {
             overlap_ms,
             all: Outcomes::of(rows, |_| true),
             shared: Outcomes::of(rows, |r| r.joined),
+            same_harness: Outcomes::of(rows, |r| r.same_harness),
             focused_shared: Outcomes::of(rows, |r| r.joined && r.policy == Policy::Focused),
             primary_shared: Outcomes::of(rows, |r| r.joined && r.policy == Policy::Primary),
             focused_queued: Outcomes::of(rows, |r| alone(r) && r.reason.is_some()),
@@ -307,6 +309,7 @@ impl Period {
             "\nLast 30 days          Runs Failed  Wait p50  Wait p95   Run p50   Run p95 Total p95"
         )?;
         for (label, group) in [
+            ("Same harness", &self.same_harness),
             ("Focused, shared", &self.focused_shared),
             ("Primary, shared", &self.primary_shared),
             ("Focused, queued", &self.focused_queued),

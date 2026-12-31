@@ -20,7 +20,7 @@ store or a harness.
    and the sender is told which of the two happened. It also hears when a recipient ends without
    having read its message.
 3. **The gate.** Builds, test suites and project-wide checks share a machine-wide queue.
-   One independent job may join when CPU and memory permit. `--exclusive` reserves the gate for one command. Benchmarks also wait for
+   Independent jobs from one harness can run together. `--exclusive` reserves the gate for one command. Benchmarks also wait for
    a quiet host. An urgent benchmark asks agents to yield and takes the next free turn.
    A reboot pause holds new work and keeps a private handoff under `gate/` with session
    locations, focus and confirmed next steps. See [quiet time](quiet.md). The gate reports waiters
@@ -155,22 +155,22 @@ against the real CLI:
 
 ## Sharing the gate
 
-The oldest ticket gets the next main turn unless an urgent benchmark takes priority.
-Read-only callers cannot reserve a place. The first waiter may join an independent job.
-The oldest compatible focused check may also join ahead of a waiting build. Focused work
-includes filtered Cargo tests, pytest cases, up to five Vitest files and recognized npm or
-pnpm lint and typecheck scripts. Larger Vitest lists count as broad. `npx vitest` needs a
-local install to share. The gate checks script aliases and lifecycle steps. Unknown or sensitive
-commands, shared directories and overrides such as `CARGO_TARGET_DIR` stay exclusive.
-Use `ork gate --exclusive -- <command>` for shared services, fixed ports or timing-sensitive scripts.
+The first live ticket gets the next turn unless an urgent benchmark takes priority.
+Independent verified jobs from the same identified harness share that turn without a slot
+limit or load sampling. An earlier waiter stops new peers joining. All jobs must finish
+before a new main turn. Read-only callers cannot reserve a place. Explicit exclusivity,
+benchmarks, unknown or sensitive commands and shared resources still take precedence.
+Use `--exclusive` for fixed ports or timing-sensitive work. `ork status` lists active peers.
 
-Focused work needs four logical processors, at least two idle processor equivalents,
-20% idle CPU and 4 GiB available. A second broad job needs 12 logical processors,
-eight idle equivalents, 50% idle CPU and 12 GiB available. Linux samples
+Across harnesses or with uncertain identity, one independent job can join under load limits.
+The oldest compatible focused check may pass a waiting build. Filtered Cargo tests, pytest
+cases, up to five Vitest files and verified npm or pnpm lint and typecheck scripts count as
+focused. They need four logical processors, two idle equivalents, 20% idle and 4 GiB available.
+A second broad job (including a single local Node .test.js, .test.mjs or .test.cjs file) needs
+12 processors, eight idle equivalents, 50% idle and 12 GiB. Linux samples
 150 ms and checks cgroup limits. macOS samples one second and needs normal memory pressure.
 It counts free pages and pageable file cache less the kernel reserve. Uncertain readings keep
-the check waiting. The next main turn waits for both jobs to finish.
-
+the check waiting. Shared directories and resource overrides prevent overlap.
 `ork status` shows active commands, each waiter's age and why it queued. `ork status --json`
 includes totals and the last result under `gate.recent`. The last 40 records in
 `gate/timings.json` under the ork home contain durations in milliseconds, completion time, policy,

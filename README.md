@@ -4,8 +4,8 @@
 ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, Codex, Antigravity,
 OpenCode and Kiro:
 
-- **The gate.** `ork gate -- <command>` queues heavy work across the machine. On Linux
-  and macOS one [independent job](docs/scope.md#sharing-the-gate) can join when CPU and memory permit.
+- **The gate.** `ork gate -- <command>` coordinates heavy work across harnesses. Each harness can
+  run [independent jobs](docs/scope.md#sharing-the-gate) together in separate checkouts.
   Use [`--benchmark` for timings, `--exclusive` for shared services and `--pause` before reboot](docs/quiet.md).
   [`ork gate --stats`](docs/gate-stats.md) compares wait times, overlap and failures across weeks.
   A hook refuses a heavy command that an agent starts outside the gate, including a whole run of

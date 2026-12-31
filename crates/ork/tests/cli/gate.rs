@@ -1,6 +1,7 @@
 //! ork gate.
 
 mod causes;
+mod peers;
 mod quiet;
 mod scheduling;
 mod stats;

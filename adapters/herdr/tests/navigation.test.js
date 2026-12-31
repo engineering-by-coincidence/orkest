@@ -75,6 +75,8 @@ for (const style of ["ork", "ork-amp"]) {
     desk.statusData = { sessions: [], gate: { is_taken: false } };
     assert.match(text(desk), /all spaces/i);
     assert.match(text(desk), /this computer/i);
+    desk.statusData.gate = { is_taken: true, holder: { command: "build" }, peers: [{ command: "check tests", harness: "codex" }] };
+    assert.match(text(desk), /check tests/i);
     const split = await mount(style);
     assert.equal(split.render(cx).attrs.font_family, "Menlo");
     assert.equal(find(split.render(cx), "usage-drawer"), undefined);

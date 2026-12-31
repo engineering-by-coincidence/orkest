@@ -238,6 +238,7 @@ function renderGate(view, t, { body, band, text, entry, heading, renderQuietButt
     };
     if (gate.is_taken) job(gate.holder, "", state, t.working);
     if (gate.companion) job(gate.companion, "", "Alongside", t.working);
+    for (const peer of gate.peers || []) job(peer, "", peer.harness || "Alongside", t.working);
     for (const ticket of view.fullQueue ? queue : queue.slice(0, 3)) {
       const reason = cleanText(ticket?.reason);
       const detail = reason === "exclusive command" ? "Needs exclusive access" : reason || "Waiting";

@@ -1,5 +1,5 @@
-//! Only the primary can invite an independent job. Every new primary drains the previous
-//! check before publishing its name, so neither finishing order can admit a third job.
+//! A main turn hosts either its own independent peers or one capacity-checked companion.
+//! The next owner drains the check lock before starting, regardless of finishing order.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::history::{Measurement, Ticket};
+use crate::peers::Peer;
 use crate::policy::{Policy, conflict};
 use crate::{Gate, Holder, Plan, Sample, Turn, Waiting, read, sign, taken};
 
@@ -21,7 +22,7 @@ struct Request<'a> {
 
 enum Admission {
     Primary,
-    Companion(File),
+    Companion(File, Option<Peer>),
     Wait(&'static str, Option<Holder>),
 }
 
@@ -60,7 +61,10 @@ impl Gate {
             // Never take the main slot ahead of a ticket. The companion slot has
             // its own order among checks that could join this particular holder.
             measurement.waited_behind = true;
-            if request.plan.policy() != Policy::Focused
+            if primary
+                .as_ref()
+                .is_some_and(|p| same_harness(p, request.holder))
+                || request.plan.policy() != Policy::Focused
                 || !taken(lock).unwrap_or(false)
                 || !primary.as_ref().is_some_and(|active| {
                     let contenders = std::iter::once(head).chain(earlier);
@@ -71,7 +75,7 @@ impl Gate {
             }
         }
         Ok(match self.join(request, primary.as_ref(), measurement) {
-            Ok(check) => Admission::Companion(check),
+            Ok((check, peer)) => Admission::Companion(check, peer),
             Err(reason) => Admission::Wait(reason, primary),
         })
     }
@@ -108,6 +112,7 @@ impl Gate {
             policy: request.plan.policy(),
             wait: Duration::ZERO,
             joined: false,
+            same_harness: false,
             waited_behind: false,
             reason: None,
             sample: None,
@@ -138,10 +143,11 @@ impl Gate {
         loop {
             match self.claim(request, &mut lock, start, &mut measurement)? {
                 Admission::Primary => break,
-                Admission::Companion(check) => {
+                Admission::Companion(check, peer) => {
                     request.plan.check(self)?;
                     measurement.joined = true;
-                    return Ok(measurement.turn(start, check, None));
+                    measurement.same_harness = peer.is_some();
+                    return Ok(measurement.turn(start, check, None, peer));
                 }
                 Admission::Wait(reason, blocker) => {
                     let label = wait_label(reason, blocker.as_ref());
@@ -176,7 +182,7 @@ impl Gate {
         // The holder is now visible. Sampling must not count it twice in the queue.
         drop(ticket);
         request.plan.settle(self, start)?;
-        Ok(measurement.turn(start, lock, sharing))
+        Ok(measurement.turn(start, lock, sharing, None))
     }
 
     fn drain(
@@ -198,7 +204,7 @@ impl Gate {
         request: &Request<'_>,
         primary: Option<&Holder>,
         measurement: &mut Measurement,
-    ) -> Result<File, &'static str> {
+    ) -> Result<(File, Option<Peer>), &'static str> {
         match request.plan.policy() {
             Policy::Exclusive => return Err("exclusive command"),
             Policy::Primary | Policy::Focused => {}
@@ -215,23 +221,35 @@ impl Gate {
             return Err(reason);
         }
         let mut check = self.open("check").map_err(|_| "check unavailable")?;
-        if !try_take(&check).map_err(|_| "check unavailable")? {
-            return Err("check slot busy");
-        }
-        let sample = (request.sample)()?;
-        measurement.sample = Some(sample);
-        if let Some(reason) = sample.admission(request.plan.policy() == Policy::Primary) {
-            return Err(reason);
-        }
+        let peer = if same_harness(primary, request.holder) {
+            check.try_lock_shared().map_err(|_| "check slot busy")?;
+            Some(self.register(request.holder, request.worktree)?)
+        } else {
+            if !try_take(&check).map_err(|_| "check unavailable")? {
+                return Err("check slot busy");
+            }
+            let sample = (request.sample)()?;
+            measurement.sample = Some(sample);
+            if let Some(reason) = sample.admission(request.plan.policy() == Policy::Primary) {
+                return Err(reason);
+            }
+            None
+        };
         // The primary may have changed while we were deciding. While we hold the check
         // lock, its successor cannot sign in or start, even if the primary exits now.
         let mut lock = self.open("lock").map_err(|_| "unknown holder")?;
         if !taken(&sharing).unwrap_or(false) || read(&mut lock).as_ref() != Some(primary) {
             return Err("holder changed");
         }
-        sign(&mut check, request.holder).map_err(|_| "check unavailable")?;
-        Ok(check)
+        if peer.is_none() {
+            sign(&mut check, request.holder).map_err(|_| "check unavailable")?;
+        }
+        Ok((check, peer))
     }
+}
+
+fn same_harness(active: &Holder, job: &Holder) -> bool {
+    active.harness.is_some() && active.harness == job.harness
 }
 
 fn try_take(file: &File) -> io::Result<bool> {
@@ -260,9 +278,16 @@ impl Measurement {
         *self.wait_by_reason_ms.entry(label).or_default() += ms;
     }
 
-    fn turn(mut self, start: Instant, lock: File, sharing: Option<File>) -> Turn {
+    fn turn(
+        mut self,
+        start: Instant,
+        lock: File,
+        sharing: Option<File>,
+        peer: Option<Peer>,
+    ) -> Turn {
         self.wait = start.elapsed();
         Turn {
+            peer,
             lock,
             sharing,
             watch: None,
