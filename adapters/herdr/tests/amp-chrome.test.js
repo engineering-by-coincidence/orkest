@@ -5,10 +5,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  collectElementTexts,
-  createMockCx,
-  resetHerdrStubs,
-  setChecking,
+  collectElementTexts, createMockCx, getHerdrCalls, resetHerdrStubs, setChecking, setLayout,
 } from "./helpers/herdr-stubs.js";
 import { withInstalledMods } from "./helpers/installed-mods.js";
 
@@ -20,7 +17,9 @@ describe("installed Winamp chrome mods: pane, tabs, side, deck, toast, and empty
   let OrkAmpDeck;
   let OrkAmpToast;
 
-  withInstalledMods(async ({ loadMod, loadAll }) => {
+  let sampler;
+  withInstalledMods(async ({ loadMod, loadAll, loadFile }) => {
+    sampler = await loadFile("ork-amp-pane/sampler.js");
     await loadAll();
     OrkAmp = await loadMod("ork-amp");
     OrkAmpPane = await loadMod("ork-amp-pane");
@@ -28,6 +27,17 @@ describe("installed Winamp chrome mods: pane, tabs, side, deck, toast, and empty
     OrkAmpSide = await loadMod("ork-amp-side");
     OrkAmpDeck = await loadMod("ork-amp-deck");
     OrkAmpToast = await loadMod("ork-amp-toast");
+  });
+
+  it("resizes only layouts with a pane-details block", () => {
+    resetHerdrStubs();
+    setLayout({ id: "main" });
+    sampler.toggleWindowShade();
+    sampler.toggleStatusExpand();
+    assert.deepEqual(getHerdrCalls().run, []);
+    setLayout({ children: [{ id: "pane-details" }] });
+    sampler.setLayoutPaneHeight(36);
+    assert.deepEqual(getHerdrCalls().run, [{ name: "layout.resize", args: { id: "pane-details", px: 36 } }]);
   });
 
   it("renders ork-amp-pane (all visualizers & deck heights), ork-amp-tabs, ork-amp-side, ork-amp-deck, and ork-amp-toast", async () => {
