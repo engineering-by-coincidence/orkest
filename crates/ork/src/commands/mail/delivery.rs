@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use ork_harness::{Harness, Notice, WakeError};
 use ork_home::Home;
-use ork_mail::{Letter, Mail, Message, Taken};
+use ork_mail::{Answer, Letter, Mail, Message, Taken};
 use ork_sessions::{Session, Sessions, State};
 
 use super::ended::reconcile_ids;
@@ -31,8 +31,7 @@ pub(super) struct Postman<'a> {
     pub(super) home: &'a Home,
     pub(super) sessions: &'a Sessions,
     pub(super) mail: &'a Mail,
-    /// True for one who waits until the recipient is done with it.
-    pub(super) is_awaited: bool,
+    pub(super) answer: Answer,
     pub(super) environment: &'a Environment,
 }
 
@@ -53,11 +52,7 @@ impl Postman<'_> {
         for recipient in recipients {
             let mailbox = recipient.key();
             let now = environment::now();
-            let stored = if self.is_awaited {
-                self.mail.send_and_wait(&mailbox, letter, now)
-            } else {
-                self.mail.send(&mailbox, letter, now)
-            };
+            let stored = self.mail.send_for(&mailbox, letter, self.answer, now);
             let mut message = stored.map_err(Error::Send)?;
             let (current, mailbox, has_ended) =
                 self.follow_handover(recipient, mailbox, &mut message)?;
@@ -162,14 +157,14 @@ pub(crate) fn pass_on(
     home: &Home,
     letter: Letter<'_>,
     recipient: Session,
-    is_awaited: bool,
+    answer: Answer,
     environment: &Environment,
 ) -> Result<Report, Error> {
     Postman {
         home,
         sessions: &Sessions::new(home.root()),
         mail: &Mail::new(home.root()),
-        is_awaited,
+        answer,
         environment,
     }
     .deliver(vec![recipient], letter)

@@ -82,6 +82,18 @@ pub struct Letter<'a> {
     pub to_project: bool,
 }
 
+/// What comes back for a letter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Answer {
+    /// Mail, if its reader has something to say. Two agents could go on like that for ever, so a sender
+    /// that writes very often does not wake anyone.
+    Perhaps,
+    /// A report by mail, for which the sender waits.
+    Awaited,
+    /// Nothing by mail, because the sender hears it in another way.
+    Elsewhere,
+}
+
 /// A message in a mailbox.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Message {
@@ -96,6 +108,9 @@ pub struct Message {
     /// True when it was sent to a whole project rather than one session alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub to_project: bool,
+    /// True when its reader should send no mail for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_no_answer: bool,
 }
 
 /// Messages marked as read that return to unread if dropped before [`Taken::commit`].
@@ -143,24 +158,15 @@ impl Mail {
         letter: Letter<'_>,
         now: Duration,
     ) -> Result<Message, MailError> {
-        self.put(mailbox, (letter, false), now)
+        self.send_for(mailbox, letter, Answer::Perhaps, now)
     }
 
-    /// The same for a letter whose sender waits until the recipient is done with it. Two agents cannot go
-    /// on like that for ever, so it does not matter how many there are.
-    pub fn send_and_wait(
+    /// The same for a letter that something else comes back for.
+    pub fn send_for(
         &self,
         mailbox: &str,
         letter: Letter<'_>,
-        now: Duration,
-    ) -> Result<Message, MailError> {
-        self.put(mailbox, (letter, true), now)
-    }
-
-    fn put(
-        &self,
-        mailbox: &str,
-        (letter, is_awaited): (Letter<'_>, bool),
+        answer: Answer,
         now: Duration,
     ) -> Result<Message, MailError> {
         let is_plain = |letter: &char| !letter.is_control() || matches!(letter, '\n' | '\t');
@@ -172,7 +178,8 @@ impl Mail {
         }
         self.prune(now);
         let mailbox = self.directory.join(mailbox);
-        let is_quiet = letter.is_quiet || (!is_awaited && is_burst(&mailbox, letter.from, now)?);
+        let is_quiet =
+            letter.is_quiet || (answer == Answer::Perhaps && is_burst(&mailbox, letter.from, now)?);
         let mut number = number(now);
         loop {
             let message = Message {
@@ -183,6 +190,7 @@ impl Mail {
                 sent: now.as_secs(),
                 is_quiet,
                 to_project: letter.to_project,
+                needs_no_answer: answer == Answer::Elsewhere,
             };
             if place(&mailbox, &message)? {
                 return Ok(message);

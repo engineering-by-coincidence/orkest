@@ -294,6 +294,7 @@ fn an_agent_in_a_pane_gets_more_by_mail_while_it_works() {
     let hint = tab.says(2, "ONE");
     assert!(hint.contains("Use tabs."), "{hint}");
     assert!(hint.contains("It needs no answer by mail."), "{hint}");
+    assert!(!hint.contains("To answer,"), "{hint}");
     std::thread::sleep(std::time::Duration::from_millis(1500));
     tab.says(3, "TWO");
     let run = run.finish();

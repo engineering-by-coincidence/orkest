@@ -64,6 +64,7 @@ fn marking_never_replaces_an_existing_read_file_and_delayed_ack_keeps_distinct_m
         sent: 5,
         is_quiet: true,
         to_project: false,
+        needs_no_answer: false,
     };
     let unread_clash = home.0.join("mail/box").join(format!("{}.json", first.id));
     fs::write(&unread_clash, serde_json::to_vec(&clashing).unwrap()).unwrap();
@@ -207,6 +208,7 @@ fn dropping_taken_restores_unread_and_second_mark_failure_still_hands_out_the_fi
         sent: 10,
         is_quiet: true,
         to_project: false,
+        needs_no_answer: false,
     };
     let broken_bytes = serde_json::to_vec(&broken).unwrap();
     fs::write(box_dir.join(format!("{}.json", second.id)), &broken_bytes).unwrap();

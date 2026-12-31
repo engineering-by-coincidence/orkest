@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ork_delegation::{Change, Doing, Ending, Notice, Run, Runs, Sight, TurnWatch};
 use ork_herdr::Shown;
 use ork_home::Home;
-use ork_mail::{Letter, Mail, ORK};
+use ork_mail::{Answer, Letter, Mail, ORK};
 use ork_sessions::{Session, Sessions, State};
 
 use super::place::{check_account, note_failure, other_session, shown};
@@ -140,7 +140,13 @@ impl<'a> Wait<'a> {
             is_quiet: false,
             to_project: false,
         };
-        let sent = mail::pass_on(self.home, letter, caller.clone(), false, self.environment);
+        let sent = mail::pass_on(
+            self.home,
+            letter,
+            caller.clone(),
+            Answer::Elsewhere,
+            self.environment,
+        );
         if let Err(error) = sent {
             output::note(&format!("could not pass that on: {error}"));
         }

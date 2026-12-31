@@ -8,7 +8,7 @@ use std::{fmt, thread};
 
 use ork_harness::Harness;
 use ork_home::Home;
-use ork_mail::{Letter, Mail, Message, ORK, Taken, USER};
+use ork_mail::{Answer, Letter, Mail, Message, ORK, Taken, USER};
 use ork_sessions::{Session, Sessions};
 use serde::{Deserialize, Serialize};
 
@@ -190,7 +190,7 @@ fn send_from_outside(
         is_quiet,
         to_project: false,
     };
-    pass_on(home, letter, recipient, false, environment)
+    pass_on(home, letter, recipient, Answer::Perhaps, environment)
 }
 
 impl<'a> Desk<'a> {
@@ -225,7 +225,7 @@ impl<'a> Desk<'a> {
             home: self.home,
             sessions: &self.sessions,
             mail: &self.mail,
-            is_awaited: false,
+            answer: Answer::Perhaps,
             environment: self.environment,
         }
         .deliver(recipients, letter)

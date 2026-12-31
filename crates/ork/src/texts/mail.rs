@@ -67,7 +67,7 @@ pub(crate) fn delivery(messages: &[Message], access: Access<'_>) -> String {
     let letters = letters.join("\n");
     let mut names: Vec<_> = messages
         .iter()
-        .filter(|it| is_agent(it))
+        .filter(|it| is_agent(it) && !it.needs_no_answer)
         .map(|it| it.from.as_str())
         .collect();
     names.dedup();

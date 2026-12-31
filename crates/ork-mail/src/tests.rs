@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use super::{ATTEMPTS, BURST, KEPT, Letter, Mail, MailError, ORK, USER, write_in};
+use super::{ATTEMPTS, Answer, BURST, KEPT, Letter, Mail, MailError, ORK, USER, write_in};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -285,7 +285,7 @@ fn a_letter_whose_sender_waits_is_never_one_too_many() {
     };
     let now = Duration::from_secs(1);
     for number in 0..=BURST {
-        let sent = mail.send_and_wait("to", letter, now).unwrap();
+        let sent = mail.send_for("to", letter, Answer::Awaited, now).unwrap();
         assert!(!sent.is_quiet, "{number}");
     }
     assert!(mail.send("to", letter, now).unwrap().is_quiet);

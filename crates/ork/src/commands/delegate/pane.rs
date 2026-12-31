@@ -15,7 +15,7 @@ use ork_delegation::{Ending, Kind, Record, Run, RunError, Runs, Said, VARIABLE};
 use ork_harness::{Opening, Worker};
 use ork_herdr::{Context, Pane, Seat};
 use ork_home::Home;
-use ork_mail::{LONGEST, Letter, MailError, USER, wire_size};
+use ork_mail::{Answer, LONGEST, Letter, MailError, USER, wire_size};
 use ork_sessions::{Session, Sessions, State, caption};
 use serde::Serialize;
 
@@ -148,8 +148,14 @@ pub(crate) fn go_on(
         noted.map_err(|error| fail(RunError::Start(error)))?;
     }
     let from = prepared.run.record.order.caller.clone();
+    let worker = Worker::from_name(&record.order.harness);
+    let answer = if worker.is_some_and(Worker::tells_answers) {
+        Answer::Elsewhere
+    } else {
+        Answer::Awaited
+    };
     let sent = send(
-        (&prepared.prompt, true),
+        (&prepared.prompt, answer),
         from.as_deref(),
         session,
         &home,
@@ -196,7 +202,13 @@ pub(crate) fn steer(
         .asked_by
         .or(own.as_ref().map(|own| own.name.as_str()));
     let hint = texts::pane_hint(&text);
-    let sent = send((&hint, false), from, session, &home, environment)?;
+    let sent = send(
+        (&hint, Answer::Elsewhere),
+        from,
+        session,
+        &home,
+        environment,
+    )?;
     output::note(&sent.to_string());
     Ok(())
 }
@@ -323,10 +335,9 @@ fn find(
         .map_err(|error| failure(error, &runs, &command))
 }
 
-/// Sends something to the agent of a pane, in the name of a session or of the user, who may wait for what
-/// comes of it.
+/// Sends something to the agent of a pane, in the name of a session or of the user.
 fn send(
-    (text, is_awaited): (&str, bool),
+    (text, answer): (&str, Answer),
     from: Option<&str>,
     to: Session,
     home: &Home,
@@ -341,7 +352,7 @@ fn send(
         is_quiet: false,
         to_project: false,
     };
-    mail::pass_on(home, letter, to, is_awaited, environment)
+    mail::pass_on(home, letter, to, answer, environment)
 }
 
 /// How someone waits for the end of a turn.
