@@ -21,6 +21,12 @@ function sessionIdOf(data) {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
+// Why a turn has failed, in the words that its user sees.
+function reasonOf(error) {
+  const reason = [error?.message, error?.type].find((it) => typeof it === "string" && it);
+  return reason ? { error: reason } : {};
+}
+
 // The sub-agents that go on after the turn of their session, as ork reads them.
 function runningSubAgents(background) {
   if (!Array.isArray(background)) return {};
@@ -205,7 +211,9 @@ export function createServerPlugin(defaults = {}) {
           const name = type === "session.execution.failed" ? "StopFailure" : "Interrupt";
           const { meta, payload } = await eventFor(name, sid);
           await invoke(
-            meta.agentID ? { ...payload, hook_event_name: "SubagentStop" } : payload,
+            meta.agentID
+              ? { ...payload, hook_event_name: "SubagentStop" }
+              : { ...payload, ...reasonOf(ev.data?.error) },
           );
         } else if (type === "session.execution.started") {
           const { meta, payload } = await eventFor("SubagentStart", sid);
