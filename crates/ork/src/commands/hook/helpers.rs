@@ -63,11 +63,22 @@ pub(super) fn effort(effort: &EventEffort) -> Effort<'_> {
     }
 }
 
-/// Notes which session it is that begins to work in a pane for someone, if nobody waited until then.
+/// Notes which session it is that begins to work in a pane for someone, if nobody waited until then. It
+/// is shown with its task until it says itself what it does.
 pub(super) fn note_session(home: &Home, own: &Session, environment: &Environment) {
-    if let Some(herdr) = &environment.herdr {
-        let session = (own.harness.as_str(), own.id.as_str());
-        let _ = Runs::new(home.root()).meet(&herdr.terminal, session);
+    let Some(herdr) = &environment.herdr else {
+        return;
+    };
+    let (harness, id) = (own.harness.as_str(), own.id.as_str());
+    let runs = Runs::new(home.root());
+    let task = runs.meet(&herdr.terminal, (harness, id));
+    let Some(task) = task.and_then(|run| runs.prompt(run)) else {
+        return;
+    };
+    let sessions = Sessions::new(home.root());
+    let known = sessions.get(harness, id, environment::now().as_secs());
+    if known.is_some_and(|session| session.focus.is_none()) {
+        let _ = sessions.set_focus(own, &texts::topic(&task));
     }
 }
 

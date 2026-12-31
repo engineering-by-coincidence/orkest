@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{CALLER, Tab};
-use crate::harness::{agent, event, name, prompt};
+use crate::harness::{agent, event, name, prompt, sessions};
 use crate::support::wait_until;
 
 /// An agent that has answered once.
@@ -38,6 +38,36 @@ fn has_begun(tab: &Tab, number: u32) {
     wait_until("the next run", || {
         fs::read_to_string(&record).is_ok_and(|it| it.contains("\"terminal\""))
     });
+}
+
+#[test]
+fn an_agent_is_shown_with_its_task_until_it_says_what_it_does() {
+    let tab = Tab::new();
+    let run = tab.hand(&[]);
+    let focus = || {
+        let session = sessions(&tab.sandbox).into_iter();
+        let mut session = session.filter(|it| it["id"] == "s-1");
+        session.next().expect("its session is open")["focus"].clone()
+    };
+    assert_eq!(focus(), "Fix it.");
+    let terminals = tab.core.terminals();
+    let mut labels = terminals.iter().map(|it| tab.core.labels(&it.address));
+    let is_its = |labels: &std::collections::BTreeMap<String, String>| {
+        labels.get("ork.session").is_some_and(|it| it == "s-1")
+            && labels.get("ork.focus").is_some_and(|it| it == "Fix it.")
+    };
+    assert!(labels.any(|it| is_its(&it)));
+
+    let own = agent(&tab.sandbox, "codex", "s-1", &["focus", "Correct the lock"]);
+    assert_eq!(own.run().code, Some(0));
+    tab.says(2, "ONE");
+    assert_eq!(run.finish().code, Some(0));
+    let again = tab.prepare(&["run", "--after", "1", "More."]).start();
+    has_begun(&tab, 2);
+    tab.sends(3, &prompt("codex", "s-1", "/"));
+    tab.says(4, "TWO");
+    assert_eq!(again.finish().code, Some(0));
+    assert_eq!(focus(), "Correct the lock");
 }
 
 #[test]

@@ -20,7 +20,8 @@ The rules for `ork run` apply: policy, allowance, bought credits, and one task a
 - **Two agents sit beside the caller.** Further ones go to tabs of their own, three in each. A place that
   is free again is taken first. `ork` puts the labels `herdr.space` and `herdr.tab` on the terminal, and
   Herdr shows it there without moving the focus. The pane closes when its program ends.
-- **It is a session like any other,** with a name, mail and a place in `ork status`. It may use
+- **It is a session like any other,** with a name, mail and a place in `ork status`, and it is shown with its
+  task until it says itself what it does. It may use
   `ork run` and `ork consult` without a pane, but it opens no further panes. Ask the one that handed
   out the task for those.
 - **Its terminal has the label `ork.task`** with the number of the run, beside
