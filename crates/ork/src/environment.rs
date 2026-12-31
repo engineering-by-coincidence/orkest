@@ -251,6 +251,15 @@ impl Environment {
         self.account_of(worker, self.home_for(worker))
     }
 
+    /// The variable here that would lead `worker` to another login than the one in its home.
+    pub(crate) fn key_variable(&self, worker: Worker) -> Option<&'static str> {
+        let is_set = |it: &&'static str| {
+            self.account_variables.contains(it)
+                || (worker == Worker::OpenCode && self.openrouter_key.is_some())
+        };
+        worker.key_variables().iter().copied().find(is_set)
+    }
+
     fn home_for(&self, worker: Worker) -> Option<&Path> {
         match worker {
             Worker::ClaudeCode => self.claude_home.as_deref(),

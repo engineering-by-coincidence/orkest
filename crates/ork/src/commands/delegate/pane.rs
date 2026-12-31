@@ -3,20 +3,23 @@
 //!
 //! The run lasts until the first turn ends. The session stays open, and takes more by mail.
 
+mod place;
 mod wait;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 use std::{fmt, io};
 
 use ork_delegation::{Ending, Kind, Record, Run, RunError, Runs, Said, VARIABLE};
 use ork_harness::{Opening, Worker};
-use ork_herdr::{Context, Pane, PaneError, Seat, Shown};
+use ork_herdr::{Context, Pane, Seat};
 use ork_home::Home;
-use ork_mail::{Letter, USER};
-use ork_sessions::{Session, Sessions, caption};
+use ork_mail::{LONGEST, Letter, MailError, USER, wire_size};
+use ork_sessions::{Session, Sessions, State, caption};
 use serde::Serialize;
 
+use self::place::{check_account, check_key, open_session, seat, terminal_for, whereabouts};
 use self::wait::Wait;
 use super::{Prepared, Report, conclusion, failure, introduction, prepare};
 use crate::age::age;
@@ -26,7 +29,11 @@ use crate::commands::{home, mail, running, text};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::output::{self, Format};
-use crate::texts::OUTSIDE;
+use crate::texts;
+
+/// The most bytes in a task. It goes to the CLI as an argument, which has 128 KiB on Linux, and ork puts
+/// something around it.
+const LONGEST_TASK: usize = 100_000;
 
 /// What someone sees who asks about a run in a pane. The rest is in the pane.
 #[derive(Serialize)]
@@ -78,7 +85,7 @@ pub(crate) fn open(
     let runs = Runs::new(home.root());
     let own = running(&Sessions::new(home.root()), environment);
     let (context, seat) = seat(own.as_ref(), environment)?;
-    check_account(request, environment)?;
+    check_key(request, environment)?;
     let what = (Kind::Run, false, true);
     let mut prepared = prepare(what, request, origin, (&home, &runs), environment)?;
     // The core can have been started by a worker, or inside the gate.
@@ -124,7 +131,8 @@ pub(crate) fn go_on(
     let fail = |error| failure(error, &runs, &command);
     let record = runs.find(id).map_err(fail)?;
     let session = open_session(&record, &home, environment)?;
-    if record.order.session.as_ref() != Some(&session.id) {
+    check_account(&record, &session).map_err(Error::Pane)?;
+    if record.order.session.is_none() {
         runs.set_session(id, &session.id).map_err(fail)?;
     }
     // Whoever waits for its turn now would hear the end of another one.
@@ -132,15 +140,16 @@ pub(crate) fn go_on(
     if let Some(other) = runs.going_on().into_iter().find(is_in_it) {
         return Err(fail(RunError::GoesOn(other.id)));
     }
+    let terminal = terminal_for(&record, &session, environment)?;
     let what = (Kind::Run, false, true);
     let mut prepared = prepare(what, request, origin, (&home, &runs), environment)?;
-    if let Some(terminal) = &record.terminal {
+    if let Some(terminal) = &terminal {
         let noted = prepared.run.set_terminal(terminal);
         noted.map_err(|error| fail(RunError::Start(error)))?;
     }
     let from = prepared.run.record.order.caller.clone();
     let sent = send(
-        &prepared.prompt,
+        (&prepared.prompt, true),
         from.as_deref(),
         session,
         &home,
@@ -175,11 +184,18 @@ pub(crate) fn steer(
     }
     let record = find(id, &home, origin, environment)?;
     let session = open_session(&record, &home, environment)?;
+    check_account(&record, &session).map_err(Error::Pane)?;
+    let is_its = |it: &Record| it.id == id || it.order.session.as_ref() == Some(&session.id);
+    let is_awaited = || Runs::new(home.root()).going_on().iter().any(is_its);
+    if session.state == State::Idle && !is_awaited() {
+        let command = origin.command(&environment.program);
+        return Err(Error::Pane(texts::idle(id, &session.name, &command)));
+    }
     let own = running(&Sessions::new(home.root()), environment);
     let from = origin
         .asked_by
         .or(own.as_ref().map(|own| own.name.as_str()));
-    let sent = send(&text, from, session, &home, environment)?;
+    let sent = send((&text, false), from, session, &home, environment)?;
     output::note(&sent.to_string());
     Ok(())
 }
@@ -201,12 +217,12 @@ pub(crate) fn follow(
         said: runs.said(id),
         now: environment::now().as_secs(),
     };
-    let last = overview.said.last().map(|it| it.text.clone());
-    let has_said = last.is_some();
+    let answer = answer(&overview.said);
+    let has_said = answer.is_some();
     match format {
         Format::Text => output::emit(&overview, format)?,
         Format::Json => {
-            let answer = runs.answer(id).or(last);
+            let answer = runs.answer(id).or(answer);
             output::emit(
                 &Report {
                     record: record.clone(),
@@ -224,39 +240,29 @@ pub(crate) fn follow(
     Ok(has_said || session.is_ok())
 }
 
-/// Where the caller sits. Without a place beside it there is no pane.
-fn seat<'a>(
-    own: Option<&Session>,
-    environment: &'a Environment,
-) -> Result<(&'a Context, Seat), Error> {
-    let Some(context) = &environment.herdr else {
-        let reason = "--pane needs Herdr, and this does not run in a terminal of it";
+/// Refuses a text that would not arrive as it is. A new session gets it as an argument, and one that goes
+/// on as mail.
+pub(super) fn check_task(task: &str, is_mail: bool) -> Result<(), Error> {
+    if task.contains('\0') {
+        let reason = "the task has a NUL character in it, and that ends an argument";
         return Err(Error::Pane(reason.to_owned()));
-    };
-    let seat = ork_herdr::seat(context, own.map(|own| own.id.as_str()));
-    let seat = seat.map_err(|error| {
-        let hint = match &error {
-            PaneError::NoCore(_) => format!("\n{OUTSIDE}"),
-            PaneError::NoTab | PaneError::InPane(_) => String::new(),
+    }
+    if is_mail {
+        let size = wire_size(task);
+        let is_too_long = size > LONGEST;
+        return if is_too_long {
+            Err(Error::Send(MailError::TooLong(size)))
+        } else {
+            Ok(())
         };
-        Error::Pane(format!("no pane for this: {error}{hint}"))
-    })?;
-    Ok((context, seat))
-}
-
-/// Refuses an account that only a key leads to. Whoever can ask the core about its terminals would see
-/// that key.
-fn check_account(request: &Request, environment: &Environment) -> Result<(), Error> {
-    let worker = request.harness.unwrap_or(Worker::ClaudeCode);
-    let account = environment.worker_account(worker);
-    if !worker.account_variables().contains(&account.as_str()) {
+    }
+    let size = task.len();
+    if size <= LONGEST_TASK {
         return Ok(());
     }
     Err(Error::Pane(format!(
-        "no pane for this: {} would use {account}, and ork does not pass a secret on to Herdr\nleave out \
-         --pane, or unset that variable to use the login of {}",
-        worker.name(),
-        worker.program()
+        "the task has {size} bytes, and {LONGEST_TASK} fit into a pane; put it into a file and name that in \
+         the task"
     )))
 }
 
@@ -269,10 +275,13 @@ fn open_terminal(
 ) -> io::Result<String> {
     let record = &prepared.run.record;
     let order = &record.order;
+    let ork = environment.installed_as();
+    let ork = ork.as_deref().or(environment.executable.as_deref());
     let opened = prepared.launcher.open(&Opening {
         model: &order.model,
         effort: order.effort.as_deref(),
         text: &prepared.prompt,
+        ork: ork.unwrap_or(Path::new(&environment.program)),
     });
     // It finds the same programs as here, and its hooks report to the same ork.
     let mut env = BTreeMap::from([
@@ -313,45 +322,10 @@ fn find(
         .map_err(|error| failure(error, &runs, &command))
 }
 
-/// The session that a run was about, if it is open. Its user can have cleared it, so what the pane shows
-/// counts more than what is on file.
-fn open_session(record: &Record, home: &Home, environment: &Environment) -> Result<Session, Error> {
-    let Record {
-        id,
-        order,
-        terminal,
-        ..
-    } = record;
-    let place = environment.herdr.as_ref().zip(terminal.as_deref());
-    let shown = place.and_then(|(context, terminal)| ork_herdr::look(context, terminal).ok());
-    let session = match &shown {
-        Some(Shown::Session(session)) => Some(session),
-        _ => order.session.as_ref(),
-    };
-    let now = environment::now().as_secs();
-    let sessions = Sessions::new(home.root());
-    let open = session.and_then(|session| sessions.get(&order.harness, session, now));
-    open.ok_or_else(|| {
-        if session.is_none() && shown == Some(Shown::NoSession) {
-            let terminal = terminal.as_deref().unwrap_or_default();
-            return Error::Pane(format!(
-                "run {id} has no session so far\nits CLI may show a question in the pane {terminal}, and \
-                 only its user can answer that"
-            ));
-        }
-        let effort = order.effort.as_ref();
-        let effort = effort.map_or_else(String::new, |effort| format!(" --effort {effort}"));
-        Error::Pane(format!(
-            "run {id} worked in a pane, and its session is closed\nfor a new one: {} run --pane --harness \
-             {} --model {}{effort} '...'",
-            environment.program, order.harness, order.model
-        ))
-    })
-}
-
-/// Sends something to the agent of a pane, in the name of a session or of the user.
+/// Sends something to the agent of a pane, in the name of a session or of the user, who may wait for what
+/// comes of it.
 fn send(
-    text: &str,
+    (text, is_awaited): (&str, bool),
     from: Option<&str>,
     to: Session,
     home: &Home,
@@ -366,24 +340,7 @@ fn send(
         is_quiet: false,
         to_project: false,
     };
-    mail::pass_on(home, letter, to, environment)
-}
-
-fn whereabouts(record: &Record, session: &Session, command: &str) -> String {
-    let id = record.id;
-    let (activity, since) = session.activity();
-    let time = age(environment::now().as_secs().saturating_sub(since));
-    let place = record.terminal.as_ref();
-    let place = place.map_or_else(String::new, |terminal| format!(" in the pane {terminal}"));
-    let next = if record.seconds.is_some() {
-        format!("to go on with it: {command} run --after {id} '...'")
-    } else {
-        format!("to tell it something: {command} run steer {id} '...'")
-    };
-    format!(
-        "run {id} is {}{place}, {activity} for {time}\n{next}",
-        session.name
-    )
+    mail::pass_on(home, letter, to, is_awaited, environment)
 }
 
 /// How someone waits for the end of a turn.
@@ -428,12 +385,10 @@ impl Waiting<'_> {
                 None => "its report is in its pane".to_owned(),
             });
         }
-        if has_answer && said.len() > 1 {
+        if !has_answer && answer(&said).is_some() {
             output::note(&format!(
-                "that is the last of {} things that it said; to see all of them: {} run follow {}",
-                said.len(),
-                self.command,
-                record.id
+                "to see what it said before that: {} run follow {}",
+                self.command, record.id
             ));
         }
         // Nobody can go on with a session that is closed.
@@ -448,12 +403,16 @@ impl Waiting<'_> {
 /// Notes how the wait ended. True if the agent has ended its turn as it should.
 fn settle(run: &mut Run, ended: Result<Ending, String>, said: &[Said]) -> bool {
     let worker = Worker::from_name(&run.record.order.harness);
-    let outcome = match (ended, said.last()) {
-        (Ok(Ending::Done), Some(last)) => Ok(Some(last.text.as_str())),
-        (Ok(Ending::Done), None) if worker.is_some_and(Worker::tells_answers) => {
+    let answer = answer(said);
+    let failure = said.last().filter(|it| it.is_failure);
+    let outcome = match (ended, failure) {
+        (Ok(Ending::Done), Some(failure)) => Err(format!("its turn failed: {}", failure.text)),
+        (Ok(Ending::Done), None)
+            if answer.is_none() && worker.is_some_and(Worker::tells_answers) =>
+        {
             Err("its turn ended without an answer".to_owned())
         }
-        (Ok(Ending::Done), None) => Ok(None),
+        (Ok(Ending::Done), None) => Ok(answer.as_deref()),
         (Ok(Ending::Gone), _) => Err("its pane was closed before its turn was over".to_owned()),
         (Ok(Ending::TimeUp), _) => {
             Err("its time was up, but its session goes on in the pane".to_owned())
@@ -465,12 +424,24 @@ fn settle(run: &mut Run, ended: Result<Ending, String>, said: &[Said]) -> bool {
     is_done
 }
 
+/// All that an agent has said, for its user can ask it something else before the wait is over.
+fn answer(said: &[Said]) -> Option<String> {
+    let said = said.iter().filter(|it| !it.is_failure);
+    let texts: Vec<_> = said.map(|it| it.text.trim()).collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
+}
+
 impl fmt::Display for Overview {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "it was told:\n\n{}", self.task.trim())?;
         self.said.iter().try_for_each(|said| {
             let time = age(self.now.saturating_sub(said.at));
-            write!(formatter, "\n\nit said {time} ago:\n\n{}", said.text.trim())
+            let what = if said.is_failure {
+                "its turn failed"
+            } else {
+                "it said"
+            };
+            write!(formatter, "\n\n{what} {time} ago:\n\n{}", said.text.trim())
         })
     }
 }

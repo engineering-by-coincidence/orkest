@@ -16,7 +16,7 @@ pub(crate) const OPENCODE_WORKS: &str = r#"{"permission":{"*":"deny","read":{"*"
 /// of the mode for plans they do not end the turn.
 const ANTIGRAVITY_READS: &str =
     r#"{"permissions":{"deny":["write_file(*)","command(*)","execute_url(*)","mcp(*)"]}}"#;
-const ANTIGRAVITY_WORKS: &str = r#"{"permissions":{"deny":["mcp(*)"]}}"#;
+pub(crate) const ANTIGRAVITY_WORKS: &str = r#"{"permissions":{"deny":["mcp(*)"]}}"#;
 
 /// What `claude` does not do when its agent can only read. A hook of the user could write.
 const CLAUDE_CODE_READS: &str = r#"{"disableAllHooks":true}"#;

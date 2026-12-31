@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{PLACE, Tab};
 use crate::support::Run;
@@ -61,6 +61,15 @@ fn a_key_does_not_go_through_herdr() {
     is_refused(&tab, &run, reason);
     let calls = format!("{:?}", tab.core.calls());
     assert!(!calls.contains("k-123"), "{calls}");
+
+    tab.install("opencode", "opencode", "");
+    let hand = [
+        "run", "--pane", "--harness", "opencode", "--model", "x/m-1", "Fix it.",
+    ];
+    let run = tab.prepare(&hand).env("OPENROUTER_API_KEY", "k-123").run();
+    let reason = "no pane for this: opencode would use OPENROUTER_API_KEY, and ork does not pass a secret \
+                  on to Herdr\nleave out --pane, or unset that variable to use the login of opencode";
+    is_refused(&tab, &run, reason);
 }
 
 #[test]
@@ -144,6 +153,14 @@ fn a_session_on_another_account_is_not_waited_for() {
     assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""));
     let reason = "its session is on the account of /elsewhere instead of ";
     assert!(run.stderr.contains(reason), "{}", run.stderr);
+    // Nobody gives it more work either.
+    for command in [&["run", "--after", "1"][..], &["run", "steer", "1"]] {
+        let run = tab.ork(&[command, &["More."]].concat());
+        assert_eq!(run.code, Some(1));
+        assert!(run.stderr.starts_with(&format!("error: {reason}")));
+    }
+    assert!(!tab.sandbox.ork_home().join("runs/2").exists());
+    assert!(!tab.says(2, "ANSWER").contains("More."));
 }
 
 #[test]
@@ -168,15 +185,26 @@ fn an_agent_in_a_pane_that_spends_credits_is_not_waited_for() {
 }
 
 #[test]
-fn a_message_that_is_too_long_for_the_mail_is_not_waited_for() {
+fn a_text_that_would_not_arrive_is_refused_before_anything_begins() {
     let tab = Tab::new();
+    let hand = [&HAND[..6], &["Review", "-"]].concat();
+    let nul = "the task has a NUL character in it, and that ends an argument";
+    is_refused(&tab, &tab.prepare(&hand).input("a\0b").run(), nul);
+    let long = "the task has 100008 bytes, and 100000 fit into a pane; put it into a file and name that in \
+                the task";
+    let text = "x".repeat(100_000);
+    is_refused(&tab, &tab.prepare(&hand).input(&text).run(), long);
+
     let run = tab.hand(&[]);
     tab.says(2, "ANSWER");
     assert_eq!(run.finish().code, Some(0));
-    let again = tab.ork(&["run", "--after", "1", &"x".repeat(7000)]);
-    assert_eq!((again.code, again.stdout.as_str()), (Some(1), ""));
-    let look = tab.ork(&["run", "follow", "2", "--json"]);
-    let report: Value = serde_json::from_str(&look.stdout).unwrap();
-    let reason = report["failure"].as_str().unwrap();
-    assert_eq!(again.stderr, format!("error: {reason}\n"));
+    let long =
+        "its reader would get 7014 bytes, and 6000 fit; put it into a file and send the path";
+    for (text, reason) in [("a\0b", nul), (&"x".repeat(7000), long)] {
+        let again = ["run", "--after", "1", "Review", "-"];
+        let again = tab.prepare(&again).input(text).run();
+        assert_eq!((again.code, again.stdout.as_str()), (Some(1), ""));
+        assert!(again.stderr.contains(reason), "{}", again.stderr);
+        assert!(!tab.sandbox.ork_home().join("runs/2").exists());
+    }
 }

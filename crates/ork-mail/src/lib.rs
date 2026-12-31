@@ -143,6 +143,26 @@ impl Mail {
         letter: Letter<'_>,
         now: Duration,
     ) -> Result<Message, MailError> {
+        self.put(mailbox, (letter, false), now)
+    }
+
+    /// The same for a letter whose sender waits until the recipient is done with it. Two agents cannot go
+    /// on like that for ever, so it does not matter how many there are.
+    pub fn send_and_wait(
+        &self,
+        mailbox: &str,
+        letter: Letter<'_>,
+        now: Duration,
+    ) -> Result<Message, MailError> {
+        self.put(mailbox, (letter, true), now)
+    }
+
+    fn put(
+        &self,
+        mailbox: &str,
+        (letter, is_awaited): (Letter<'_>, bool),
+        now: Duration,
+    ) -> Result<Message, MailError> {
         let is_plain = |letter: &char| !letter.is_control() || matches!(letter, '\n' | '\t');
         let text: String = letter.text.trim().chars().filter(is_plain).collect();
         match wire_size(&text) {
@@ -152,7 +172,7 @@ impl Mail {
         }
         self.prune(now);
         let mailbox = self.directory.join(mailbox);
-        let is_quiet = letter.is_quiet || is_burst(&mailbox, letter.from, now)?;
+        let is_quiet = letter.is_quiet || (!is_awaited && is_burst(&mailbox, letter.from, now)?);
         let mut number = number(now);
         loop {
             let message = Message {

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use std::{fmt, io};
 
 use crate::rpc::{Child, Core, Exchange, Terminal};
-use crate::{Context, SESSION_LABEL, is_live, parent_terminal};
+use crate::{Context, SESSION_LABEL, is_live, label_of, parent_terminal};
 
 /// The run that an agent works for in its pane. It is not `ork.run`, which is for a worker without a
 /// session of its own.
@@ -102,6 +102,11 @@ pub fn look(context: &Context, terminal: &str) -> io::Result<Shown> {
     look_on(&mut connect(context), terminal)
 }
 
+/// The address of the terminal that shows the session with this id, if one does.
+pub fn terminal_of(context: &Context, session: &str) -> io::Result<Option<String>> {
+    terminal_of_on(&mut connect(context), session)
+}
+
 fn connect(context: &Context) -> Core<crate::rpc::Socket> {
     Core::until(&context.socket, Instant::now() + PATIENCE)
 }
@@ -173,6 +178,15 @@ pub(crate) fn look_on<Transport: Exchange>(
         let session = it.labels.remove(SESSION_LABEL);
         session.map_or(Shown::NoSession, Shown::Session)
     }))
+}
+
+pub(crate) fn terminal_of_on<Transport: Exchange>(
+    core: &mut Core<Transport>,
+    session: &str,
+) -> io::Result<Option<String>> {
+    let mut terminals = core.list()?.into_iter();
+    let found = terminals.find(|it| is_live(it) && label_of(it) == Some(session));
+    Ok(found.map(|it| it.address))
 }
 
 /// The tab for one more agent, when these are the tabs of those that there are.

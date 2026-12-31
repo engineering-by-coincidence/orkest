@@ -62,6 +62,8 @@ pub struct SessionEvent {
     pub session_title: Option<String>,
     /// What the agent of the session said last, where the end of a turn tells that.
     pub last_message: Option<String>,
+    /// Why its turn failed, where the event tells that.
+    pub failure: Option<String>,
     pub directory: PathBuf,
     /// Not every event names it.
     pub model: Option<String>,
@@ -243,6 +245,7 @@ impl Harness {
             last_message: non_empty(event, "/last_assistant_message")
                 .filter(|_| is_own && event_name == STOP && self.worker().tells_answers())
                 .map(str::to_owned),
+            failure: failure(event).filter(|_| is_own && phase == Phase::Failed),
             phase,
             directory: text(event, "/cwd")?.into(),
             model,
@@ -443,6 +446,15 @@ fn end_of_turn(event: &Value) -> Phase {
         Some("USER_CANCELED") => Phase::Interrupted,
         Some(_) => Phase::Failed,
     }
+}
+
+/// Claude Code repeats what its user sees as the last message, and names the kind of error besides.
+fn failure(event: &Value) -> Option<String> {
+    let mut places = [
+        "/last_assistant_message", "/error_details", "/error", "/terminationReason",
+    ]
+    .into_iter();
+    places.find_map(|place| non_empty(event, place).map(str::to_owned))
 }
 
 fn transcript(event: &Value) -> Option<&Path> {

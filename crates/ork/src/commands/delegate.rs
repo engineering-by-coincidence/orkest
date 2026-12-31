@@ -121,6 +121,9 @@ fn prepare(
     if task.is_empty() {
         return Err(Error::NoText);
     }
+    if pane {
+        pane::check_task(&task, request.after.is_some())?;
+    }
     let program = &environment.program;
     let command = origin.command(program);
     let (launcher, mut order) = match request.after {
@@ -158,7 +161,9 @@ fn prepare(
         return Err(Error::AllowanceUsedUp(reason));
     }
     let mut run = runs
-        .begin(order, environment::now().as_secs(), worktree)
+        .begin(order, environment::now().as_secs(), worktree, |it| {
+            is_open(it, home)
+        })
         .map_err(fail)?;
     let files = (kind == Kind::Run && !continues_same)
         .then(|| {
@@ -192,6 +197,14 @@ fn prepare(
         caller,
         credit_note,
     })
+}
+
+/// True as long as someone can go on with the session of a run in its pane.
+fn is_open(record: &Record, home: &Home) -> bool {
+    let (order, now) = (&record.order, environment::now().as_secs());
+    let sessions = Sessions::new(home.root());
+    let session = order.session.as_deref();
+    session.is_some_and(|id| sessions.get(&order.harness, id, now).is_some())
 }
 
 /// Shows what a worker does until it has ended, on pages if someone wants that and can see them.

@@ -5,6 +5,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::ops::Not;
 
 use ork_home::{at, replace};
 use serde::{Deserialize, Serialize};
@@ -12,15 +13,18 @@ use serde::{Deserialize, Serialize};
 use crate::credits::CreditStop;
 use crate::{ANSWER, RECORD, Record, Run, RunError, Runs, hold, is_going_on};
 
-/// What the agent said at the end of its turns. Each line is a JSON object.
+/// How the turns of the agent ended. Each line is a JSON object.
 const SAID: &str = "said.jsonl";
 
-/// What an agent said at the end of a turn.
+/// What came at the end of a turn.
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Said {
     /// When, in seconds since 1970.
     pub at: u64,
+    /// The last words of the agent, or why its turn failed.
     pub text: String,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub is_failure: bool,
 }
 
 impl Runs {
@@ -29,33 +33,41 @@ impl Runs {
         hold(&self.directory).map_err(|error| at(&self.directory, &error))
     }
 
-    /// Writes down what the agent of a session, a harness and an id, has said in this terminal. That
-    /// belongs to the last run there. Without one there is nothing to do.
+    /// Writes down how a turn of a session, a harness and an id, has ended in this terminal. That belongs
+    /// to the last run in that session. Without one there is nothing to do.
     pub fn note_said(&self, terminal: &str, session: (&str, &str), said: &Said) -> io::Result<()> {
-        let mut ids = self.ids();
-        ids.sort_unstable_by(|one, other| other.cmp(one));
-        let mut records = ids.into_iter().filter_map(|id| self.find(id).ok());
-        let Some(record) = records.find(|it| self.is_in(it, terminal, session)) else {
+        let Some(id) = self.meet(terminal, session) else {
             return Ok(());
         };
-        let path = self.path(record.id).join(SAID);
+        let path = self.path(id).join(SAID);
         let file = OpenOptions::new().append(true).create(true).open(&path);
         let line = format!("{}\n", serde_json::to_string(said)?);
         let written = file.and_then(|mut file| file.write_all(line.as_bytes()));
         written.map_err(|error| at(&path, &error))
     }
 
-    fn is_in(&self, record: &Record, terminal: &str, (harness, id): (&str, &str)) -> bool {
-        let order = &record.order;
-        let is_known = order.session.as_deref() == Some(id);
-        // Its user can begin a new session there. That one counts while someone waits for it.
-        order.pane
-            && order.harness == harness
-            && record.terminal.as_deref() == Some(terminal)
-            && (is_known || is_going_on(&self.path(record.id)))
+    /// The last run whose agent works in this session, a harness and an id. As long as nobody knows the
+    /// session of the last run in this terminal, that is the first one of its harness there.
+    pub fn meet(&self, terminal: &str, (harness, id): (&str, &str)) -> Option<u32> {
+        let mut ids = self.ids();
+        ids.sort_unstable_by(|one, other| other.cmp(one));
+        let records = ids.into_iter().filter_map(|id| self.find(id).ok());
+        let records: Vec<Record> = records.filter(|it| it.order.pane).collect();
+        let is_its = |it: &&Record| it.order.harness == harness;
+        let known = |it: &&Record| it.order.session.as_deref() == Some(id);
+        if let Some(record) = records.iter().filter(is_its).find(known) {
+            return Some(record.id);
+        }
+        let mut there = records.iter();
+        let last = there.find(|it| it.terminal.as_deref() == Some(terminal))?;
+        let is_open = |it: &&Record| it.order.session.is_none();
+        let record = Some(last).filter(is_its).filter(is_open)?;
+        // Whoever waits for it finds that out alone, and nobody else may write its record meanwhile.
+        let _ = self.set_session(record.id, id);
+        Some(record.id)
     }
 
-    /// What the agent has said for a run at the end of its turns, the oldest first.
+    /// How the turns of the agent have ended since a run began, the oldest first.
     pub fn said(&self, id: u32) -> Vec<Said> {
         let text = fs::read_to_string(self.path(id).join(SAID)).unwrap_or_default();
         let lines = text.lines();
@@ -84,7 +96,7 @@ impl Run {
         self.save()
     }
 
-    /// Notes the session of the agent, which can be another one after its user has cleared it.
+    /// Notes the session of the agent.
     pub fn set_session(&mut self, id: &str) -> io::Result<()> {
         if self.record.order.session.as_deref() == Some(id) {
             return Ok(());
@@ -128,7 +140,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::Said;
-    use crate::{Kind, Order, Run, RunError, Runs};
+    use crate::{KEPT, Kind, Order, Record, Run, RunError, Runs};
 
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -160,7 +172,10 @@ mod tests {
                 web: false,
                 pane: terminal.is_some(),
             };
-            let mut run = self.1.begin(order, 0, Path::to_path_buf).unwrap();
+            let mut run = self
+                .1
+                .begin(order, 0, Path::to_path_buf, |_| false)
+                .unwrap();
             if let Some(terminal) = terminal {
                 run.set_terminal(terminal).unwrap();
             }
@@ -171,6 +186,7 @@ mod tests {
             let said = Said {
                 at: 7,
                 text: text.to_owned(),
+                is_failure: false,
             };
             self.1.note_said(terminal, session, &said).unwrap();
         }
@@ -214,13 +230,66 @@ mod tests {
         home.say("t7", ("claude-code", "s-1"), "Another harness.");
         home.say("t9", ("codex", "s-1"), "Another terminal.");
         run.set_session("s-1").unwrap();
-        // After /clear it has another session, and someone still waits.
-        home.say("t7", ("codex", "s-2"), "Cleared.");
+        // Its user can clear the conversation or open another one, also while someone waits.
+        home.say("t7", ("codex", "s-2"), "Another conversation.");
         run.finish(Err("its time was up".to_owned()));
         drop(run);
-        home.say("t7", ("codex", "s-3"), "Another session, later.");
-        assert_eq!(home.said(1), ["Cleared."]);
+        home.say("t7", ("codex", "s-2"), "Another conversation, later.");
+        assert_eq!(home.said(1), Vec::<String>::new());
         assert_eq!(home.said(2), Vec::<String>::new());
+        // Its own one can be opened again elsewhere.
+        home.say("t9", ("codex", "s-1"), "Mine.");
+        assert_eq!(home.said(1), ["Mine."]);
+    }
+
+    #[test]
+    fn the_first_session_in_a_pane_is_its_own_even_after_the_wait() {
+        let home = Home::new();
+        // Addresses are used again after a restart of Herdr.
+        drop(home.begin(Some("t7"), None));
+        let mut known = home.begin(Some("t7"), None);
+        known.set_session("s-0").unwrap();
+        drop(known);
+        assert_eq!(home.1.meet("t7", ("codex", "s-1")), None);
+
+        let run = home.begin(Some("t7"), None);
+        let id = run.record.id;
+        drop(run);
+        assert_eq!(home.1.meet("t7", ("claude-code", "s-1")), None);
+        assert_eq!(home.1.meet("t7", ("codex", "s-1")), Some(id));
+        home.say("t7", ("codex", "s-2"), "The second one.");
+        home.say("t7", ("codex", "s-1"), "The first one.");
+        assert_eq!(home.said(id), ["The first one."]);
+        let session = home.1.find(id).unwrap().order.session;
+        assert_eq!(session.as_deref(), Some("s-1"));
+    }
+
+    #[test]
+    fn a_run_is_kept_as_long_as_its_session_is_open() {
+        let home = Home::new();
+        for number in 0..KEPT {
+            let mut run = home.begin(Some("t7"), None);
+            run.set_session(&format!("s-{number}")).unwrap();
+        }
+        let order = home.1.find(1).unwrap().order;
+        let order = Order {
+            session: None,
+            directory: "elsewhere".into(),
+            ..order
+        };
+        let is_open = |it: &Record| it.order.session.as_deref() == Some("s-0");
+        drop(
+            home.1
+                .begin(order.clone(), 0, Path::to_path_buf, is_open)
+                .unwrap(),
+        );
+        assert!(home.1.find(1).is_ok());
+        drop(
+            home.1
+                .begin(order, 0, Path::to_path_buf, |_| false)
+                .unwrap(),
+        );
+        assert!(home.1.find(1).is_err());
     }
 
     #[test]

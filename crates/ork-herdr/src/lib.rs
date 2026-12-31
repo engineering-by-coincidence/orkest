@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{fs, io};
 
-pub use crate::pane::{Pane, PaneError, Seat, Shown, look, open_pane, seat};
+pub use crate::pane::{Pane, PaneError, Seat, Shown, look, open_pane, seat, terminal_of};
 use crate::rpc::{Child, Core, Exchange, Terminal};
 
 /// Set by Herdr for every process that starts in one of its terminals.

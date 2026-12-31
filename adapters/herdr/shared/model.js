@@ -146,7 +146,7 @@ export function buildTerminalRows({
     const addr = cleanText(term?.address || term?.id || "", 128);
     if (!addr) continue;
     const labels = term?.labels && typeof term.labels === "object" ? term.labels : {};
-    const hasOrkLabel = Boolean(labels["ork.name"] || labels["ork.session"] || labels["ork.run"]);
+    const hasOrkLabel = ["ork.name", "ork.session", "ork.run", "ork.task"].some((it) => labels[it]);
     const isAgentProgram = Boolean(term?.program?.agent || term?.status);
     if (!hasOrkLabel && !isAgentProgram) continue;
     const machine = term?.machine || (addr.includes("/") ? addr.split("/", 1)[0] : "");
@@ -270,8 +270,11 @@ export function agentDirectory({
   const peerByRun = new Map(peers.filter((p) => p.runId != null).map((p) => [p.runId, p]));
   const addressBySession = new Map();
   const addressByRun = new Map();
+  // An agent with a pane of its own is a session. Until that is known, `ork status` lists its run.
+  const tasks = new Set();
   for (const term of terminals) {
     if (term?.machine || term?.address?.includes("/")) continue;
+    if (term.labels?.["ork.task"]) tasks.add(String(term.labels["ork.task"]));
     const session = term.labels?.["ork.session"];
     if (session) addressBySession.set(session, addressBySession.has(session) ? null : term.address);
     const rawRun = term.labels?.["ork.run"];
@@ -397,6 +400,7 @@ export function agentDirectory({
 
   for (const extra of buildTerminalRows({ terminals, panes })) add(extra);
   for (const peer of peers) {
+    if (peer.runId != null && tasks.has(String(peer.runId))) continue;
     const icon = harnessIconSpec(peer.harness);
     add({
       kind: peer.kind,

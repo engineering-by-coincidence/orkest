@@ -93,6 +93,15 @@ impl Worker {
             Self::Antigravity | Self::OpenCode | Self::Kiro => &[],
         }
     }
+
+    /// The variables that have it use another login than the one in its home. One of `opencode` counts
+    /// for a single provider, so its account keeps the name of its home.
+    pub fn key_variables(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenCode => &["OPENROUTER_API_KEY"],
+            _ => self.account_variables(),
+        }
+    }
 }
 
 /// Whether a harness sets this variable for the processes of a session. A worker that is started from

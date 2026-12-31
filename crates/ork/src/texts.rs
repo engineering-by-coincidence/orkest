@@ -12,7 +12,9 @@ pub(crate) use self::mail::{
     MAIL_NEXT_PROMPT, delivery, ended_unread, notice, send_elsewhere, start_mail_wait, unread,
     wait_running,
 };
-pub(crate) use self::pane::{pane_notice, pane_task};
+pub(crate) use self::pane::{
+    closed, hidden, idle, no_session, other_account, pane_notice, pane_task, replaced, replaced_by,
+};
 
 /// What may help an agent that a program of another harness does not answer.
 pub(crate) const OUTSIDE: &str = "If that is not so outside of a sandbox, run this command there.";

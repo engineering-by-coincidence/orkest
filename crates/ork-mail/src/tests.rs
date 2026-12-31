@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use super::{ATTEMPTS, KEPT, Letter, Mail, MailError, ORK, USER, write_in};
+use super::{ATTEMPTS, BURST, KEPT, Letter, Mail, MailError, ORK, USER, write_in};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -270,6 +270,25 @@ fn unreported_direct_messages_commit_only_once_stored_and_deliver_once_across_th
     // Pruning after `KEPT` removes expired `reported/` markers and empty mailboxes too.
     mail.prune(now + KEPT + Duration::from_secs(1));
     assert!(!home.0.join("mail/ended").exists());
+}
+
+#[test]
+fn a_letter_whose_sender_waits_is_never_one_too_many() {
+    let home = Directory::new();
+    let mail = Mail::new(&home.0);
+    let letter = Letter {
+        from: "sender",
+        harness: Some("codex"),
+        text: "hello",
+        is_quiet: false,
+        to_project: false,
+    };
+    let now = Duration::from_secs(1);
+    for number in 0..=BURST {
+        let sent = mail.send_and_wait("to", letter, now).unwrap();
+        assert!(!sent.is_quiet, "{number}");
+    }
+    assert!(mail.send("to", letter, now).unwrap().is_quiet);
 }
 
 #[test]

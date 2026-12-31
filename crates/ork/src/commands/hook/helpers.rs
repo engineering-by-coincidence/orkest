@@ -4,7 +4,7 @@ use std::path::Path;
 
 use ork_delegation::{Runs, Said};
 use ork_gate::Gate;
-use ork_harness::{Effort as EventEffort, Harness, SessionEvent};
+use ork_harness::{Effort as EventEffort, Harness, Phase, SessionEvent};
 use ork_home::Home;
 use ork_sessions::{Effort, Recorded, Session, Sessions, TurnMarker};
 
@@ -63,19 +63,40 @@ pub(super) fn effort(effort: &EventEffort) -> Effort<'_> {
     }
 }
 
-/// Keeps what an agent says at the end of a turn, if it works in a pane for someone.
+/// Notes which session it is that begins to work in a pane for someone, if nobody waited until then.
+pub(super) fn note_session(home: &Home, own: &Session, environment: &Environment) {
+    if let Some(herdr) = &environment.herdr {
+        let session = (own.harness.as_str(), own.id.as_str());
+        let _ = Runs::new(home.root()).meet(&herdr.terminal, session);
+    }
+}
+
+/// Keeps what an agent says at the end of a turn, or why that has failed, if it works in a pane for
+/// someone.
 pub(super) fn note_said(
     home: &Home,
     harness: Harness,
     event: &SessionEvent,
     environment: &Environment,
 ) {
-    let (Some(text), Some(herdr)) = (&event.last_message, &environment.herdr) else {
+    let is_failure = event.phase == Phase::Failed;
+    let text = if is_failure {
+        Some(
+            event
+                .failure
+                .as_deref()
+                .unwrap_or("its CLI does not say why"),
+        )
+    } else {
+        event.last_message.as_deref()
+    };
+    let (Some(text), Some(herdr)) = (text, &environment.herdr) else {
         return;
     };
     let said = Said {
         at: environment::now().as_secs(),
-        text: text.clone(),
+        text: text.to_owned(),
+        is_failure,
     };
     // Nobody reads what this hook complains about, and the one who waits hears that there is no answer.
     let session = (harness.name(), event.id.as_str());

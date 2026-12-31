@@ -31,6 +31,8 @@ pub(super) struct Postman<'a> {
     pub(super) home: &'a Home,
     pub(super) sessions: &'a Sessions,
     pub(super) mail: &'a Mail,
+    /// True for one who waits until the recipient is done with it.
+    pub(super) is_awaited: bool,
     pub(super) environment: &'a Environment,
 }
 
@@ -50,10 +52,13 @@ impl Postman<'_> {
         let mut sent = Vec::new();
         for recipient in recipients {
             let mailbox = recipient.key();
-            let mut message = self
-                .mail
-                .send(&mailbox, letter, environment::now())
-                .map_err(Error::Send)?;
+            let now = environment::now();
+            let stored = if self.is_awaited {
+                self.mail.send_and_wait(&mailbox, letter, now)
+            } else {
+                self.mail.send(&mailbox, letter, now)
+            };
+            let mut message = stored.map_err(Error::Send)?;
             let (current, mailbox, has_ended) =
                 self.follow_handover(recipient, mailbox, &mut message)?;
             let outcome = if has_ended {
@@ -157,12 +162,14 @@ pub(crate) fn pass_on(
     home: &Home,
     letter: Letter<'_>,
     recipient: Session,
+    is_awaited: bool,
     environment: &Environment,
 ) -> Result<Report, Error> {
     Postman {
         home,
         sessions: &Sessions::new(home.root()),
         mail: &Mail::new(home.root()),
+        is_awaited,
         environment,
     }
     .deliver(vec![recipient], letter)

@@ -193,12 +193,14 @@ impl Runs {
         }
     }
 
-    /// Begins a run, at a time in seconds since 1970.
+    /// Begins a run, at a time in seconds since 1970. The oldest ones make room for it, but not one whose
+    /// session is open.
     pub fn begin(
         &self,
         order: Order,
         now: u64,
         worktree_of: impl Fn(&Path) -> PathBuf,
+        is_open: impl Fn(&Record) -> bool,
     ) -> Result<Run, RunError> {
         let turn = create_private(&self.directory).and_then(|()| hold(&self.directory));
         let _turn = turn.map_err(|error| RunError::Start(at(&self.directory, &error)))?;
@@ -211,6 +213,7 @@ impl Runs {
         {
             return Err(RunError::SameWorktree(id, worktree));
         }
+        self.prune(is_open);
         let run = self.create(order, now);
         run.map_err(RunError::Start)
     }
@@ -243,7 +246,6 @@ impl Runs {
     }
 
     fn create(&self, order: Order, now: u64) -> io::Result<Run> {
-        self.prune();
         let id = self.ids().into_iter().max().unwrap_or(0).saturating_add(1);
         let directory = self.path(id);
         fs::create_dir(&directory).map_err(|error| at(&directory, &error))?;
@@ -318,13 +320,15 @@ impl Runs {
         ids.collect()
     }
 
-    /// Drops the oldest runs to make room for one, but none that is going on.
-    fn prune(&self) {
+    /// Drops the oldest runs to make room for one, but none that is going on or can go on in its pane.
+    fn prune(&self, is_open: impl Fn(&Record) -> bool) {
         let mut ids = self.ids();
         ids.sort_unstable();
         let excess = (ids.len() + 1).saturating_sub(KEPT);
-        for directory in ids.into_iter().take(excess).map(|id| self.path(id)) {
-            if !is_going_on(&directory) {
+        for id in ids.into_iter().take(excess) {
+            let directory = self.path(id);
+            let is_wanted = |it: Record| it.order.pane && is_open(&it);
+            if !is_going_on(&directory) && !self.find(id).is_ok_and(is_wanted) {
                 // What cannot be removed now is tried again next time.
                 let _ = fs::remove_dir_all(directory);
             }

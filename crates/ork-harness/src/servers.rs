@@ -103,6 +103,12 @@ fn is_own_server(entry: &Value, ork: &Path) -> bool {
     is_ork && first.and_then(Value::as_str) == Some("mcp")
 }
 
+/// A configuration with the server and no other one.
+pub(crate) fn alone(harness: Harness, ork: &Path) -> String {
+    let server = json!({ "command": ork, "args": arguments(harness) });
+    json!({ SERVERS: { NAME: server } }).to_string()
+}
+
 /// What ork is told when a harness starts it as a server.
 fn arguments(harness: Harness) -> [&'static str; 2] {
     ["mcp", harness.name()]

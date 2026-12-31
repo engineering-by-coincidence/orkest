@@ -1,6 +1,6 @@
 //! What an agent that works in a pane reads, and what the one who waits for it hears.
 
-use ork_delegation::{Notice, Order};
+use ork_delegation::{Notice, Order, Record};
 use ork_harness::Worker;
 use ork_mail::LONGEST;
 use ork_sessions::caption;
@@ -33,6 +33,63 @@ pub(crate) fn pane_task(order: &Order, files: Option<&str>, text: &str, program:
          of a full test run or a build. {report}: what you changed, what you checked and how that went, \
          what you decided, and what is still open.{later}\n\n{files}{text}",
         caption(text)
+    )
+}
+
+/// Why nobody goes on with a run whose user has gone on with something else in its pane.
+pub(crate) fn replaced(run: u32, other: &str, program: &str) -> String {
+    format!(
+        "{}\nto write to that one: {program} mail send {other} '...'",
+        replaced_by(run, other)
+    )
+}
+
+/// The same for the one who waits for it.
+pub(crate) fn replaced_by(run: u32, other: &str) -> String {
+    format!(
+        "the pane shows another conversation than that of run {run}, and {other} is its session now; its user \
+         has cleared the earlier one or left it"
+    )
+}
+
+pub(crate) fn no_session(run: u32, terminal: &str) -> String {
+    format!(
+        "run {run} has no session so far\nits CLI may show a question in the pane {terminal}, and only its \
+         user can answer that"
+    )
+}
+
+pub(crate) fn closed(record: &Record, program: &str) -> String {
+    let Record { id, order, .. } = record;
+    let effort = order.effort.as_ref();
+    let effort = effort.map_or_else(String::new, |effort| format!(" --effort {effort}"));
+    format!(
+        "run {id} worked in a pane, and its session is closed\nfor a new one: {program} run --pane --harness \
+         {} --model {}{effort} '...'",
+        order.harness, order.model
+    )
+}
+
+/// Why nobody can wait for a session that is open outside of Herdr.
+pub(crate) fn hidden(run: u32, name: &str, program: &str) -> String {
+    format!(
+        "no terminal of Herdr shows {name}, the session of run {run}, so its answer would be lost\nto write to \
+         it without waiting: {program} mail send {name} '...'"
+    )
+}
+
+/// Why a session does not get more work.
+pub(crate) fn other_account(now: &str, allowed: &str) -> String {
+    format!(
+        "its session is on the account of {now} instead of {allowed}; its user should close the pane"
+    )
+}
+
+/// Why an idle session is not told something in passing.
+pub(crate) fn idle(run: u32, name: &str, command: &str) -> String {
+    format!(
+        "run {run} has ended and {name} is idle, so this would begin a new turn\nto have it do more: \
+         {command} run --after {run} '...'"
     )
 }
 

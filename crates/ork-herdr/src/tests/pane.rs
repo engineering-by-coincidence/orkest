@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{FakeCore, context};
-use crate::pane::{look_on, open_on, seat_on};
+use crate::pane::{look_on, open_on, seat_on, terminal_of_on};
 use crate::rpc::{Core, Exchange};
 use crate::{Pane, PaneError, Seat, Shown};
 
@@ -148,8 +148,14 @@ fn a_pane_shows_its_session_until_it_is_gone() {
     assert_eq!(look(&mut fake, "t2"), Shown::Session("s-0".into()));
     assert_eq!(look(&mut fake, "t1"), Shown::NoSession);
     assert_eq!(look(&mut fake, "t7"), Shown::Gone);
+    let find = |fake: &mut FakeCore, session: &str| {
+        terminal_of_on(&mut Core::with_transport(fake), session).unwrap()
+    };
+    assert_eq!(find(&mut fake, "s-0").as_deref(), Some("t2"));
+    assert_eq!(find(&mut fake, "s-1"), None);
     fake.terminals[1].state = "finished".into();
     assert_eq!(look(&mut fake, "t2"), Shown::Gone);
+    assert_eq!(find(&mut fake, "s-0"), None);
 }
 
 /// A core that is about to start again.

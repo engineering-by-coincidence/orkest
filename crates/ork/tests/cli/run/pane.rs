@@ -1,5 +1,7 @@
 //! ork run --pane: an agent that works beside the caller, in a session that goes on after its first turn.
 
+mod endings;
+mod further;
 mod refusals;
 
 use std::fs;
@@ -96,7 +98,11 @@ impl Tab {
 
     /// Hands a task to an agent in a pane, and waits until that has read it.
     fn hand(&self, options: &[&str]) -> Running {
-        let hand = ["run", "--pane", "--harness", "codex", "--model", "m-1"];
+        self.hand_to("codex", options)
+    }
+
+    fn hand_to(&self, harness: &str, options: &[&str]) -> Running {
+        let hand = ["run", "--pane", "--harness", harness, "--model", "m-1"];
         let run = self.prepare(&[&hand[..], options, &["Fix", "it."]].concat());
         let run = run.start();
         self.has_sent(1);
@@ -148,7 +154,7 @@ fn an_agent_in_a_pane_answers_and_stays_there() {
         })
     );
     let words = tab.words();
-    let start = "--no-daemon\n--model\nm-1\n-c\nmodel_reasoning_effort=\"high\"\n--approve-for-me\n--\n\
+    let start = "--no-daemon\n--disable\napps\n--disable\nplugins\n--model\nm-1\n-c\nmodel_reasoning_effort=\"high\"\n--approve-for-me\n--\n\
                  Task · Fix it.\n\n";
     assert!(words.starts_with(start), "{words}");
     assert!(words.contains(&format!("The agent {caller} hands you the task")));
@@ -289,9 +295,7 @@ fn an_agent_in_a_pane_gets_more_by_mail_while_it_works() {
     std::thread::sleep(std::time::Duration::from_millis(1500));
     tab.says(3, "TWO");
     let run = run.finish();
-    assert_eq!((run.code, run.stdout.as_str()), (Some(0), "TWO\n"));
-    let note = "that is the last of 2 things that it said; to see all of them: ork run follow 1\n";
-    assert!(run.stderr.contains(note), "{}", run.stderr);
+    assert_eq!((run.code, run.stdout.as_str()), (Some(0), "ONE\n\nTWO\n"));
 }
 
 #[test]

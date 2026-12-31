@@ -5,9 +5,9 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::Harness;
-use crate::turn::{KIRO_WORKS, OPENCODE_WORKS};
+use crate::turn::{ANTIGRAVITY_WORKS, KIRO_WORKS, OPENCODE_WORKS};
 use crate::worker::{Launcher, Worker};
+use crate::{Harness, servers};
 
 /// It takes variables away and then becomes the program, which so keeps the process that was started.
 const ENV: &str = "/usr/bin/env";
@@ -18,6 +18,8 @@ pub struct Opening<'a> {
     pub model: &'a str,
     pub effort: Option<&'a str>,
     pub text: &'a str,
+    /// The program that its agent sends mail with.
+    pub ork: &'a Path,
 }
 
 /// What a terminal has to run for it. Another process starts that, so its variables are not ours.
@@ -28,9 +30,9 @@ pub struct Opened {
 }
 
 impl Launcher {
-    /// The command for a session that works in the automatic mode of its CLI, as a turn without a
-    /// person does. What that mode does not allow is a question to its user, and no option here answers
-    /// one: not whether to trust a folder either.
+    /// The command for a session that works in the automatic mode of its CLI and with the same limits as a
+    /// turn without a person. What that mode does not allow is a question to its user, and no option here
+    /// answers one: not whether to trust a folder either.
     pub fn open(&self, opening: &Opening<'_>) -> Opened {
         let mut variables = self.own_variables();
         let mut argv = vec![ENV.to_owned()];
@@ -73,7 +75,7 @@ impl Launcher {
         let without = self.without.iter().map(|it| it.to_string_lossy());
         let mut names: Vec<_> = without.map(std::borrow::Cow::into_owned).collect();
         let of_a_session = Harness::ALL.into_iter().map(Harness::session_variable);
-        let of_an_account = self.worker.account_variables().iter().copied();
+        let of_an_account = self.worker.key_variables().iter().copied();
         let others = of_a_session
             .chain(of_an_account)
             .chain(self.place_variable());
@@ -89,6 +91,7 @@ fn arguments(worker: Worker, opening: &Opening<'_>) -> Vec<String> {
         model,
         effort,
         text,
+        ork,
     } = *opening;
     let with_effort = |option: &str| {
         let effort = effort.map(|effort| [option.to_owned(), effort.to_owned()]);
@@ -96,16 +99,20 @@ fn arguments(worker: Worker, opening: &Opening<'_>) -> Vec<String> {
     };
     let words = |words: &[&str]| words.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
     match worker {
-        // With any settings it reports its status to Herdr, even if its own ones turn titles off.
+        // With any settings it reports its status to Herdr, even if its own ones turn titles off. What ork
+        // tells its agent names the tools of ork.
         Worker::ClaudeCode => {
-            let mut all = words(&["--settings", "{}", "--model", model]);
+            let own = servers::alone(Harness::ClaudeCode, ork);
+            let mut all = words(&["--mcp-config", &own, "--strict-mcp-config"]);
+            all.extend(words(&["--settings", "{}", "--model", model]));
             all.extend(with_effort("--effort"));
             all.extend(words(&["--permission-mode", "auto", "--", text]));
             all
         }
         // Sessions of the shared server have the variables of whoever started that.
         Worker::Codex => {
-            let mut all = words(&["--no-daemon", "--model", model]);
+            let mut all = words(&["--no-daemon", "--disable", "apps", "--disable", "plugins"]);
+            all.extend(words(&["--model", model]));
             if let Some(effort) = effort {
                 let effort = format!("model_reasoning_effort=\"{effort}\"");
                 all.extend(["-c".to_owned(), effort]);
@@ -116,13 +123,14 @@ fn arguments(worker: Worker, opening: &Opening<'_>) -> Vec<String> {
         Worker::Antigravity => {
             let mut all = words(&["--model", model]);
             all.extend(with_effort("--effort"));
-            all.extend(words(&["--mode", "auto", "--prompt-interactive", text]));
+            all.extend(words(&["--mode", "auto", "--settings", ANTIGRAVITY_WORKS]));
+            all.extend(words(&["--prompt-interactive", text]));
             all
         }
         // Only its command `run` has options for the agent and the model.
         Worker::OpenCode => words(&["--standalone", "--auto", "--prompt", text]),
         Worker::Kiro => {
-            let mut all = words(&["chat", "--model", model]);
+            let mut all = words(&["chat", "--agent-engine", "v3", "--model", model]);
             all.extend(with_effort("--effort"));
             all.extend(words(&["--agent", "vibe", KIRO_WORKS, text]));
             all
@@ -134,13 +142,14 @@ fn arguments(worker: Worker, opening: &Opening<'_>) -> Vec<String> {
 fn opencode_config(opening: &Opening<'_>) -> String {
     let effort = opening.effort.map(|effort| format!("#{effort}"));
     let model = opening.model.to_owned() + &effort.unwrap_or_default();
-    OPENCODE_WORKS.replacen('{', &format!("{{\"model\":{},", json!(model)), 1)
+    let first = format!("{{\"model\":{},\"default_agent\":\"build\",", json!(model));
+    OPENCODE_WORKS.replacen('{', &first, 1)
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use serde_json::Value;
 
@@ -158,6 +167,7 @@ mod tests {
             model: "m-1",
             effort,
             text: "-Fix it.",
+            ork: Path::new("/bin/ork"),
         })
     }
 
@@ -169,26 +179,39 @@ mod tests {
     }
 
     #[test]
-    fn each_harness_begins_with_the_task_in_its_automatic_mode() {
+    fn each_harness_begins_with_the_task_and_the_limits_of_a_run_without_a_pane() {
         let trusted = "--trust-tools=fs_read,grep,glob,fs_write,shell";
+        let no_mcp = r#"{"permissions":{"deny":["mcp(*)"]}}"#;
+        let own = r#"{"mcpServers":{"ork":{"args":["mcp","claude-code"],"command":"/bin/ork"}}}"#;
         for (worker, expected) in [
             (
                 Worker::ClaudeCode,
-                "--settings {} --model m-1 --effort high --permission-mode auto -- -Fix it.",
+                format!(
+                    "--mcp-config {own} --strict-mcp-config --settings {{}} --model m-1 --effort high \
+                     --permission-mode auto -- -Fix it."
+                ),
             ),
             (
                 Worker::Codex,
-                "--no-daemon --model m-1 -c model_reasoning_effort=\"high\" --approve-for-me -- \
-                 -Fix it.",
+                "--no-daemon --disable apps --disable plugins --model m-1 \
+                 -c model_reasoning_effort=\"high\" --approve-for-me -- -Fix it."
+                    .to_owned(),
             ),
             (
                 Worker::Antigravity,
-                "--model m-1 --effort high --mode auto --prompt-interactive -Fix it.",
+                format!(
+                    "--model m-1 --effort high --mode auto --settings {no_mcp} --prompt-interactive -Fix it."
+                ),
             ),
-            (Worker::OpenCode, "--standalone --auto --prompt -Fix it."),
+            (
+                Worker::OpenCode,
+                "--standalone --auto --prompt -Fix it.".to_owned(),
+            ),
             (
                 Worker::Kiro,
-                &format!("chat --model m-1 --effort high --agent vibe {trusted} -Fix it."),
+                format!(
+                    "chat --agent-engine v3 --model m-1 --effort high --agent vibe {trusted} -Fix it."
+                ),
             ),
         ] {
             let opened = open(worker, None, Some("high"));
@@ -231,7 +254,7 @@ mod tests {
                 Worker::OpenCode,
                 "/h/data/opencode",
                 ("XDG_DATA_HOME", "/h/data"),
-                "OPENCODE_SESSION_ID",
+                "OPENROUTER_API_KEY",
             ),
         ] {
             let taken_away = |opened: &Opened, name: &str| {
@@ -260,6 +283,7 @@ mod tests {
         let config: BTreeMap<String, Value> =
             serde_json::from_str(&opened.variables["OPENCODE_CONFIG_CONTENT"]).unwrap();
         assert_eq!(config["model"], "m-1#high");
+        assert_eq!(config["default_agent"], "build");
         assert_eq!(config["permission"]["*"], "deny");
         assert_eq!(config["permission"]["edit"], "allow");
     }

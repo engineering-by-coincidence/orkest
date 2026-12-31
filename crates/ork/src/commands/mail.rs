@@ -190,7 +190,7 @@ fn send_from_outside(
         is_quiet,
         to_project: false,
     };
-    pass_on(home, letter, recipient, environment)
+    pass_on(home, letter, recipient, false, environment)
 }
 
 impl<'a> Desk<'a> {
@@ -225,6 +225,7 @@ impl<'a> Desk<'a> {
             home: self.home,
             sessions: &self.sessions,
             mail: &self.mail,
+            is_awaited: false,
             environment: self.environment,
         }
         .deliver(recipients, letter)
