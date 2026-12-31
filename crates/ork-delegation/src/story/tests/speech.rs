@@ -18,7 +18,7 @@ fn a_marker_can_be_a_list_item_or_have_bold_letters() {
     ] {
         let seen = overview(&story([said(line)]));
         assert_eq!(points(&seen), ["says fixed it"], "{line}");
-        assert_eq!(seen.latest, None, "{line}");
+        assert_eq!(text(seen.latest.as_ref()), Some("Done: fixed it"), "{line}");
     }
     for line in [
         "I am done: fixed it", "Done fixed it", "Next steps: fix it", "Undone: it",
@@ -91,9 +91,6 @@ fn the_latest_is_all_but_the_markers() {
     // Nobody reads all of a long one here.
     let long = latest(&"Line.\n\n".repeat(10_000)).unwrap();
     assert!((2000..2100).contains(&long.len()), "{}", long.len());
-    // What has nothing but markers does not hide what was said before.
-    let seen = overview(&story([said("I look."), said("Next: b")]));
-    assert_eq!(text(seen.latest.as_ref()), Some("I look."));
 }
 
 #[test]
@@ -123,4 +120,18 @@ fn an_opening_is_one_whole_sentence() {
         let seen = overview(&story([said(message), said("More.")]));
         assert_eq!(points(&seen), [format!("says {opening}")]);
     }
+}
+
+#[test]
+fn a_message_of_markers_alone_is_the_latest_update() {
+    let report = "Done: the lock\nDone: the test\nNext: the docs";
+    let seen = overview(&story([said("I look."), said(report)]));
+    let latest = "Done: the lock; the test\nNext: the docs";
+    assert_eq!(text(seen.latest.as_ref()), Some(latest));
+    // What blocks it is shown as that, and "none" is no news.
+    let seen = overview(&story([
+        said("I look."),
+        said("Blocked: no key\nNext: none"),
+    ]));
+    assert_eq!(text(seen.latest.as_ref()), Some("I look."));
 }

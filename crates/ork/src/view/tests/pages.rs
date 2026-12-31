@@ -2,6 +2,7 @@
 
 use std::fmt::Write;
 use std::ops::Range;
+use std::path::Path;
 
 use ork_delegation::{Event, Live, Seen, Standing, Step, What};
 
@@ -200,4 +201,65 @@ fn the_time_of_a_run_stops_with_it_and_is_not_made_up() {
         let first = screen.first().unwrap().text();
         assert!(first.trim_end().ends_with(time), "{first}");
     }
+}
+
+#[test]
+fn a_use_of_a_tool_is_shown_without_what_is_the_same_in_all() {
+    let directory = Path::new("/home/dev/website");
+    let view = View::new("Fix it.".to_owned(), START, Standing::GoesOn, None);
+    let mut view = view.within(directory);
+    view.press(Key::Open(Page::Activity));
+    let calls = [
+        ("view_file /home/dev/website/src/a.rs", "view_file src/a.rs"),
+        ("Bash cat '/home/dev/website/a b'", "Bash cat 'a b'"),
+        ("Bash ls /home/dev/website/", "Bash ls ./"),
+        (
+            "Bash ls /mnt/home/dev/website/src",
+            "Bash ls /mnt/home/dev/website/src",
+        ),
+        (
+            "Read /home/dev/website-2/a.rs",
+            "Read /home/dev/website-2/a.rs",
+        ),
+        (
+            "command_execution /bin/zsh -lc 'cargo test'",
+            "command_execution cargo test",
+        ),
+        (
+            "Bash /bin/zsh -lc 'cargo test'",
+            "Bash /bin/zsh -lc 'cargo test'",
+        ),
+    ];
+    let events = calls.map(|(call, _)| Event {
+        at: START,
+        what: What::Did(call.to_owned()),
+    });
+    let seen = Seen {
+        events: events.into(),
+        ..Seen::default()
+    };
+    view.hear(seen, None);
+    let screen = view.screen((80, 12), NOW);
+    let shown: Vec<_> = screen.iter().map(Line::text).collect();
+    for (_, short) in calls {
+        let row = format!("  0:00   - {short}");
+        assert!(shown.contains(&row), "{row}: {shown:?}");
+    }
+}
+
+#[test]
+fn a_page_can_be_opened_and_scrolled_at_once() {
+    let mut view = raw(0);
+    view.press(Key::Open(Page::Overview));
+    view.screen(SMALL, NOW);
+    log(&mut view, 0..40);
+    view.press(Key::Open(Page::Raw));
+    view.press(Key::Scroll(Scroll::Start));
+    assert_eq!(seen(&mut view, SMALL).0.first(), Some(&0));
+}
+
+#[test]
+fn letters_that_turn_the_text_around_are_left_out() {
+    let line = Line::of(Tone::Plain, "a\u{202e}b\u{2066}c\u{2069}\x1bd");
+    assert_eq!(line.text(), "abcd");
 }

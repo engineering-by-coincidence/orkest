@@ -47,7 +47,8 @@ pub(super) fn watch(
     let mut watch = runs.watch(record.id).map_err(Error::Look)?;
     let topic = runs.prompt(record.id).map(|prompt| texts::topic(&prompt));
     let topic = topic.unwrap_or_else(|| format!("run {}", record.id));
-    let mut view = View::new(topic, record.started, standing, record.seconds);
+    let view = View::new(topic, record.started, standing, record.seconds);
+    let mut view = view.within(&record.order.directory);
     let live = goes_on.then(|| ask(gate));
     let mut keys = Keys::default();
     let mut terminal = Terminal::take(environment.pages == Pages::Coloured)?;

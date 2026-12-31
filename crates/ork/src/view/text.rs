@@ -38,7 +38,7 @@ impl Line {
     }
 
     pub(super) fn with(mut self, tone: Tone, text: &str) -> Self {
-        let text: String = text.chars().filter(|it| !it.is_control()).collect();
+        let text: String = text.chars().filter(|it| !is_hidden(*it)).collect();
         if !text.is_empty() {
             self.spans.push((tone, text));
         }
@@ -180,6 +180,11 @@ fn untab(line: &str) -> String {
         }
     }
     out
+}
+
+/// True for a letter that commands the terminal, or turns the direction of the text around it.
+fn is_hidden(letter: char) -> bool {
+    letter.is_control() || matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 pub(super) fn width(text: &str) -> usize {

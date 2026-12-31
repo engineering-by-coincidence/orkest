@@ -1,8 +1,8 @@
 //! What the first page says about each way that a run can stand.
 
-use ork_delegation::{Mark, Overview, State};
+use ork_delegation::{Mark, Overview, State, Step, What};
 
-use super::{NOW, clouds, note, overview, point, quiet};
+use super::{NOW, clouds, job, note, overview, point, quiet, row};
 
 #[test]
 fn a_worker_that_says_nothing_is_not_judged() {
@@ -218,4 +218,83 @@ fn a_run_that_failed_says_why() {
  [1 Overview]  2 Activity   3 Raw output            q close
 ";
     assert_eq!(overview(&about, &[], (60, 9)), expected);
+}
+
+#[test]
+fn a_worker_that_has_gone_quiet_does_not_look_busy() {
+    let rows = [row(1500, What::Did("Bash npm run bench-index".to_owned()))];
+    let mut about = Overview {
+        latest: Some(note(1490, "I measure the index.")),
+        ..quiet()
+    };
+    let expected = r"
+ ◉  Refine night clouds                              1h 04m
+
+ WORKING
+
+ I measure the index.
+ said 39m ago
+ Nothing new for 39m. Last action: Bash npm run bench-index
+
+ ── Recent activity ───────────────────────────────────────
+
+ 25:00   - Bash npm run bench-index
+
+
+ [1 Overview]  2 Activity   3 Raw output            q close
+";
+    assert_eq!(overview(&about, &rows, (60, 14)), expected);
+
+    // It is known what these wait for, and one that has just thought is there.
+    let waits = State::Checking {
+        command: "npm test".to_owned(),
+    };
+    let states = [
+        (waits, None),
+        (State::Answered, None),
+        (State::Working, Some(note(3700, "Hm."))),
+    ];
+    for (state, thought) in states {
+        (about.state, about.thought) = (state, thought);
+        let screen = overview(&about, &rows, (60, 20));
+        assert!(!screen.contains("Nothing new"), "{screen}");
+    }
+}
+
+#[test]
+fn a_report_at_the_end_has_more_room() {
+    let report: Vec<_> = (1..20).map(|line| format!("Point {line}.")).collect();
+    let mut about = Overview {
+        latest: Some(note(3800, &report.join("\n"))),
+        ..quiet()
+    };
+    for (state, last) in [(State::Working, 6), (State::Answered, 12)] {
+        about.state = state;
+        let screen = overview(&about, &[], (60, 40));
+        assert!(screen.contains(&format!("Point {last}")), "{screen}");
+        assert!(!screen.contains(&format!("Point {}", last + 1)), "{screen}");
+        assert!(screen.contains("more under Activity"), "{screen}");
+    }
+}
+
+#[test]
+fn a_command_that_has_come_further_is_there_once() {
+    let mut other = job("npm run lint", Step::Started);
+    if let What::Job(job) = &mut other {
+        job.pid = 8;
+    }
+    let rows = [
+        row(60, What::Said("I test it.".to_owned())),
+        row(70, job("npm test", Step::Queued)),
+        row(80, job("npm test", Step::Started)),
+        row(85, other),
+        row(90, job("npm test", Step::Passed)),
+    ];
+    let screen = overview(&quiet(), &rows, (60, 20));
+    for shown in ["I test it.", "npm test passed", "npm run lint runs"] {
+        assert!(screen.contains(shown), "{screen}");
+    }
+    for outdated in ["npm test waits", "npm test runs"] {
+        assert!(!screen.contains(outdated), "{screen}");
+    }
 }

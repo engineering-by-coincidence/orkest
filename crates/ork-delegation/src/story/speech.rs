@@ -87,6 +87,18 @@ impl Speech {
         }
     }
 
+    /// What it marks as done and next, for a message that says nothing else. What blocks the worker
+    /// has a place of its own.
+    pub(super) fn marks(&self) -> Option<String> {
+        let marks = [("Done", &self.done), ("Next", &self.next)];
+        let lines = marks.into_iter().filter_map(|(name, texts)| {
+            let texts = texts.as_ref().filter(|texts| !texts.is_empty())?;
+            Some(format!("{name}: {}", texts.join("; ")))
+        });
+        let lines = lines.collect::<Vec<_>>().join("\n");
+        (!lines.is_empty()).then_some(lines)
+    }
+
     pub(super) fn has_markers(&self) -> bool {
         self.done.is_some() || self.blocked.is_some() || self.next.is_some()
     }

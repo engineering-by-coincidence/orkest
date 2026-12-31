@@ -10,7 +10,9 @@ mod text;
 #[cfg(test)]
 mod tests;
 
-use ork_delegation::{Live, Overview, Seen, Standing, State, Story};
+use std::path::Path;
+
+use ork_delegation::{Live, Overview, Seen, Standing, State, Story, What};
 
 pub(crate) use self::keys::{Key, Keys, Scroll};
 pub(crate) use self::text::Line;
@@ -112,6 +114,8 @@ impl Pane {
 /// What is known about a run, and what someone looks at.
 pub(crate) struct View {
     topic: String,
+    /// Where the worker works, with a slash at the end. Its paths are short without it.
+    directory: String,
     started: u64,
     standing: Standing,
     /// How long it took, once it has ended and somebody wrote that down.
@@ -127,6 +131,8 @@ pub(crate) struct View {
     /// False when there is news that the page with the activity does not have.
     is_fresh: bool,
     size: (usize, usize),
+    /// When the screen was drawn last.
+    now: u64,
 }
 
 impl View {
@@ -140,6 +146,7 @@ impl View {
         let about = story.overview(&standing, started, &[]);
         Self {
             topic,
+            directory: String::new(),
             started,
             standing,
             seconds,
@@ -153,7 +160,13 @@ impl View {
             raw: Pane::default(),
             is_fresh: false,
             size: (0, 0),
+            now: started,
         }
+    }
+
+    pub(crate) fn within(mut self, directory: &Path) -> Self {
+        self.directory = format!("{}/", directory.display());
+        self
     }
 
     /// Takes in what is new, and what the gate says now if that is known.
@@ -164,7 +177,12 @@ impl View {
             return;
         }
         self.live = live.unwrap_or_else(|| std::mem::take(&mut self.live));
-        seen.events.into_iter().for_each(|it| self.story.add(it));
+        for mut event in seen.events {
+            if let What::Did(call) = &mut event.what {
+                *call = activity::plain(call, &self.directory);
+            }
+            self.story.add(event);
+        }
         let (started, live) = (self.started, &self.live);
         self.about = self.story.overview(&self.standing, started, live);
         // A worker can be silent for long before its time is up.
@@ -181,6 +199,8 @@ impl View {
             // There are three of them.
             Key::Previous => self.page = self.page.next().next(),
             Key::Scroll(by) => {
+                // This page may not have been on the screen yet.
+                self.fill(self.size.0, self.now);
                 let (page, room) = (self.page, frame::room(self.size.1));
                 self.pane().scroll(by, page, room);
             }
@@ -191,7 +211,7 @@ impl View {
     /// The whole screen for a terminal of this size, at a time in seconds since 1970.
     pub(crate) fn screen(&mut self, size: (usize, usize), now: u64) -> Vec<Line> {
         let (width, height) = size;
-        self.size = size;
+        (self.size, self.now) = (size, now);
         self.fill(width, now);
         let time = match (&self.standing, self.seconds) {
             (_, Some(seconds)) => span(seconds),

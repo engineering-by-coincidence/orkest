@@ -110,6 +110,20 @@ fn it_ends_with_the_run_and_with_the_same_words_and_code() {
 }
 
 #[test]
+fn a_pasted_text_presses_no_keys() {
+    let (sandbox, run) = working();
+    let terminal = open(&sandbox);
+    terminal.wait_for("[1 Overview]");
+    assert!(terminal.written().contains("\x1b[?2004h"));
+    terminal.press("\x1b[200~quit 3\nrm -r build\n\x1b[201~");
+    terminal.press("2");
+    terminal.wait_for("[2 Activity]");
+    terminal.press("q");
+    assert_eq!(terminal.finish().0.code, Some(0));
+    stop(&sandbox, run);
+}
+
+#[test]
 fn ctrl_c_stops_the_looking_and_not_the_run() {
     let (sandbox, run) = working();
     let terminal = open(&sandbox);

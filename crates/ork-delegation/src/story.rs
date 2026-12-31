@@ -12,13 +12,16 @@ mod tests;
 
 use serde::{Deserialize, Serialize};
 
-use self::looks::{is_pause, is_routine};
+use self::looks::{is_pause, is_quiet, is_routine};
 use self::points::Points;
 use self::speech::{Speech, cut};
 
 /// How many lines the activity has at most. Beyond that the oldest uses of tools go first, because
 /// the raw log has them as well.
 const MOST_ROWS: usize = 10_000;
+
+/// How many different calls a worker that waits goes through before it begins again, at most.
+const MOST_LOOKS: usize = 6;
 
 /// How many commands can be in the gate for a run, as far as this keeps track. One whose gate was
 /// killed is never over.
@@ -302,7 +305,8 @@ impl Story {
             self.next = note(at, next);
         }
         self.points.hear(at, &speech);
-        if let Some(text) = speech.text {
+        let marks = speech.marks();
+        if let Some(text) = speech.text.or(marks) {
             self.latest = Some(Note { at, text });
         }
     }
@@ -346,6 +350,13 @@ impl Story {
             }
             return;
         }
+        if let What::Did(call) = &what
+            && let Some(row) = self.same_look(call)
+        {
+            row.count += 1;
+            row.to = row.to.max(at);
+            return;
+        }
         if self.rows.len() >= MOST_ROWS {
             self.make_room();
         }
@@ -355,6 +366,16 @@ impl Story {
             count: 1,
             what,
         });
+    }
+
+    /// The line of the same call a little earlier, if the worker has only looked at things since.
+    fn same_look(&mut self, call: &str) -> Option<&mut Row> {
+        let last = self.rows.iter_mut().rev().take(MOST_LOOKS);
+        let mut looks = last.take_while(|row| match &row.what {
+            What::Did(before) => is_quiet(before),
+            _ => false,
+        });
+        looks.find(|row| matches!(&row.what, What::Did(before) if before == call))
     }
 
     /// Drops a quarter of the activity, so that this is seldom necessary.

@@ -59,6 +59,40 @@ fn shorten(text: &str, end: &str, room: usize) -> String {
     cut(text, room.saturating_sub(width(end))) + end
 }
 
+/// A use of a tool without what is the same in all of them: the directory of the worker, and the shell
+/// that Codex shows around each command.
+pub(super) fn plain(call: &str, directory: &str) -> String {
+    let call = match directory {
+        "" | "/" => call.to_owned(),
+        directory => within(call, directory),
+    };
+    let shell = [" /bin/zsh -lc ", " /bin/bash -lc ", " bash -lc "];
+    let parts = shell.iter().find_map(|it| call.split_once(it));
+    match parts {
+        Some((tool @ "command_execution", script)) => {
+            format!("{tool} {}", script.trim_matches(['\'', '"']))
+        }
+        _ => call,
+    }
+}
+
+/// The text with its paths as seen from this directory, which has a slash at the end.
+fn within(text: &str, directory: &str) -> String {
+    let mut parts = text.split(directory);
+    let mut short = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let is_name = |letter: char| letter.is_alphanumeric() || "-_./~".contains(letter);
+        if short.ends_with(is_name) {
+            // The end of a longer path.
+            short.push_str(directory);
+        } else if !part.starts_with(is_name) {
+            short.push_str("./");
+        }
+        short.push_str(part);
+    }
+    short
+}
+
 /// What a row says without its time, and how that ended if it is a job.
 pub(super) fn words(what: &What) -> (String, &'static str) {
     match what {

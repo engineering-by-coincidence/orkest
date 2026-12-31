@@ -30,11 +30,18 @@ pub(crate) enum Scroll {
 #[derive(Default)]
 pub(crate) struct Keys {
     sequence: Vec<u8>,
+    /// What someone pastes was not meant for this. The terminal says where it begins and ends.
+    is_paste: bool,
 }
 
 impl Keys {
     pub(crate) fn read(&mut self, bytes: &[u8]) -> Vec<Key> {
-        bytes.iter().filter_map(|byte| self.take(*byte)).collect()
+        let keys = bytes.iter().filter_map(|byte| {
+            let was_paste = self.is_paste;
+            let key = self.take(*byte);
+            key.filter(|key| !was_paste || *key == Key::Interrupt)
+        });
+        keys.collect()
     }
 
     fn take(&mut self, byte: u8) -> Option<Key> {
@@ -65,6 +72,11 @@ impl Keys {
             }
             ([_, _, numbers @ ..], _) => {
                 let key = special(numbers, byte);
+                match (byte, numbers) {
+                    (b'~', b"200") => self.is_paste = true,
+                    (b'~', b"201") => self.is_paste = false,
+                    _ => {}
+                }
                 self.sequence.clear();
                 key
             }
@@ -150,6 +162,17 @@ mod tests {
             assert_eq!(keys.read(piece.as_bytes()), [], "{piece:?}");
         }
         assert_eq!(keys.read(b"Aq"), [Key::Scroll(Scroll::Up), Key::Close]);
+    }
+
+    #[test]
+    fn what_is_pasted_is_no_key() {
+        let mut keys = Keys::default();
+        for piece in ["\x1b[200~git status\nq", "\x1b[A2 q", "\x1b[20", "1~"] {
+            assert_eq!(keys.read(piece.as_bytes()), [], "{piece:?}");
+        }
+        assert_eq!(keys.read(b"q"), [Key::Close]);
+        // Someone can always leave, also if the end of the paste is lost.
+        assert_eq!(press("\x1b[200~q\x03"), [Key::Interrupt]);
     }
 
     #[test]

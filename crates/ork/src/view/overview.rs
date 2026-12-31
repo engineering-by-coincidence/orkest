@@ -2,21 +2,26 @@
 
 use std::iter;
 
-use ork_delegation::{Mark, Note, Overview, Point, Row, State, What};
+use ork_delegation::{Job, Mark, Note, Overview, Point, Row, State, Step, What};
 
 use super::activity;
 use super::frame::{WIDEST, WITH_COLUMN, margin};
 use super::text::{Line, Tone, cut, width, wrap, wrap_within};
 use crate::age::{ago, span};
 
-/// How many lines of the latest update are shown. The rest is on the page with the activity.
+/// How many lines of the latest update are shown, and of the report at the end. The rest is on the page
+/// with the activity.
 const MOST_OF_UPDATE: usize = 6;
+const MOST_OF_REPORT: usize = 12;
 
 /// How many lines a thought, a point or a reason gets.
 const MOST_OF_POINT: usize = 3;
 
 /// How much of the activity is shown.
 const RECENT: usize = 4;
+
+/// After so many seconds without a sign of the worker, the page says so.
+const QUIET: u64 = 5 * 60;
 
 /// What the page is about, and when it is looked at.
 #[derive(Clone, Copy)]
@@ -153,7 +158,7 @@ impl Facts<'_> {
             // What it has marked stands right below.
             let has_marked = points.iter().any(|it| it.mark == Mark::Reported);
             return if has_marked || blocker.is_some() || next.is_some() {
-                Vec::new()
+                self.quiet(room)
             } else {
                 self.silence(room)
             };
@@ -168,11 +173,52 @@ impl Facts<'_> {
             text.chain(iter::once(Line::of(Tone::Dim, &cut(&end, room))))
                 .collect::<Vec<_>>()
         };
+        let most = if self.is_over() {
+            MOST_OF_REPORT
+        } else {
+            MOST_OF_UPDATE
+        };
         let said = latest.as_ref();
-        let said = said.map(|it| told(it, "said", MOST_OF_UPDATE, ", more under Activity"));
+        let said = said.map(|it| told(it, "said", most, ", more under Activity"));
         let thought = thought.as_ref();
         let thought = thought.map(|it| told(it, "thought", MOST_OF_POINT, ", more in Raw output"));
-        said.into_iter().chain(thought).flatten().collect()
+        let quiet = self.quiet(room);
+        said.into_iter()
+            .chain(thought)
+            .flatten()
+            .chain(quiet)
+            .collect()
+    }
+
+    /// How long nothing has come from a worker that should work, and what it did last.
+    fn quiet(self, room: usize) -> Vec<Line> {
+        let Overview {
+            state,
+            latest,
+            thought,
+            ..
+        } = self.overview;
+        // The age of its words stands beside them.
+        let Some(action) = self.last_action() else {
+            return Vec::new();
+        };
+        let words = [latest, thought].into_iter().flatten().map(|it| it.at);
+        let last = words.fold(action.to, u64::max);
+        let time = self.now.saturating_sub(last);
+        if *state != State::Working || time < QUIET {
+            return Vec::new();
+        }
+        let (what, end) = activity::words(&action.what);
+        let what = cut(&what, 2 * room);
+        let text = format!("Nothing new for {}. Last action: {what}{end}", span(time));
+        let (text, _) = wrap_within(&text, room, MOST_OF_POINT);
+        text.iter().map(|it| Line::of(Tone::Warning, it)).collect()
+    }
+
+    /// What came from the worker last, apart from its thoughts.
+    fn last_action(&self) -> Option<&Row> {
+        let mut rows = self.rows.iter().rev();
+        rows.find(|it| !matches!(it.what, What::Told(_) | What::Thought(_)))
     }
 
     fn silence(self, room: usize) -> Vec<Line> {
@@ -181,9 +227,7 @@ impl Facts<'_> {
         } else {
             "No update yet"
         };
-        let mut rows = self.rows.iter().rev();
-        let action = rows.find(|it| !matches!(it.what, What::Told(_) | What::Thought(_)));
-        let text = action.map_or_else(
+        let text = self.last_action().map_or_else(
             || format!("{nothing}."),
             |row| {
                 let (what, end) = activity::words(&row.what);
@@ -251,9 +295,12 @@ impl Facts<'_> {
         let rule = "─".repeat(room.saturating_sub(width(title)));
         let heading = Line::of(Tone::Dim, &cut(&format!("{title}{rule}"), room));
         let mut lines = vec![heading, Line::default()];
-        let skipped = self.rows.len().saturating_sub(RECENT);
-        let rows = self.rows.iter().skip(skipped);
-        lines.extend(rows.map(|row| activity::brief(row, self.started, room)));
+        let rows = self.rows.iter().enumerate().rev();
+        let rows = rows.filter(|(place, row)| !self.is_outdated(*place, row));
+        let mut rows: Vec<_> = rows.take(RECENT).collect();
+        rows.reverse();
+        let rows = rows.into_iter();
+        lines.extend(rows.map(|(_, row)| activity::brief(row, self.started, room)));
         let folded: usize = self.rows.iter().map(|it| it.count.saturating_sub(1)).sum();
         if folded > 0 {
             let checks = if folded == 1 { "check" } else { "checks" };
@@ -262,6 +309,16 @@ impl Facts<'_> {
             lines.extend(wrap(&text, room).iter().map(|it| Line::of(Tone::Dim, it)));
         }
         lines
+    }
+
+    /// True for a command that waits or runs, if it has come further since.
+    fn is_outdated(&self, place: usize, row: &Row) -> bool {
+        let What::Job(Job { pid, step, .. }) = &row.what else {
+            return false;
+        };
+        let mut later = self.rows.iter().skip(place + 1);
+        matches!(step, Step::Queued | Step::Started)
+            && later.any(|it| matches!(&it.what, What::Job(job) if job.pid == *pid))
     }
 }
 

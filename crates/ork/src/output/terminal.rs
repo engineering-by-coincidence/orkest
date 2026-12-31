@@ -12,9 +12,10 @@ use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetat
 
 use crate::view::Line;
 
-/// The other screen, without a cursor. A line that is too long ends at the edge.
-const TAKE: &str = "\x1b[?1049h\x1b[?25l\x1b[?7l";
-const GIVE_BACK: &str = "\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
+/// The other screen, without a cursor. A line that is too long ends at the edge, and a paste comes
+/// with marks around it.
+const TAKE: &str = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h";
+const GIVE_BACK: &str = "\x1b[?2026l\x1b[0m\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 /// What is between these two appears at once.
 const BEGIN: &str = "\x1b[?2026h";

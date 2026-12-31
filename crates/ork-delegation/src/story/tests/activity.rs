@@ -80,6 +80,42 @@ fn routine_looks_of_every_harness_share_a_line() {
 }
 
 #[test]
+fn a_worker_that_goes_through_the_same_looks_again_adds_no_lines() {
+    let polls = [
+        "Bash sleep 30 && tail -3 /tmp/build.log",
+        "Bash cat /tmp/build.log | tail -5",
+        "Bash curl -s http://localhost:8080/health",
+        "Bash ps aux | grep cargo",
+    ];
+    let rounds = (0..60).map(|round| did(polls[round % polls.len()]));
+    let story = story(rounds);
+    assert_eq!(counts(&story), [15; 4]);
+    assert_eq!(story.rows()[0].to, STARTED + 57);
+}
+
+#[test]
+fn the_same_call_after_real_work_has_its_own_line() {
+    let look = || did("Bash cat build.log");
+    for work in [
+        "Bash cargo test",
+        "Edit /repo/a.rs",
+        "Bash cat a > b",
+        "Bash curl -X POST http://localhost/start",
+        "Bash curl -d x http://localhost/start",
+        "Bash curl --data x http://localhost/start",
+        "Bash curl -so out.txt http://localhost/",
+        "Bash ps aux | xargs kill",
+        "Bash cat a.txt; rm a.txt",
+    ] {
+        let story = story([look(), did(work), look()]);
+        assert_eq!(counts(&story), [1, 1, 1], "{work}");
+    }
+    // A test that is run again after an edit is news as well.
+    let test = || did("Bash cargo test");
+    assert_eq!(counts(&story([test(), look(), test()])), [1, 1, 1]);
+}
+
+#[test]
 fn whatever_can_be_more_than_a_look_has_its_own_line() {
     let calls = [
         "Bash git status && git commit -m x",
@@ -107,7 +143,8 @@ fn whatever_can_be_more_than_a_look_has_its_own_line() {
     for call in calls {
         let look = || did("Bash git status");
         let story = story([look(), did(call), look()]);
-        assert_eq!(counts(&story), [1, 1, 1], "{call}");
+        let own = |row: &Row| row.count == 1 && row.what == did(call);
+        assert!(story.rows().iter().any(own), "{call}");
     }
 }
 
