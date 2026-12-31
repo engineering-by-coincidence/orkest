@@ -1,7 +1,6 @@
 //! Atomic claiming, handover upon first output, non-renamable directories, and dead supervisors.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -113,11 +112,14 @@ fn unrenamable_run_directory_logs_once_and_does_not_interrupt_worker() {
 
     let run_dir = sandbox.ork_home().join("runs/1");
     let addition = run_dir.join("addition.md");
+    // A directory in its place, unlike rights that are taken away and given back, leaves no moment in
+    // which the worker can claim it.
+    let taken = run_dir.join("addition.taken");
+    fs::create_dir(&taken).unwrap();
     fs::write(&addition, "Cannot rename this").unwrap();
-    fs::set_permissions(&run_dir, Permissions::from_mode(0o555)).unwrap();
     sleep(Duration::from_millis(350));
-    fs::set_permissions(&run_dir, Permissions::from_mode(0o700)).unwrap();
     fs::remove_file(&addition).unwrap();
+    fs::remove_dir(&taken).unwrap();
     fs::write(&release, "").unwrap();
 
     let done = run.finish();
