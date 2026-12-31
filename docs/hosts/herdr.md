@@ -152,12 +152,13 @@ The overview keeps apart what is established and what a worker says about itself
 | `✓` passed, `✗` failed | The gate ran this command and saw how it ended. A failure stays until the same command passes. |
 | `•` reported, `→` next | The worker says so. |
 | `⚠` | The worker says that it is blocked. Work that it calls done, or a check that passes, clears this. |
-| `!` | A tool failed, and the worker has said nothing since. |
+| `!` | A tool failed, and the worker has said and done nothing since. |
 
 Only commands run through `ork gate` count as checks. While one waits, the page says what runs
 first and that the result is not verified yet. Workers are asked to say when they reach a milestone,
-change direction or are blocked, with `Done:`, `Blocked:` and `Next:` in front where that fits. A
-worker that says nothing is shown with its last action.
+change direction or are blocked, with `Done:`, `Blocked:` and `Next:` in front where that fits.
+Under what a worker said last stands what it has thought since. One that does neither is shown with
+its last action.
 
 The run and the gate write these events to `events.jsonl` beside the log of the run, commands with
 their arguments, and nothing leaves the machine. In a pipe, with `--json`, with `--on` and with

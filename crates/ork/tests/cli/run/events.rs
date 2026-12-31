@@ -142,8 +142,15 @@ fn an_event_has_the_time_of_its_entry_in_the_log() {
     assert_eq!(sandbox.ork(&HAND).code, Some(0));
     let record = Runs::new(&sandbox.ork_home()).find(1).unwrap();
     let after = events(&sandbox, 1)[0].at - record.started;
-    assert!((1..60).contains(&after), "{after}");
-    assert_eq!(log(&sandbox), format!(" 0:{after:02} I look.\n"));
+    assert!((1..59).contains(&after), "{after}");
+    // The run began within a second, so the clock can be one ahead of the time that has gone by.
+    let entry = |seconds: u64| format!(" 0:{seconds:02} I look.\n");
+    let entries = [entry(after), entry(after - 1)];
+    assert!(
+        entries.contains(&log(&sandbox)),
+        "{after}: {}",
+        log(&sandbox)
+    );
     // Another program can read it as well.
     let line = fs::read_to_string(sandbox.ork_home().join("runs/1/events.jsonl")).unwrap();
     let event: Value = serde_json::from_str(line.trim_end()).unwrap();

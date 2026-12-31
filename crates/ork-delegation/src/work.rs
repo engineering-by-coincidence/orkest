@@ -5,7 +5,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ork_harness::{Launcher, News, Stream, Turn};
 use rustix::process::{Pid, Signal, kill_process};
@@ -305,7 +305,9 @@ impl Run {
     fn log(&mut self, text: &str, what: What) {
         let seconds = self.begun.elapsed().as_secs();
         let _ = self.log.write_all(entry(seconds, text).as_bytes());
-        let at = self.record.started.saturating_add(seconds);
+        // By the same clock as the gate, which writes here too.
+        let at = SystemTime::now().duration_since(UNIX_EPOCH);
+        let at = at.map_or(self.record.started, |it| it.as_secs());
         let _ = events::add(&self.events, &Event { at, what });
     }
 

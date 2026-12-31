@@ -12,7 +12,7 @@ use crate::age::{ago, span};
 /// How many lines of the latest update are shown. The rest is on the page with the activity.
 const MOST_OF_UPDATE: usize = 6;
 
-/// How many lines a point or a reason gets.
+/// How many lines a thought, a point or a reason gets.
 const MOST_OF_POINT: usize = 3;
 
 /// How much of the activity is shown.
@@ -134,18 +134,29 @@ impl Facts<'_> {
         last.filter(|it| it.mark == Mark::Failed)
     }
 
-    /// What the worker said last, or what is known in place of that.
+    /// What the worker said last and has thought since, or what is known in place of that.
     fn update(self, room: usize) -> Vec<Line> {
-        let Some(Note { at, text }) = &self.overview.latest else {
+        let Overview {
+            latest, thought, ..
+        } = self.overview;
+        if latest.is_none() && thought.is_none() {
             return self.silence(room);
+        }
+        let told = |note: &Note, verb: &str, most: usize, page: &str| {
+            let text = note.text.lines().filter(|it| !it.trim().is_empty());
+            let text: Vec<_> = text.collect();
+            let (text, is_cut) = wrap_within(&text.join("\n"), room, most);
+            let more = if is_cut { page } else { "" };
+            let end = format!("{verb} {}{more}", self.ago(note.at));
+            let text = text.iter().map(|it| Line::of(Tone::Plain, it));
+            text.chain(iter::once(Line::of(Tone::Dim, &cut(&end, room))))
+                .collect::<Vec<_>>()
         };
-        let text: Vec<_> = text.lines().filter(|it| !it.trim().is_empty()).collect();
-        let (text, is_cut) = wrap_within(&text.join("\n"), room, MOST_OF_UPDATE);
-        let more = if is_cut { ", more under Activity" } else { "" };
-        let said = format!("said {}{more}", self.ago(*at));
-        let text = text.iter().map(|it| Line::of(Tone::Plain, it));
-        text.chain(iter::once(Line::of(Tone::Dim, &cut(&said, room))))
-            .collect()
+        let said = latest.as_ref();
+        let said = said.map(|it| told(it, "said", MOST_OF_UPDATE, ", more under Activity"));
+        let thought = thought.as_ref();
+        let thought = thought.map(|it| told(it, "thought", MOST_OF_POINT, ", more in Raw output"));
+        said.into_iter().chain(thought).flatten().collect()
     }
 
     fn silence(self, room: usize) -> Vec<Line> {

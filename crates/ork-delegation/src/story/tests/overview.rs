@@ -234,17 +234,58 @@ fn a_blocker_lasts_until_something_shows_that_it_is_over() {
 }
 
 #[test]
-fn trouble_lasts_until_the_worker_says_something() {
-    let mut story = story([failed("denied"), failed("no such file"), did("Bash ls")]);
+fn trouble_lasts_until_the_worker_goes_on() {
+    for next in [did("Bash ls"), said("Done: found it.")] {
+        let mut story = story([failed("denied"), failed("no such file")]);
+        let trouble = overview(&story).trouble;
+        let text = "no such file".to_owned();
+        let expected = Note {
+            at: STARTED + 2,
+            text,
+        };
+        assert_eq!(trouble, Some(expected));
+        at(&mut story, 1, next);
+        assert_eq!(overview(&story).trouble, None);
+    }
+}
+
+#[test]
+fn a_command_that_fails_in_the_gate_is_told_once() {
+    let mut story = story([job(7, "cargo test", Step::Failed), failed("Exit code 101")]);
+    let seen = overview(&story);
+    assert_eq!(points(&seen), ["failed cargo test"]);
+    assert_eq!(seen.trouble, None);
+    // The next one is about something else.
+    at(&mut story, 1, failed("no such file"));
     let trouble = overview(&story).trouble;
-    let text = "no such file".to_owned();
-    let expected = Note {
-        at: STARTED + 2,
-        text,
-    };
-    assert_eq!(trouble, Some(expected));
-    at(&mut story, 1, said("Done: found it."));
-    assert_eq!(overview(&story).trouble, None);
+    assert_eq!(text(trouble.as_ref()), Some("no such file"));
+}
+
+#[test]
+fn the_tool_that_the_end_of_a_run_breaks_off_is_no_trouble() {
+    let story = story([did("Bash cargo test"), failed("The tool use was rejected")]);
+    let reason = Standing::Failed("its time was up".to_owned());
+    for standing in [reason, Standing::Stopped] {
+        let seen = story.overview(&standing, STARTED, &[]);
+        assert_eq!(seen.trouble, None);
+    }
+}
+
+#[test]
+fn a_thought_counts_until_the_worker_says_something() {
+    let thought = |text: &str| What::Thought(text.to_owned());
+    let mut story = story([
+        said("I look."),
+        thought("The cache is stale."),
+        thought(" "),
+    ]);
+    let seen = overview(&story);
+    assert_eq!(text(seen.latest.as_ref()), Some("I look."));
+    assert_eq!(text(seen.thought.as_ref()), Some("The cache is stale."));
+    let end = story.overview(&Standing::Answered, STARTED, &[]);
+    assert_eq!(end.thought, None);
+    at(&mut story, 1, said("The cache was stale."));
+    assert_eq!(overview(&story).thought, None);
 }
 
 #[test]

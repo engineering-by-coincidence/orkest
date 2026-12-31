@@ -94,11 +94,15 @@ pub struct Overview {
     pub since: u64,
     /// The last thing that the worker said to those who look on.
     pub latest: Option<Note>,
+    /// What it has thought since, for some say there how far they are. Nothing once the run is over.
+    pub thought: Option<Note>,
     /// What stops the worker, in its own words, until something shows that it is over.
     pub blocker: Option<Note>,
     /// What the worker said it does next. Nothing once the run is over.
     pub next: Option<Note>,
-    /// The last tool that failed, as long as the worker has said nothing since.
+    /// The tool that failed, as long as the worker has said and done nothing since. A command that
+    /// the gate saw fail is among the points. Nothing once the run is over, for its end makes the
+    /// tool fail that the worker had going.
     pub trouble: Option<Note>,
     /// Milestones and checks, the oldest first.
     pub points: Vec<Point>,
@@ -164,12 +168,15 @@ pub struct Story {
     rows: Vec<Row>,
     points: Points,
     latest: Option<Note>,
+    thought: Option<Note>,
     /// What the worker said last, if that is what stops it. Once the run is over there is no
     /// blocker any more, and nothing else would show that it ended like this.
     last_words: Option<Note>,
     blocker: Option<Note>,
     next: Option<Note>,
     trouble: Option<Note>,
+    /// True right after the gate saw a command fail. The tool that ran it says so as well.
+    has_just_failed: bool,
     /// The commands in the gate that are not over as far as anyone has written down.
     jobs: Vec<Pending>,
     /// When the gate last wrote something down.
@@ -190,17 +197,20 @@ impl Story {
         let Event { at, what } = event;
         self.last_event = self.last_event.max(Some(at));
         match &what {
-            What::Thought(_) => return,
-            What::Said(text) => self.hear(at, text),
-            What::Did(_) | What::Told(_) => {}
-            What::Failed(reason) => {
-                self.trouble = Some(Note {
-                    at,
-                    text: cut(reason),
-                });
+            What::Thought(text) => {
+                self.thought = note(at, std::slice::from_ref(text)).or(self.thought.take());
+                return;
             }
+            What::Said(text) => self.hear(at, text),
+            What::Did(_) => self.trouble = None,
+            What::Failed(reason) if !self.has_just_failed => {
+                let text = cut(reason);
+                self.trouble = Some(Note { at, text });
+            }
+            What::Told(_) | What::Failed(_) => {}
             What::Job(job) => self.note_step(at, job),
         }
+        self.has_just_failed = matches!(&what, What::Job(job) if job.step == Step::Failed);
         self.show(at, what);
     }
 
@@ -230,9 +240,10 @@ impl Story {
             state,
             since,
             latest: last_words.or(self.latest.as_ref()).cloned(),
+            thought: self.thought.clone().filter(|_| !is_over),
             blocker: self.blocker.clone().filter(|_| !is_over),
             next: self.next.clone().filter(|_| !is_over),
-            trouble: self.trouble.clone(),
+            trouble: self.trouble.clone().filter(|_| !is_over),
             points,
             earlier,
         }
@@ -259,7 +270,7 @@ impl Story {
 
     fn hear(&mut self, at: u64, text: &str) {
         let speech = Speech::read(text);
-        self.trouble = None;
+        (self.trouble, self.thought) = (None, None);
         if speech.done.as_ref().is_some_and(|done| !done.is_empty()) {
             self.blocker = None;
         }
