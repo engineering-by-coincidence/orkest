@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::credits::verify_codex_log;
 pub use crate::look::{Seen, Steered, Watch};
 pub use crate::pane::Said;
-pub use crate::policy::{Policy, Refusal, is_host};
+pub use crate::policy::{Extras, Policy, Refusal, is_host};
 pub use crate::story::{
     Event, Job, Live, Mark, Note, Overview, Point, Row, Standing, State, Step, Story, What,
 };

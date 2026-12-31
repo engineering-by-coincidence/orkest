@@ -140,7 +140,7 @@ list in `~/.config/ork/policy.json` what may be used there:
 {
   "~/work": [
     { "harness": "claude-code" },
-    { "harness": "codex", "model": "gpt-*", "credits": true }
+    { "harness": "codex", "model": "gpt-*", "credits": true, "yolo": true }
   ],
   "~/hobby": [{ "harness": "claude-code", "account": "~/.claude-private" }]
 }
@@ -151,8 +151,8 @@ The closest directory counts. A worktree has to obey what its repository says as
 Kiro, `ork` always names the home of the login, also when a key in the environment pays, so a policy
 cannot tell the two apart there. `"credits": true` lets a Codex run spend bought credits once the
 account's allowance is used up; without it, such a run is refused at the start and stopped once its
-session log shows spending — the watch notices spending after it has begun, and cannot prevent the first
-request. A mistake in this file, such as a directory that does not exist, stops both commands everywhere.
+session log shows spending, after the first request. `"yolo": true` lets agents in a pane work
+[without asking](docs/hosts/herdr-panes.md#without-questions). A mistake in this file stops both commands.
 
 ## Use another machine
 

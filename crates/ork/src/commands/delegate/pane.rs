@@ -103,7 +103,12 @@ pub(crate) fn open(
     let noted = prepared.run.set_terminal(&terminal);
     noted.map_err(|error| Error::Delegation(RunError::Start(error), None))?;
     output::note(&introduction(&prepared.run.record, &environment.program));
-    output::note(&format!("it works in a pane of Herdr: {terminal}"));
+    let asks = if prepared.yolo {
+        ", and asks nobody before it acts, as its user allows"
+    } else {
+        ""
+    };
+    output::note(&format!("it works in a pane of Herdr: {terminal}{asks}"));
     let waiting = Waiting {
         limit: request.limit,
         message: None,
@@ -295,6 +300,8 @@ fn open_terminal(
         effort: order.effort.as_deref(),
         text: &prepared.prompt,
         ork: ork.unwrap_or(Path::new(&environment.program)),
+        directory: &order.directory,
+        yolo: prepared.yolo,
     });
     // It finds the same programs as here, and its hooks report to the same ork.
     let mut env = BTreeMap::from([

@@ -10,7 +10,8 @@ use std::time::Duration;
 use std::{fmt, io, thread};
 
 use ork_delegation::{
-    Kind, Order, Record, Run, RunError, Runs, Standing, Steered, real_directory, verify_codex_log,
+    Extras, Kind, Order, Record, Run, RunError, Runs, Standing, Steered, real_directory,
+    verify_codex_log,
 };
 use ork_gate::Gate;
 use ork_harness::{Launcher, Worker};
@@ -49,6 +50,8 @@ struct Prepared {
     prompt: String,
     caller: Option<Session>,
     credit_note: Option<String>,
+    /// True when the user lets agents in a pane work there without asking.
+    yolo: bool,
 }
 
 /// Lets a worker do what is requested, and shows its answer. False if there is none.
@@ -139,17 +142,16 @@ fn prepare(
     order.caller = origin.asked_by.or(name).map(str::to_owned);
     order.directory = real_directory(&order.directory)
         .map_err(|error| no_directory(&order.directory, error, origin))?;
-    let (allows_credits, policy_file) = check_policy(&order, environment)?;
+    let (Extras { credits, yolo }, policy_file) = check_policy(&order, environment)?;
     let fail = |error| failure(error, runs, &command);
     if kind == Kind::Run
         && let Some((id, root)) = runs.active_in_worktree(&order.directory, worktree)
     {
         return Err(fail(RunError::SameWorktree(id, root)));
     }
-    let (credit_note, allowance_for) = check_allowance(
-        &launcher, &order, allows_credits, &policy_file, home, environment,
-    )?;
-    let codex_watch = watched_codex_home(&launcher, &order, allows_credits, environment);
+    let (credit_note, allowance_for) =
+        check_allowance(&launcher, &order, credits, &policy_file, home, environment)?;
+    let codex_watch = watched_codex_home(&launcher, &order, credits, environment);
     if allowance_for.is_none()
         && let Some(ref codex_home) = codex_watch
         && let Err(error) = verify_codex_log(codex_home, order.session.as_deref())
@@ -197,6 +199,7 @@ fn prepare(
         prompt,
         caller,
         credit_note,
+        yolo,
     })
 }
 

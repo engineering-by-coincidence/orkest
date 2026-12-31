@@ -41,6 +41,43 @@ fn has_begun(tab: &Tab, number: u32) {
 }
 
 #[test]
+fn an_agent_asks_nobody_only_where_its_user_allows_that() {
+    let asks = "--approve-for-me";
+    let does_not = "--dangerously-bypass-approvals-and-sandbox";
+    for (permit, is_allowed) in [
+        (json!({ "harness": "codex" }), false),
+        (json!({ "harness": "codex", "yolo": false }), false),
+        (
+            json!({ "harness": "codex", "model": "m-2", "yolo": true }),
+            false,
+        ),
+        (
+            json!({ "harness": "codex", "model": "m-*", "yolo": true }),
+            true,
+        ),
+    ] {
+        let tab = Tab::new();
+        let file = tab.sandbox.user_home().join(".config/ork/policy.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let policy = json!({ "/": [{ "harness": "codex" }, permit] });
+        fs::write(&file, policy.to_string()).unwrap();
+        let run = tab.hand(&[]);
+        let words = tab.words();
+        let has = |option: &str| words.lines().any(|it| it == option);
+        assert_eq!(
+            (has(asks), has(does_not)),
+            (!is_allowed, is_allowed),
+            "{policy}"
+        );
+        tab.says(2, "ONE");
+        let run = run.finish();
+        assert_eq!(run.code, Some(0));
+        let note = "and asks nobody before it acts, as its user allows";
+        assert_eq!(run.stderr.contains(note), is_allowed, "{}", run.stderr);
+    }
+}
+
+#[test]
 fn an_agent_is_shown_with_its_task_until_it_says_what_it_does() {
     let tab = Tab::new();
     let run = tab.hand(&[]);

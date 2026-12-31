@@ -31,7 +31,7 @@ The rules for `ork run` apply: policy, allowance, bought credits, and one task a
 
 Each one works in its automatic mode with the limits of a run without a pane. What that mode does not
 allow is a question to its user. `ork` answers none of them: not whether to trust a folder, and not
-whether to run a command.
+whether to run a command. [Without questions](#without-questions) says how the user turns them off.
 
 | Harness     | Started with                                                                                    | Its answer comes      | A turn that failed is known from            |
 | ----------- | ----------------------------------------------------------------------------------------------- | --------------------- | ------------------------------------------- |
@@ -48,6 +48,36 @@ whether to run a command.
   name, the wait lasts until `--limit`.
 - `StopFailure` of Claude Code has the text that its user sees in `last_assistant_message`, the kind of
   error in `error`, and sometimes `error_details`.
+
+## Without questions
+
+An agent that waits for an answer holds up the one that waits for it. The user can let agents in a pane
+go ahead with everything, for a harness, a model or an account in a directory and below it. That is an
+entry in `~/.config/ork/policy.json` with `"yolo": true`:
+
+```json
+{ "~/hobby": [{ "harness": "codex", "yolo": true }] }
+```
+
+There is no option for it, because an agent that may run `ork` could give itself those rights then. The
+command says when a session asks nobody. Such an agent can delete files and use the network, and
+no sandbox is around its commands.
+
+| Harness     | Started with                                                                  | What it still asks           |
+| ----------- | ----------------------------------------------------------------------------- | ---------------------------- |
+| Claude Code | `--permission-mode bypassPermissions`                                         | whether to trust a new folder, and the first time whether to use this mode |
+| Codex       | `--dangerously-bypass-approvals-and-sandbox`                                  | nothing                      |
+| Antigravity | `--dangerously-skip-permissions`, `--settings` with `trustedWorkspaces`        | nothing                      |
+| Kiro        | `--trust-all-tools`, `--trust-workspace`                                      | nothing                      |
+| OpenCode    | the same as otherwise                                                         | nothing. What its rules do not name is refused |
+
+Codex 0.180.0, Antigravity 1.6.7 and Kiro did a task that way in a folder that was new to them. Nothing is
+saved: without the entry, they ask about the folder again. Antigravity still shows "Auto mode" below its
+prompt, but its commands ran without the sandbox of that mode.
+
+Claude Code, Antigravity and OpenCode still do not get the MCP servers of the user. Kiro can use its own
+ones then, and those that the folder brings. An organization can forbid this mode of Claude Code. Runs
+without a pane do not change: nobody could answer there, so what is not allowed is refused.
 
 ## What the caller hears
 
