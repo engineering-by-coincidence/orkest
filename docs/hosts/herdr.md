@@ -123,6 +123,30 @@ created terminal) and these labels:
 The child terminal closes and disappears when `ork run follow` exits at the end of the run. Workers
 themselves (`ORK_RUN` set) take no part in session labeling.
 
+## Reading worker activity
+
+A worker terminal shows the run log. Opening `ork run follow <id>` again replays the log from
+the beginning and then streams new output. Piping it produces plain text. With `--json` the
+command waits for the run to end and emits a single report.
+
+The sidebar label describes the task. A command in the log records an attempt. To tell whether
+a check passed, look for its result. For example, if unit tests passed, an integration test
+failed and the worker queued a retry, the fix is still unverified. Repeated queue checks alone
+cannot tell you which other job is blocking the retry.
+
+The proposed worker view has three ways to read the same run. Its design and acceptance cases
+are tracked in [issue #101](https://github.com/engineering-by-coincidence/orkest/issues/101).
+
+| View | What the reader needs |
+| --- | --- |
+| Overview | Latest milestone and its age, confirmed state, blocker and next step when known. |
+| Activity | Ordered updates with repeated checks grouped by count and time range. |
+| Raw output | The original follow stream for inspecting individual events. |
+
+The overview must work immediately from local events. A worker's report or an optional
+background summary may explain a result. Only the run and its associated jobs can establish
+whether work is queued, running or complete.
+
 ## Which terminal gets them
 
 Session labels are synced whenever a hook changes the session on file, at every prompt, after a
