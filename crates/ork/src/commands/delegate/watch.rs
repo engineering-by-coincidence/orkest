@@ -102,6 +102,7 @@ fn live(inside: Inside) -> Vec<Live> {
 
 /// Why a job waits, for someone who does not know the words of the gate.
 fn reason(reason: &str, first: Option<&Holder>) -> String {
+    let reason = plain(reason);
     let Some(Holder {
         command, directory, ..
     }) = first
@@ -112,6 +113,22 @@ fn reason(reason: &str, first: Option<&Holder>) -> String {
     let project = project.map(|name| format!(" in {}", name.to_string_lossy()));
     let project = project.unwrap_or_default();
     format!("{command}{project} runs first ({reason})")
+}
+
+fn plain(reason: &str) -> &str {
+    match reason {
+        "earlier waiter" => "another job is ahead in line",
+        "exclusive holder" => "it runs alone",
+        "exclusive command" => "this one has to run alone",
+        "check slot busy" | "another harness active" => "there is no free place beside it",
+        "finishing check" => "a check of the last turn still runs",
+        "CPU busy" => "the processors are busy",
+        "low memory" | "memory pressure" => "memory is short",
+        "same checkout" => "both work in one checkout",
+        "shared directory" => "both use one directory",
+        "unknown checkout" | "unknown resources" => "both may use the same files",
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -160,7 +177,7 @@ mod tests {
                 runs(1),
                 runs(2),
                 runs(4),
-                waits("cargo test in website runs first (CPU busy)")
+                waits("cargo test in website runs first (the processors are busy)")
             ]
         );
     }
@@ -179,7 +196,7 @@ mod tests {
             live(inside),
             [Live {
                 pid: 3,
-                waits_for: Some("earlier waiter".into())
+                waits_for: Some("another job is ahead in line".into())
             }]
         );
     }
