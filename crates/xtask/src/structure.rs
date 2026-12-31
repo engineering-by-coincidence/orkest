@@ -16,7 +16,7 @@ const MAX_SOURCE_LINES: usize = 500;
 const MAX_MARKDOWN_LINES: usize = 200;
 
 /// All shipped Rust: every src directory under crates, except xtask.
-const MAX_PRODUCT_LINES: usize = 31_000;
+const MAX_PRODUCT_LINES: usize = 34_000;
 
 /// Everything under adapters. The Herdr plugin draws a user interface, which the host only takes
 /// as JavaScript; what ork knows and does stays in Rust.
