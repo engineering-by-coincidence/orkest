@@ -16,6 +16,9 @@ use crate::support::{Invocation, Run, Running, wait_until};
 const TAKEN: &str = "\x1b[?1049h";
 const GIVEN_BACK: &str = "\x1b[?1049l";
 
+/// Written by the test after the program has ended, so that nothing before it is missed.
+const END: &str = "\x1b]end\x07";
+
 pub(crate) struct Terminal {
     /// The side of the person.
     outer: File,
@@ -121,7 +124,10 @@ impl Terminal {
         assert_eq!(after.input_modes, self.before.input_modes);
         assert_eq!(after.output_modes, self.before.output_modes);
         assert_eq!(after.local_modes, self.before.local_modes);
+        rustix::io::write(&self.inner, END.as_bytes()).expect("the terminal takes output");
+        wait_until("the last output", || self.written().ends_with(END));
         let written = self.written();
+        let written = written.trim_end_matches(END).to_owned();
         for (off, on) in [("\x1b[?25l", "\x1b[?25h"), ("\x1b[?7l", "\x1b[?7h")] {
             assert!(written.rfind(off) <= written.rfind(on), "{written:?}");
         }
