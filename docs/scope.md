@@ -20,8 +20,9 @@ store or a harness.
    and the sender is told which of the two happened. It also hears when a recipient ends without
    having read its message.
 3. **The gate.** Builds, test suites and project-wide checks share a machine-wide queue.
-   Independent jobs from one harness can run together. `--exclusive` reserves the gate for one command. Benchmarks also wait for
-   a quiet host. An urgent benchmark asks agents to yield and takes the next free turn.
+   Independent jobs from one harness can run together. `--exclusive` reserves the gate for one
+   command. Benchmarks also wait for a quiet host. An urgent benchmark asks agents to yield and takes
+   the next free turn.
    A reboot pause holds new work and keeps a private handoff under `gate/` with session
    locations, focus and confirmed next steps. See [quiet time](quiet.md). The gate reports waiters
    and retains 40 detailed timings and 90 days of local trends without arguments or paths. A hook
@@ -35,7 +36,9 @@ store or a harness.
    allowance is used up, except with OpenCode, which pays from a balance; a run is stopped once
    Codex's log shows that it has begun to spend bought credits (the only one that goes on with them
    by itself; the watch cannot prevent the first request), unless the user allows that. A task is
-   also refused while another one runs in the same worktree.
+   also refused while another one runs in the same worktree. In Herdr a task can go to an ordinary
+   session in a pane of its own, which the user watches and can type into. The session that asked
+   gets the answer of each turn, sends more as mail and hears when its user is asked something.
 5. **Quota.** What is left of the allowance of each account, when that resets, whether it will last
    until then or expire unused, and what is left of a balance or was spent. This covers the accounts
    of Claude Code, Codex, Antigravity, Kiro and OpenRouter (`ork status` says which one a session
@@ -68,7 +71,7 @@ store or a harness.
 | `ork focus`        | Set this session's one-line caption.                                             |
 | `ork mail`         | Send, read, wait for and acknowledge mail.                                       |
 | `ork gate`         | Queue checks or benchmarks, pause for reboot, collect handoffs or see `--stats`. |
-| `ork run`          | Run a bounded task on another harness and model; follow it or steer it.          |
+| `ork run`          | Run a task on another harness and model, unseen or in a pane; follow or steer it. |
 | `ork consult`      | Ask another model for a review or an investigation, in its CLI's no-write mode.  |
 | `ork models`       | List the exact model identifiers each installed CLI offers.                      |
 | `ork quota`        | What is left of each account's allowance, balance and spending, as text or JSON. |
@@ -90,8 +93,8 @@ MCP tools mirror `status`, `focus` and `mail` on this machine; they offer nothin
   not been called. Refusing a heavy command is an answer, not a failure. Running out of time is the
   exception: Claude Code has refused a command then, so the hook has a minute where it needs
   milliseconds.
-- **A coordinator is a session, not a subsystem.** It reads `ork status` and sends mail like any
-  other session.
+- **A coordinator is a session, not a subsystem.** It reads `ork status`, hands over tasks and sends
+  mail like any other session. A session that was handed a task in a pane cannot open more of them.
 - **Stores prune themselves.** Each store drops what has expired when it writes. There is no
   cleanup command. Operator handoffs remain until the user retires them.
 - **Each machine keeps its own state.** With `--on`, one asks the other and shows the answer. Nothing
@@ -106,10 +109,10 @@ MCP tools mirror `status`, `focus` and `mail` on this machine; they offer nothin
 
 ## Host applications
 
-`ork` draws nothing itself. A host application shows what `ork` reports as JSON, and passes on what
-its user clicks. The code for that is under `adapters/`. Each part has a script that installs and
-removes it and leaves the user's settings alone; the one for Herdr also keeps files that the user
-has changed.
+`ork` draws one thing itself: the pages of `ork run follow --view`, about one run. A host application
+shows the rest from what `ork` reports as JSON, and passes on what its user clicks. The code for that
+is under `adapters/`. Each part has a script that installs and removes it and leaves the user's
+settings alone; the one for Herdr also keeps files that the user has changed.
 
 - **Herdr** is where people use `ork` most. Its desktop plugin, plain or with the Winamp skin, has:
   - Coordination for pending decisions, shared worktrees, gate activity and reboot pauses, plus
@@ -126,7 +129,8 @@ has changed.
   machine to another. `ork` puts no account, path or balance on a label itself; a caption
   is what an agent says or the first line of a task.
 - **Workers.** What `ork run` and `ork consult` start from a terminal of Herdr gets a terminal of
-  its own below that of the caller, where one can watch the model think and work.
+  its own below that of the caller. It opens with what the worker reached, what stops it and what the
+  gate confirmed, from local records without a model. The raw output is one key away.
 - **The menu bar app for macOS and the widget for Plasma** draw `ork quota --json`. Both are
   optional: `ork setup` does not install them, and nothing depends on them.
 
@@ -155,40 +159,36 @@ against the real CLI:
 
 ## Sharing the gate
 
-The first live ticket gets the next turn unless an urgent benchmark takes priority.
-Every additional job needs the spare CPU and memory named below. Within one harness, each slot beyond two
-also requires four processors and 4 GiB per job across the group. Earlier tickets stop new peers. All jobs finish
-before a new main turn. Read-only callers cannot reserve a place. Explicit exclusivity,
-benchmarks, unknown or sensitive commands and shared resources still take precedence.
-Use `--exclusive` for fixed ports or timing-sensitive work. `ork status` lists active peers.
+The first live ticket gets the next turn unless an urgent benchmark takes priority. Every additional
+job needs the spare CPU and memory named below. Within one harness, each slot beyond two also needs
+four processors and 4 GiB per job across the group. Earlier tickets stop new peers. All jobs finish
+before a new main turn. Read-only callers cannot reserve a place. Explicit exclusivity, benchmarks,
+unknown or sensitive commands and shared resources still take precedence. Use `--exclusive` for
+fixed ports or timing-sensitive work.
 
-Across harnesses or with uncertain identity, one independent job can join under load limits. The oldest
-compatible focused check may pass a waiting build. Filtered Cargo tests, pytest
-cases, up to five Vitest files and verified npm or pnpm lint and typecheck scripts count as
-focused. They need four logical processors, two idle equivalents, 20% idle and 4 GiB available.
-A second broad job (including a single local Node .test.js, .test.mjs or .test.cjs file) needs
-12 processors, eight idle equivalents, 50% idle and 12 GiB. Linux samples 150 ms and checks
-cgroup limits. macOS samples one second and needs normal memory pressure. A sandbox that forbids
-`top` there leaves no sample, so a job started inside one waits for its own turn. It counts free pages and pageable file cache less the kernel reserve. Uncertain readings keep
-the check waiting. Shared directories and resource overrides prevent overlap.
-`ork status` shows active commands, each waiter's age and why it queued. `ork status --json`
-includes totals and the last result under `gate.recent`. The last 40 records in
-`gate/timings.json` under the ork home contain durations in milliseconds, completion time, policy,
-outcome and any admission sample. These local measurements omit names, paths, arguments and output.
-Before opening a log, the gate makes room within 40 files and 256 MiB of completed logs.
-It skips live files and discards oversized logs before removing the oldest remaining output.
+Across harnesses or with uncertain identity, one independent job can join under load limits. The
+oldest compatible focused check may pass a waiting build. Filtered Cargo tests, pytest cases, up to
+five Vitest files and verified npm or pnpm lint and typecheck scripts count as focused. They need
+four logical processors, two idle equivalents, 20% idle and 4 GiB available. A second broad job
+(including a single local Node .test.js, .test.mjs or .test.cjs file) needs 12 processors, eight idle
+equivalents, 50% idle and 12 GiB. Linux samples 150 ms and checks cgroup limits. macOS samples one
+second, needs normal memory pressure and counts free pages and pageable file cache less the kernel
+reserve. A sandbox that forbids `top` there leaves no sample, so a job started inside one waits for
+its own turn. Uncertain readings keep the check waiting. Shared directories and resource overrides
+prevent overlap.
 
-[`ork gate --stats`](gate-stats.md) compares queue and run times, failures and actual overlap.
-The gate keeps 90 UTC days of measurements in `gate/trends`. Nothing is uploaded.
+`ork status` shows active commands, each waiter's age and why it queued.
+[`ork gate --stats`](gate-stats.md) compares queue and run times, failures and actual overlap, from
+measurements that stay on this machine.
 
 ## What ork does not do
 
 - **Orchestrate swarms.** No rooms, halls, hordes, teams, presets, leads or sub-swarms.
 - **Run autonomous loops.** No foundry, smelter, step runner or side missions.
-- **Draw a terminal interface or drive a terminal multiplexer.** The labels and terminals in Herdr
-  are for its plugin.
-- **Launch or wrap interactive sessions, or choose accounts for them.** The user starts a session,
-  also from a host application; the hooks register it.
+- **Draw a terminal interface beyond the pages of one run, or arrange panes.** `ork` starts a
+  terminal in Herdr and names its tab. Herdr places it there, and the user moves it.
+- **Launch sessions without a task, wrap them, or choose accounts for them.** One that gets a task in
+  a pane has the account of its caller. The user starts any other; the hooks register it.
 - **Move a session to another account when its allowance is used up.** The user decides that.
 - **Keep a work board.** Work is tracked as issues on the forge.
 - **Synchronise between machines.**
