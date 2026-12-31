@@ -5,6 +5,7 @@
 
 mod benchmark;
 mod capacity;
+mod exclusion;
 mod history;
 mod kind;
 mod logs;
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::benchmark::Plan;
 pub use crate::capacity::Sample;
+pub use crate::exclusion::Exclusion;
 use crate::history::Measurement;
 pub use crate::history::{Recent, Waiting};
 pub use crate::kind::{Kind, during_pause, heavy, kind, summary, unexpected_task};
@@ -65,6 +67,8 @@ pub struct Gate {
 /// Who is inside the gate, for those who wait.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Holder {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclusion: Option<Exclusion>,
     pub pid: u32,
     pub command: String,
     pub directory: PathBuf,
@@ -74,7 +78,11 @@ impl fmt::Display for Holder {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let directory = self.directory.display();
         let Self { pid, command, .. } = self;
-        write!(formatter, "\"{command}\" in {directory} (process {pid})")
+        write!(formatter, "\"{command}\" in {directory}")?;
+        if let Some(cause) = self.exclusion {
+            write!(formatter, " [exclusive: {cause}]")?;
+        }
+        write!(formatter, " (process {pid})")
     }
 }
 

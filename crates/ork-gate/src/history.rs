@@ -1,5 +1,6 @@
 //! Live waiters in publication order and a bounded local record of completed commands.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::PathBuf;
@@ -9,7 +10,7 @@ use ork_home::{create_private, replace};
 use serde::{Deserialize, Serialize};
 
 use crate::trends::{Completion, Event};
-use crate::{Gate, Holder, Policy, Sample, read, sign, taken};
+use crate::{Exclusion, Gate, Holder, Policy, Sample, read, sign, taken};
 
 #[derive(Deserialize, Serialize, Debug)]
 pub struct Waiting {
@@ -18,6 +19,9 @@ pub struct Waiting {
     order: u64,
     pub(crate) policy: Option<Policy>,
     pub reason: String,
+    /// First admission sample when the current pressure wait began.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pressure_at_start: Option<Sample>,
 }
 
 /// An interrupted wait releases its file lock even if it leaves the file behind.
@@ -33,6 +37,7 @@ impl Ticket {
         holder: &Holder,
         policy: Policy,
         reason: &str,
+        pressure_at_start: Option<Sample>,
     ) -> io::Result<Self> {
         let directory = gate.directory.join("waiting");
         create_private(&directory)?;
@@ -56,6 +61,7 @@ impl Ticket {
             order,
             policy: Some(policy),
             reason: reason.to_owned(),
+            pressure_at_start,
         };
         sign(&mut file, &waiting)?;
         Ok(Self {
@@ -65,13 +71,14 @@ impl Ticket {
         })
     }
 
-    pub(crate) fn update(&mut self, gate: &Gate, reason: &str) {
+    pub(crate) fn update(&mut self, gate: &Gate, reason: &str, sample: Option<Sample>) {
         // No admission decision can see a ticket between truncation and rewrite.
         if self.waiting.reason != reason
             && let Ok(writer) = gate.open("history")
             && writer.try_lock().is_ok()
         {
             reason.clone_into(&mut self.waiting.reason);
+            self.waiting.pressure_at_start = sample;
             let _ = sign(&mut self.file, &self.waiting);
         }
     }
@@ -85,6 +92,10 @@ impl Drop for Ticket {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Timing {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exclusion: Option<Exclusion>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    wait_by_reason_ms: BTreeMap<String, u64>,
     finished: u64,
     policy: Policy,
     wait_ms: u64,
@@ -170,6 +181,8 @@ impl Gate {
         self.reap_waiters();
         let event = Event::Completed(Completion {
             finished_ms,
+            exclusion: timing.exclusion,
+            wait_by_reason_ms: timing.wait_by_reason_ms.clone(),
             policy: timing.policy,
             wait_ms: timing.wait_ms,
             run_ms: timing.run_ms,
@@ -190,6 +203,8 @@ impl Gate {
 }
 
 pub(crate) struct Measurement {
+    pub exclusion: Option<Exclusion>,
+    pub wait_by_reason_ms: BTreeMap<String, u64>,
     pub gate: Gate,
     pub policy: Policy,
     pub wait: Duration,
@@ -205,6 +220,8 @@ impl Measurement {
         let ended = finished.duration_since(UNIX_EPOCH).unwrap_or_default();
         let _ = self.gate.record(
             Timing {
+                exclusion: self.exclusion,
+                wait_by_reason_ms: self.wait_by_reason_ms.clone(),
                 finished: ended.as_secs(),
                 policy: self.policy,
                 wait_ms: millis(self.wait),

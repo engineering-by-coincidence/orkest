@@ -1,6 +1,7 @@
 //! Only the primary can invite an independent job. Every new primary drains the previous
 //! check before publishing its name, so neither finishing order can admit a third job.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -101,6 +102,8 @@ impl Gate {
     ) -> io::Result<Turn> {
         let start = Instant::now();
         let mut measurement = Measurement {
+            exclusion: request.holder.exclusion,
+            wait_by_reason_ms: BTreeMap::new(),
             gate: self.clone(),
             policy: request.plan.policy(),
             wait: Duration::ZERO,
@@ -111,12 +114,23 @@ impl Gate {
         };
         let mut ticket = None;
         let mut callback = Some(waiting);
-        let mut queue = |reason, blocker| {
+        let mut queue = |reason, blocker, sample| {
+            let pressure = match reason {
+                "CPU busy" | "low memory" => sample,
+                _ => None,
+            };
             if let Some(notify) = callback.take() {
-                ticket = Ticket::new(self, request.holder, request.plan.policy(), reason).ok();
+                ticket = Ticket::new(
+                    self,
+                    request.holder,
+                    request.plan.policy(),
+                    reason,
+                    pressure,
+                )
+                .ok();
                 notify(blocker);
             } else if let Some(ticket) = &mut ticket {
-                ticket.update(self, reason);
+                ticket.update(self, reason, pressure);
             }
             reason
         };
@@ -130,8 +144,9 @@ impl Gate {
                     return Ok(measurement.turn(start, check, None));
                 }
                 Admission::Wait(reason, blocker) => {
-                    measurement.reason = Some(queue(reason, blocker));
-                    thread::sleep(Duration::from_millis(200));
+                    let label = wait_label(reason, blocker.as_ref());
+                    measurement.reason = Some(queue(reason, blocker, measurement.sample));
+                    measurement.park(label);
                 }
             }
         }
@@ -140,8 +155,8 @@ impl Gate {
         let check = match self.open("check") {
             Ok(mut file) => {
                 if !try_take(&file)? {
-                    measurement.reason = Some(queue("finishing check", read(&mut file)));
-                    self.drain(&file, request.plan, start)?;
+                    measurement.reason = Some(queue("finishing check", read(&mut file), None));
+                    self.drain(&file, request.plan, start, &mut measurement)?;
                 }
                 Some(file)
             }
@@ -164,10 +179,16 @@ impl Gate {
         Ok(measurement.turn(start, lock, sharing))
     }
 
-    fn drain(&self, file: &File, plan: Plan, start: Instant) -> io::Result<()> {
+    fn drain(
+        &self,
+        file: &File,
+        plan: Plan,
+        start: Instant,
+        measurement: &mut Measurement,
+    ) -> io::Result<()> {
         while !try_take(file)? {
             plan.waiting(self, start)?;
-            thread::sleep(Duration::from_millis(200));
+            measurement.park("finishing check".into());
         }
         Ok(())
     }
@@ -221,7 +242,24 @@ fn try_take(file: &File) -> io::Result<bool> {
     }
 }
 
+fn wait_label(reason: &'static str, blocker: Option<&Holder>) -> String {
+    if matches!(reason, "exclusive holder" | "exclusive command")
+        && let Some(cause) = blocker.and_then(|h| h.exclusion)
+    {
+        return format!("exclusive holder ({cause})");
+    }
+    reason.to_owned()
+}
+
 impl Measurement {
+    // Measure only time actually parked. Sampling, setup and historical rows have no attribution.
+    fn park(&mut self, label: String) {
+        let start = Instant::now();
+        thread::sleep(Duration::from_millis(200));
+        let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        *self.wait_by_reason_ms.entry(label).or_default() += ms;
+    }
+
     fn turn(mut self, start: Instant, lock: File, sharing: Option<File>) -> Turn {
         self.wait = start.elapsed();
         Turn {

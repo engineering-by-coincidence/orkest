@@ -79,11 +79,15 @@ impl fmt::Display for Status {
         }
         for entry in &self.gate.queue {
             let age = self.now.saturating_sub(entry.since);
-            writeln!(
-                formatter,
-                "gate queue: {age}s, {} — {}",
-                entry.reason, entry.holder
-            )?;
+            write!(formatter, "gate queue: {age}s, {}", entry.reason)?;
+            if let Some(sample) = entry.pressure_at_start {
+                write!(
+                    formatter,
+                    " ({}% busy on {} CPUs, {} MiB available at first sample)",
+                    sample.busy_percent, sample.processors, sample.available_mib
+                )?;
+            }
+            writeln!(formatter, " — {}", entry.holder)?;
         }
         if let Some(holder) = &self.gate.companion {
             writeln!(formatter, "gate check: {holder}")?;

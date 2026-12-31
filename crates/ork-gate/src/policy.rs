@@ -76,7 +76,7 @@ fn vitest(args: &[String]) -> Policy {
     }
 }
 
-fn sensitive(arg: &str) -> bool {
+pub(super) fn sensitive(arg: &str) -> bool {
     let word = arg.to_ascii_lowercase();
     [
         "bench", "timing", "perf", "browser", "playwright", "visual", "e2e", "gpu", "integration",
