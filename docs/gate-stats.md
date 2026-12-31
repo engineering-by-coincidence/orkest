@@ -73,6 +73,12 @@ category, whether it joined another job and one of its own harness, exclusive ca
 only a count. No command text, arguments, working directories, session or process IDs, output or
 hardware samples go into this history. No data is sent to a service.
 
+`ork status --json` includes totals and the last result under `gate.recent`. They come from the last
+40 records in `gate/timings.json` under the ork home, which hold durations in milliseconds,
+completion time, policy, outcome and any admission sample, and no names, paths, arguments or output.
+Before opening a log, the gate makes room within 40 files and 256 MiB of completed logs. It skips
+live files and discards oversized logs before removing the oldest remaining output.
+
 The report covers the latest 90 UTC dates. The first write for a new day prunes older daily files.
 Collection starts with this version. Existing output logs and the 40-run diagnostic history stay
 separate. A damaged line is skipped and reported. A failed measurement write never changes the
