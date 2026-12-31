@@ -67,7 +67,7 @@ export function describeHelper(term) {
 }
 
 // A helper without a pane belongs to its nearest ancestor with a pane, possibly on another machine.
-export function helperDestinations(panes) {
+export function helperDestinations(panes, owner) {
   const hosts = new Map(panes.filter((p) => p.terminal).map((p) => [p.terminal, p]));
   const live = terminals().filter((t) => t.state === "live");
   const byAddress = new Map(live.map((t) => [t.address, t]));
@@ -81,7 +81,7 @@ export function helperDestinations(panes) {
       parent = byAddress.get(parent)?.parent;
     }
     const host = hosts.get(parent);
-    if (!host) continue;
+    if (!host || (owner && host.terminal !== owner)) continue;
     helpers.push({ ...describeHelper(term), tab: host.tab });
   }
   return helpers;

@@ -399,12 +399,16 @@ describe("GPUI parity regression fixes", () => {
     amp.close();
   });
 
-  it("keeps ork-amp-pane VFD ticker tooltip concise and places cursor_pointer before tooltip", () => {
+  it("expands the status ticker into live background task summaries for this pane only", () => {
     resetHerdrStubs({
       isChecking: true,
       props: { pane: "p1" },
       spaces: [{ id: "sp-1", name: "app", folder: "/work/app", active: true, tabs: [] }],
       terminals: [
+        { address: "t2", state: "live", parent: "t1", labels: { "ork.focus": "Verify capture repair" } },
+        { address: "t3", state: "live", parent: "t2", argv: ["ork", "gate", "--", "cargo", "build"] },
+        { address: "t4", state: "finished", parent: "t1", name: "old" },
+        { address: "remote/t5", state: "live", parent: "remote/t1", name: "other" },
         {
           address: "t1",
           state: "live",
@@ -440,9 +444,15 @@ describe("GPUI parity regression fixes", () => {
     assert.ok(collapsedCursorIdx !== -1 && collapsedTipIdx > collapsedCursorIdx);
     assert.equal(collapsedTicker.attrs.tooltip, "Click to expand status");
 
+    assert.equal(Boolean(findElementById(collapsedTicker, "amp-job-p1-t2")), false);
     pane.barHeight = 104;
     const expandedTicker = findElementById(pane.render(cx), "amp-ticker-p1");
     assert.equal(expandedTicker.attrs.tooltip, "Click to collapse status");
+    const titles = collectElementTexts(expandedTicker);
+    assert.ok(titles.includes("Verify capture repair") && titles.includes("Build Rust project"));
+    assert.ok(!titles.includes("Old") && !titles.includes("Other"));
+    findElementById(expandedTicker, "amp-job-p1-t3").handlers.on_click({}, cx);
+    assert.deepEqual(getHerdrCalls().run.at(-1), { name: "terminal.peek", args: { terminal: "t3" } });
     pane.close();
   });
 });

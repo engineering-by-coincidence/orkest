@@ -4,6 +4,7 @@
 import { Button, h_flex, v_flex } from "gpui-base";
 import { Background, div, svg } from "gpui-kit";
 import { run } from "herdr";
+import { helperDestinations } from "./shared/navigation.js";
 
 import {
   appendZoomPill,
@@ -21,41 +22,10 @@ export { renderShadedPaneDeck } from "./pane-shade.js";
 
 export function renderFullOrExpandedPaneDeck(view, ctx) {
   const {
-    agentFaceSeed,
-    allPanes,
-    available,
-    botTint,
-    captionText,
-    clockDisplay,
-    displayName,
-    displayTaskText,
-    effort,
-    etched,
-    expanded,
-    identity,
-    isShowUsage,
-    lcdInk,
-    links,
-    model,
-    monoFont,
-    p,
-    paneId,
-    paneInfo,
-    progIcon,
-    rawAgentName,
-    reading,
-    repo,
-    repoDisplay,
-    showClock,
-    showGrooves,
-    st,
-    state,
-    stateColor,
-    t,
-    task,
-    toggleStatusBay,
-    visMode,
-    width,
+    agentFaceSeed, allPanes, available, botTint, captionText, clockDisplay, displayName, displayTaskText,
+    effort, etched, expanded, identity, isShowUsage, lcdInk, links, model, monoFont, p, paneId, paneInfo,
+    progIcon, rawAgentName, reading, repo, repoDisplay, showClock, showGrooves, st, state, stateColor,
+    t, task, toggleStatusBay, visMode, width,
   } = ctx;
 
   return v_flex().id(`pane-head-${paneId}`).relative().size_full().font_family(monoFont)
@@ -276,16 +246,7 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
                         .child(displayTaskText),
                     ),
                   ),
-                ).when(expanded, (el) =>
-                  el.child(
-                    v_flex().flex_1().min_w(0).h_full().overflow_y_scrollbar().gap(2.5).child(
-                        etched(
-                          div().w_full().whitespace_normal().line_height("15px").text_size(11)
-                            .font_medium().text_color(lcdInk).child(captionText),
-                        ),
-                      ),
-                  ),
-                ).children(
+                ).when(expanded, (el) => el.child(expandedTasks(ctx))).children(
                   links.map(({ url, label }) =>
                     Button.new("task-link-" + paneId + "-" + url).tab_stop(true).flex_none()
                       .flex().items_center().h(18).max_w(125).px(5).rounded(2).bg(p.lcdSlotBg)
@@ -307,4 +268,27 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
           row.child(renderUsageBay(paneId, reading, paneInfo.focused, monoFont, p, t, { expanded })),
         ),
     );
+}
+
+function expandedTasks({ allPanes, paneInfo, paneId, captionText, etched, lcdInk, p, t }) {
+  const tasks = paneInfo.terminal ? helperDestinations(allPanes, paneInfo.terminal) : [];
+  tasks.sort((a, b) => Number(b.status === "blocked") - Number(a.status === "blocked"));
+  return v_flex().flex_1().min_w(0).h_full().overflow_y_scrollbar().gap(2)
+    .child(etched(div().w_full().flex_none().line_height("15px").text_size(11).font_medium().text_color(lcdInk)
+      .when(tasks.length > 0, (el) => el.truncate().tooltip(captionText))
+      .when(!tasks.length, (el) => el.whitespace_normal()).child(captionText)))
+    .children(tasks.map(({ terminal, agent, status }) => {
+      const title = agent.task || agent.alias || "Background task";
+      const state = { working: "RUN", blocked: "HELP", idle: "IDLE", done: "DONE" }[status] || "LIVE";
+      const hint = state + " · " + title;
+      return Button.new("amp-job-" + paneId + "-" + terminal).tab_stop(true).flex().flex_none().w_full()
+        .h(16).items_center().gap(5).text_size(10.5).rounded(2).cursor_pointer().tooltip(hint).accessibility_label(hint)
+        .hover((el) => el.bg(p.lcdSlotHover)).focus((el) => el.border_1().border_color(p.lcdPeak))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+          cx.stop_propagation();
+          run("terminal.peek", { terminal });
+        })
+        .child(etched(div().w(32).flex_none().text_color(status === "blocked" ? t.blocked : p.lcdPhosphor).child(state)))
+        .child(etched(div().min_w(0).flex_1().truncate().text_color(lcdInk).child(title)));
+    }));
 }
