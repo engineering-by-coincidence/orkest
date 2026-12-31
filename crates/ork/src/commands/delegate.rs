@@ -175,13 +175,14 @@ fn prepare(
         .as_ref()
         .and_then(texts::copied_files);
     // One that goes on with the same kind of work knows the rules.
-    let prompt = if continues_same {
-        task.clone()
-    } else if pane {
-        texts::pane_task(&run.record.order, files.as_deref(), &task, program)
-    } else {
-        let new_thread = request.after.is_none();
-        texts::order(kind, files.as_deref(), &task, program, new_thread)
+    let prompt = match (continues_same, pane) {
+        (true, true) => texts::pane_more(&run.record.order, &task, program),
+        (true, false) => task.clone(),
+        (false, true) => texts::pane_task(&run.record.order, files.as_deref(), &task, program),
+        (false, false) => {
+            let new_thread = request.after.is_none();
+            texts::order(kind, files.as_deref(), &task, program, new_thread)
+        }
     };
     run.set_prompt(&prompt)
         .map_err(RunError::Start)

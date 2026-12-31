@@ -36,6 +36,28 @@ pub(crate) fn pane_task(order: &Order, files: Option<&str>, text: &str, program:
     )
 }
 
+/// More bytes than these messages add to the text of someone.
+pub(crate) const PANE_NOTE: usize = 200;
+
+/// More work for the agent in a pane, which reads it as mail.
+pub(crate) fn pane_more(order: &Order, text: &str, program: &str) -> String {
+    let tells = Worker::from_name(&order.harness).is_some_and(Worker::tells_answers);
+    match order.caller.as_deref() {
+        _ if tells => format!(
+            "{text}\n\n(The last message of your turn goes back by itself. Do not send it as mail too.)"
+        ),
+        Some(name) => {
+            format!("{text}\n\n(Send your report with `{program} mail send {name} '...'`.)")
+        }
+        None => text.to_owned(),
+    }
+}
+
+/// A hint for the agent in a pane while it works.
+pub(crate) fn pane_hint(text: &str) -> String {
+    format!("{text}\n\n(This is for what you do now. It needs no answer by mail.)")
+}
+
 /// Why nobody goes on with a run whose user has gone on with something else in its pane.
 pub(crate) fn replaced(run: u32, other: &str, program: &str) -> String {
     format!(

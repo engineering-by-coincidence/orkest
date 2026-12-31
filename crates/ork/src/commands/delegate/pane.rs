@@ -195,7 +195,8 @@ pub(crate) fn steer(
     let from = origin
         .asked_by
         .or(own.as_ref().map(|own| own.name.as_str()));
-    let sent = send((&text, false), from, session, &home, environment)?;
+    let hint = texts::pane_hint(&text);
+    let sent = send((&hint, false), from, session, &home, environment)?;
     output::note(&sent.to_string());
     Ok(())
 }
@@ -248,7 +249,7 @@ pub(super) fn check_task(task: &str, is_mail: bool) -> Result<(), Error> {
         return Err(Error::Pane(reason.to_owned()));
     }
     if is_mail {
-        let size = wire_size(task);
+        let size = wire_size(task) + texts::PANE_NOTE;
         let is_too_long = size > LONGEST;
         return if is_too_long {
             Err(Error::Send(MailError::TooLong(size)))

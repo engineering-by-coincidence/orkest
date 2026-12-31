@@ -291,7 +291,9 @@ fn an_agent_in_a_pane_gets_more_by_mail_while_it_works() {
     assert_eq!(steer.code, Some(0));
     assert!(steer.stderr.starts_with(&told), "{}", steer.stderr);
     // The mail keeps it going, so its turn is not over.
-    assert!(tab.says(2, "ONE").contains("Use tabs."));
+    let hint = tab.says(2, "ONE");
+    assert!(hint.contains("Use tabs."), "{hint}");
+    assert!(hint.contains("It needs no answer by mail."), "{hint}");
     std::thread::sleep(std::time::Duration::from_millis(1500));
     tab.says(3, "TWO");
     let run = run.finish();

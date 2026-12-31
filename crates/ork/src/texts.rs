@@ -13,7 +13,8 @@ pub(crate) use self::mail::{
     wait_running,
 };
 pub(crate) use self::pane::{
-    closed, hidden, idle, no_session, other_account, pane_notice, pane_task, replaced, replaced_by,
+    PANE_NOTE, closed, hidden, idle, no_session, other_account, pane_hint, pane_more, pane_notice,
+    pane_task, replaced, replaced_by,
 };
 
 /// What may help an agent that a program of another harness does not answer.

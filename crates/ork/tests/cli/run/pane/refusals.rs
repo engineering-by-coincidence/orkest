@@ -199,7 +199,7 @@ fn a_text_that_would_not_arrive_is_refused_before_anything_begins() {
     tab.says(2, "ANSWER");
     assert_eq!(run.finish().code, Some(0));
     let long =
-        "its reader would get 7014 bytes, and 6000 fit; put it into a file and send the path";
+        "its reader would get 7214 bytes, and 6000 fit; put it into a file and send the path";
     for (text, reason) in [("a\0b", nul), (&"x".repeat(7000), long)] {
         let again = ["run", "--after", "1", "Review", "-"];
         let again = tab.prepare(&again).input(text).run();

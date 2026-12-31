@@ -52,7 +52,9 @@ fn a_session_that_was_opened_again_elsewhere_goes_on_there() {
     let again = tab.prepare(&["run", "--after", "1", "More."]).start();
     has_begun(&tab, 2);
     let read = sends_from(&tab, Some("t99"), &prompt("codex", "s-1", "/"));
+    // Its answer comes without mail.
     assert!(read.contains("More."), "{read}");
+    assert!(read.contains("Do not send it as mail too."), "{read}");
     sends_from(&tab, Some("t99"), &said("TWO"));
     let again = again.finish();
     assert_eq!((again.code, again.stdout.as_str()), (Some(0), "TWO\n"));
