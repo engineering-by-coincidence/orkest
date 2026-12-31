@@ -1,6 +1,7 @@
 //! ork run and ork consult: hand a task or a question to another model, through its own CLI.
 
 mod labels;
+pub(crate) mod pane;
 mod policy;
 mod watch;
 
@@ -64,7 +65,8 @@ pub(crate) fn run(
     let home = home(environment)?;
     let runs = Runs::new(home.root());
     let command = origin.command(&environment.program);
-    let mut prepared = prepare((kind, web), request, origin, (&home, &runs), environment)?;
+    let what = (kind, web, false);
+    let mut prepared = prepare(what, request, origin, (&home, &runs), environment)?;
     herdr::spawn_worker(
         &home,
         &prepared.run.record,
@@ -109,7 +111,7 @@ pub(crate) fn run(
 }
 
 fn prepare(
-    (kind, web): (Kind, bool),
+    (kind, web, pane): (Kind, bool, bool),
     request: &Request,
     origin: Origin<'_>,
     (home, runs): (&Home, &Runs),
@@ -118,6 +120,9 @@ fn prepare(
     let task = text(&request.text)?;
     if task.is_empty() {
         return Err(Error::NoText);
+    }
+    if pane {
+        pane::check_task(&task, request.after.is_some())?;
     }
     let program = &environment.program;
     let command = origin.command(program);
@@ -128,6 +133,7 @@ fn prepare(
     let continues_same = order.after.is_some() && order.kind == kind;
     order.kind = kind;
     order.web = kind == Kind::Consult && web;
+    order.pane = pane;
     let caller = running(&Sessions::new(home.root()), environment);
     let name = caller.as_ref().map(|own| own.name.as_str());
     order.caller = origin.asked_by.or(name).map(str::to_owned);
@@ -155,7 +161,9 @@ fn prepare(
         return Err(Error::AllowanceUsedUp(reason));
     }
     let mut run = runs
-        .begin(order, environment::now().as_secs(), worktree)
+        .begin(order, environment::now().as_secs(), worktree, |it| {
+            is_open(it, home)
+        })
         .map_err(fail)?;
     let files = (kind == Kind::Run && !continues_same)
         .then(|| {
@@ -167,11 +175,14 @@ fn prepare(
         .as_ref()
         .and_then(texts::copied_files);
     // One that goes on with the same kind of work knows the rules.
-    let prompt = if continues_same {
-        task.clone()
-    } else {
-        let new_thread = request.after.is_none();
-        texts::order(kind, files.as_deref(), &task, program, new_thread)
+    let prompt = match (continues_same, pane) {
+        (true, true) => texts::pane_more(&run.record.order, &task, program),
+        (true, false) => task.clone(),
+        (false, true) => texts::pane_task(&run.record.order, files.as_deref(), &task, program),
+        (false, false) => {
+            let new_thread = request.after.is_none();
+            texts::order(kind, files.as_deref(), &task, program, new_thread)
+        }
     };
     run.set_prompt(&prompt)
         .map_err(RunError::Start)
@@ -187,6 +198,14 @@ fn prepare(
         caller,
         credit_note,
     })
+}
+
+/// True as long as someone can go on with the session of a run in its pane.
+fn is_open(record: &Record, home: &Home) -> bool {
+    let (order, now) = (&record.order, environment::now().as_secs());
+    let sessions = Sessions::new(home.root());
+    let session = order.session.as_deref();
+    session.is_some_and(|id| sessions.get(&order.harness, id, now).is_some())
 }
 
 /// Shows what a worker does until it has ended, on pages if someone wants that and can see them.
@@ -318,9 +337,13 @@ fn failure(error: RunError, runs: &Runs, program: &str) -> Error {
         RunError::GoesOn(id) => Some(format!(
             "to tell it something: {program} run steer {id} '...'"
         )),
-        RunError::SameWorktree(id, _) => Some(format!(
-            "wait for it with {program} run follow {id}, or use another worktree"
-        )),
+        RunError::SameWorktree(id, _) => {
+            let is_in_pane = runs.find(*id).is_ok_and(|it| it.order.pane);
+            let what = if is_in_pane { "look at" } else { "wait for" };
+            Some(format!(
+                "{what} it with {program} run follow {id}, or use another worktree"
+            ))
+        }
         RunError::HasEnded(id) | RunError::Failed(id, _) => {
             let record = runs.find(*id).ok();
             record.and_then(|record| next(&record, program))
@@ -356,6 +379,7 @@ fn begin(
         after: None,
         session: None,
         web: false,
+        pane: false,
     };
     Ok((launcher, order))
 }

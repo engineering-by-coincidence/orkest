@@ -3,6 +3,7 @@
 mod allowance;
 mod events;
 mod jobs;
+mod pane;
 mod steer;
 mod view;
 mod worktree;

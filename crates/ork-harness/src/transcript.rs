@@ -1,4 +1,4 @@
-//! The effort that a harness keeps in a file, where it changes before an event tells of it.
+//! What a harness writes into the file of a conversation, and no event tells or tells only later.
 
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -27,6 +27,30 @@ impl Harness {
             Self::Antigravity | Self::OpenCode => None,
         }
     }
+
+    /// Why the last turn in a file has failed, if that was at this time or later, in seconds since 1970.
+    /// Nothing for a harness that sends an event then.
+    pub fn failed_turn(self, transcript: &Path, since: u64) -> Option<String> {
+        (self == Self::Codex)
+            .then(|| codex_failure(transcript, since))
+            .flatten()
+    }
+}
+
+/// Codex adds a row when a turn begins, ends or is interrupted. One that failed has an `error`.
+fn codex_failure(path: &Path, since: u64) -> Option<String> {
+    let kinds = ["task_started", "task_complete", "turn_aborted"];
+    let tail = tail(path)?;
+    let row = rows(&tail, &kinds).find(|row| {
+        let kind = row.pointer("/payload/type").and_then(Value::as_str);
+        row.get("type").is_some_and(|it| it == "event_msg")
+            && kind.is_some_and(|it| kinds.contains(&it))
+    })?;
+    let end = row.pointer("/payload/completed_at")?.as_u64()?;
+    let error = row.pointer("/payload/error").filter(|it| !it.is_null())?;
+    let message = error.get("message").and_then(Value::as_str);
+    let reason = message.unwrap_or("Codex does not say why").trim();
+    (end >= since).then(|| reason.to_owned())
 }
 
 /// The effort in the last `turn_context` or `thread_settings_applied` row. Codex writes the second
@@ -125,7 +149,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{TAIL, claude_effort, codex_effort};
+    use super::{TAIL, claude_effort, codex_effort, codex_failure};
     use crate::Effort;
 
     #[test]
@@ -166,6 +190,31 @@ mod tests {
         assert_eq!(codex_effort(path), None);
 
         let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn only_the_last_turn_of_codex_can_have_failed() {
+        let file = std::env::temp_dir().join(format!("ork-codex-{}.jsonl", std::process::id()));
+        let row = |payload: Value| json!({ "type": "event_msg", "payload": payload }).to_string();
+        let end = |error: Value| {
+            row(json!({ "type": "task_complete", "completed_at": 100, "error": error }))
+        };
+        let failed = end(json!({ "message": "No such model.\n", "codex_error_info": "other" }));
+        let begins = row(json!({ "type": "task_started", "started_at": 101 }));
+        let quoted = json!({ "type": "response_item", "payload": { "text": "task_started" } });
+        let read = |rows: &[&String], since| {
+            let rows: Vec<_> = rows.iter().map(|it| it.as_str()).collect();
+            fs::write(&file, rows.join("\n")).unwrap();
+            codex_failure(&file, since)
+        };
+        let reason = Some("No such model.".to_owned());
+        assert_eq!(read(&[&begins, &failed, &quoted.to_string()], 100), reason);
+        // That was the turn before.
+        assert_eq!(read(&[&failed], 101), None);
+        assert_eq!(read(&[&failed, &begins], 100), None);
+        assert_eq!(read(&[&failed, &end(Value::Null)], 100), None);
+        assert_eq!(read(&[], 0), None);
+        let _ = fs::remove_file(file);
     }
 
     #[test]

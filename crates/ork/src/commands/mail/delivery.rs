@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use ork_harness::{Harness, Notice, WakeError};
 use ork_home::Home;
-use ork_mail::{Letter, Mail, Message, Taken};
+use ork_mail::{Answer, Letter, Mail, Message, Taken};
 use ork_sessions::{Session, Sessions, State};
 
 use super::ended::reconcile_ids;
@@ -31,6 +31,7 @@ pub(super) struct Postman<'a> {
     pub(super) home: &'a Home,
     pub(super) sessions: &'a Sessions,
     pub(super) mail: &'a Mail,
+    pub(super) answer: Answer,
     pub(super) environment: &'a Environment,
 }
 
@@ -50,10 +51,9 @@ impl Postman<'_> {
         let mut sent = Vec::new();
         for recipient in recipients {
             let mailbox = recipient.key();
-            let mut message = self
-                .mail
-                .send(&mailbox, letter, environment::now())
-                .map_err(Error::Send)?;
+            let now = environment::now();
+            let stored = self.mail.send_for(&mailbox, letter, self.answer, now);
+            let mut message = stored.map_err(Error::Send)?;
             let (current, mailbox, has_ended) =
                 self.follow_handover(recipient, mailbox, &mut message)?;
             let outcome = if has_ended {
@@ -150,6 +150,24 @@ impl Postman<'_> {
         }
         Outcome::Later(reason)
     }
+}
+
+/// Sends something for someone who has no mailbox here, or who does not do it themselves.
+pub(crate) fn pass_on(
+    home: &Home,
+    letter: Letter<'_>,
+    recipient: Session,
+    answer: Answer,
+    environment: &Environment,
+) -> Result<Report, Error> {
+    Postman {
+        home,
+        sessions: &Sessions::new(home.root()),
+        mail: &Mail::new(home.root()),
+        answer,
+        environment,
+    }
+    .deliver(vec![recipient], letter)
 }
 
 /// The mail that a session reads now, from a hook that says this many bytes besides.

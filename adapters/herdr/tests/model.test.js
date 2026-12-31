@@ -302,6 +302,59 @@ describe("agentDirectory, restored sessions, remote labels, and inbox", () => {
     assert.equal(worker.fullName, "run 12");
   });
 
+  it("shows an agent with a pane of its own once, before and after its session is known", () => {
+    const run = {
+      id: 4,
+      kind: "run",
+      harness: "codex",
+      model: "gpt-6-sol",
+      effort: "high",
+      directory: "/work/app",
+      caller: "ares-11",
+      started: 1_700_000_050,
+    };
+    const session = {
+      id: "s4",
+      name: "eris-22",
+      harness: "codex",
+      model: "gpt-6-sol",
+      directory: "/work/app",
+      state: "working",
+    };
+    const labels = {
+      "herdr.space": "sp-1",
+      "herdr.tab": "tab-1",
+      "ork.task": "4",
+      "ork.harness": "codex",
+      "ork.model": "gpt-6-sol",
+      "ork.focus": "Fix the parser",
+    };
+    const known = { ...labels, "ork.session": "s4", "ork.name": "eris-22", "ork.state": "working" };
+    const show = (own, status) =>
+      agentDirectory({
+        allSpaces: true,
+        terminals: [
+          { address: "t12", parent: "t1", state: "live", cwd: "/work/app", program: {}, labels: own },
+        ],
+        panes: [{ pane: "p2", tab: "tab-1", terminal: "t12" }],
+        agents: [],
+        peers: extractSessionsFromStatus(status),
+      }).rows;
+
+    // The status can be older than the labels.
+    for (const [own, status, name] of [
+      [labels, { runs: [run] }, "t12"],
+      [known, { runs: [run] }, "eris-22"],
+      [known, { sessions: [session], runs: [] }, "eris-22"],
+    ]) {
+      const rows = show(own, status);
+      assert.deepEqual(rows.map((r) => [r.terminal, r.fullName, r.hasPane]), [["t12", name, true]]);
+      assert.equal(rows[0].task, "Fix the parser");
+    }
+    // One without a pane is still there.
+    assert.deepEqual(show(known, { runs: [{ ...run, id: 5 }] }).map((r) => r.runId), [null, 5]);
+  });
+
   it("never joins a remote ork.run terminal with a local run of the same number", () => {
     const peers = extractSessionsFromStatus({
       now: 1_700_000_100,

@@ -174,7 +174,10 @@ sandbox: with that mode set, one could write to a directory that a command could
 - **A session is gone** after its `SessionEnd`, or when the app server has ended; one that sent
   `SessionEnd` stays remembered as ended for a day without being listed or getting new mail. An update
   of Codex takes every session off the list until its next prompt, while earlier mail waits for it.
-- **After a failed request a session looks as if it were working,** until its next event.
+- **After a failed request a session looks as if it were working,** until its next event. Only the row
+  `task_complete` at the end of the file tells it, with an `error` that has `message` and
+  `codex_error_info`, and without `last_agent_message` (0.179.0). `ork` reads that for a run
+  [in a pane](../hosts/herdr-panes.md).
 - **At `SessionStart` with `source` `clear`,** `ork` looks at open sessions and untaken-over ended ones
   in that process and directory: when there is a single one and it is not working, it takes over its
   name, model, effort and unread mail (unless the event names another model); otherwise it gets a name

@@ -1,6 +1,6 @@
 //! Behaviour tests for Herdr terminal labels, quota renewal, and worker terminals.
 
-mod core;
+pub(crate) mod core;
 mod effort;
 mod labels;
 mod more;

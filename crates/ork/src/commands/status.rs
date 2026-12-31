@@ -30,7 +30,8 @@ pub(crate) struct Status {
     sessions: Vec<ListedSession>,
     /// The name of the session that asks.
     you: Option<String>,
-    /// What is handed to the CLI of another harness, and goes on.
+    /// What is handed to the CLI of another harness, and goes on. One whose agent works in a pane is
+    /// among the sessions instead.
     runs: Vec<Record>,
     gate: Inside,
     /// When this was so, in seconds since 1970.
@@ -50,7 +51,7 @@ pub(crate) fn look(
     environment: &Environment,
 ) -> Result<Status, Error> {
     let now = environment::now().as_secs();
-    let sessions = Sessions::new(home.root())
+    let sessions: Vec<_> = Sessions::new(home.root())
         .open(now)
         .map_err(Error::Look)?
         .into_iter()
@@ -60,11 +61,17 @@ pub(crate) fn look(
             session,
         })
         .collect();
+    let mut runs = Runs::new(home.root()).going_on();
+    runs.retain(|it| {
+        let id = it.order.session.as_ref();
+        let is_open = sessions.iter().any(|listed| Some(&listed.session.id) == id);
+        !(it.order.pane && is_open)
+    });
     mail::reconcile(home, None, None, environment);
     Ok(Status {
         sessions,
         you: own.map(|session| session.name),
-        runs: Runs::new(home.root()).going_on(),
+        runs,
         gate: Gate::new(home.root()).inside().map_err(Error::Look)?,
         now,
     })

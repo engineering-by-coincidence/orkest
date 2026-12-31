@@ -38,13 +38,7 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
         return Ok(code);
     }
     match &cli.command {
-        Command::Consult { web, request } => Ok(success(delegate::run(
-            (Kind::Consult, *web),
-            request,
-            origin,
-            format,
-            environment,
-        )?)),
+        Command::Consult { web, request } => consult(*web, request, origin, format, environment),
         Command::Focus { text } => {
             output::emit(&focus::run(text, environment)?, format)?;
             Ok(ExitCode::SUCCESS)
@@ -86,13 +80,14 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             output::emit(&paths::run(environment)?, format)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Run { action, request } => run_task(
-            action.as_ref(),
-            request.as_ref(),
-            origin,
-            format,
-            environment,
-        ),
+        Command::Run {
+            pane,
+            action,
+            request,
+        } => {
+            let what = (*pane, action.as_ref(), request.as_ref());
+            run_task(what, origin, format, environment)
+        }
         Command::Setup { check, remove } => {
             let task = match (check, remove) {
                 (true, _) => Task::Check,
@@ -132,15 +127,38 @@ fn check_opencode(command: &Command, environment: &Environment) -> Result<(), Er
     Ok(())
 }
 
-/// Hands out a task, or does something about one. It fails if there is no answer.
-fn run_task(
-    action: Option<&RunAction>,
-    request: Option<&Request>,
+/// Asks a question. A session that is open in a pane cannot answer it in another process.
+fn consult(
+    web: bool,
+    request: &Request,
     origin: Origin<'_>,
     format: Format,
     environment: &Environment,
 ) -> Result<ExitCode, Error> {
+    if let Some(id) = request.after {
+        delegate::pane::leave_open_one(id, origin, environment)?;
+    }
+    let what = (Kind::Consult, web);
+    let is_answered = delegate::run(what, request, origin, format, environment)?;
+    Ok(success(is_answered))
+}
+
+/// Hands out a task, or does something about one. It fails if there is no answer.
+fn run_task(
+    (pane, action, request): (bool, Option<&RunAction>, Option<&Request>),
+    origin: Origin<'_>,
+    format: Format,
+    environment: &Environment,
+) -> Result<ExitCode, Error> {
+    let is_in_pane = |id: &u32| delegate::pane::is_one(*id, environment);
     let is_answered = match (action, request) {
+        (Some(RunAction::Follow { id, .. }), _) if is_in_pane(id) => {
+            delegate::pane::follow(*id, origin, format, environment)?
+        }
+        (Some(RunAction::Steer { id, text }), _) if is_in_pane(id) => {
+            delegate::pane::steer(*id, text, origin, environment)?;
+            true
+        }
         (Some(RunAction::Follow { id, view }), _) => {
             delegate::follow(*id, *view, origin, format, environment)?
         }
@@ -148,7 +166,14 @@ fn run_task(
             delegate::steer(*id, text, origin, environment)?;
             true
         }
+        (None, Some(request)) if pane => {
+            delegate::pane::open(request, origin, format, environment)?
+        }
         (None, Some(request)) => {
+            if let Some(id) = request.after.filter(|id| is_in_pane(id)) {
+                let answered = delegate::pane::go_on(id, request, origin, format, environment)?;
+                return Ok(success(answered));
+            }
             delegate::run((Kind::Run, false), request, origin, format, environment)?
         }
         (None, None) => return Err(Error::NoText),

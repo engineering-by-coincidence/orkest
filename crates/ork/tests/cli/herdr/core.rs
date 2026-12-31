@@ -16,27 +16,27 @@ use serde_json::{Map, Value, json};
 use crate::support::{Invocation, Sandbox};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct TerminalRecord {
-    pub(super) address: String,
-    pub(super) pid: Option<u32>,
-    pub(super) cwd: PathBuf,
-    pub(super) state: String,
-    pub(super) app: Option<String>,
-    pub(super) labels: BTreeMap<String, String>,
-    pub(super) parent: Option<String>,
-    pub(super) rm: bool,
-    pub(super) notify: bool,
-    pub(super) argv: Vec<String>,
+pub(crate) struct TerminalRecord {
+    pub(crate) address: String,
+    pub(crate) pid: Option<u32>,
+    pub(crate) cwd: PathBuf,
+    pub(crate) state: String,
+    pub(crate) app: Option<String>,
+    pub(crate) labels: BTreeMap<String, String>,
+    pub(crate) parent: Option<String>,
+    pub(crate) rm: bool,
+    pub(crate) notify: bool,
+    pub(crate) argv: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct SpawnedFollower {
-    pub(super) address: String,
-    pub(super) parent: Option<String>,
-    pub(super) rm: bool,
-    pub(super) no_notify: bool,
-    pub(super) argv: Vec<String>,
-    pub(super) labels: BTreeMap<String, String>,
+pub(crate) struct SpawnedFollower {
+    pub(crate) address: String,
+    pub(crate) parent: Option<String>,
+    pub(crate) rm: bool,
+    pub(crate) no_notify: bool,
+    pub(crate) argv: Vec<String>,
+    pub(crate) labels: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
@@ -47,6 +47,7 @@ struct State {
     spawned: Vec<SpawnedFollower>,
     follower_outputs: Vec<String>,
     next_id: usize,
+    refuses_to_run: bool,
 }
 
 #[derive(Clone)]
@@ -56,7 +57,7 @@ struct Env {
     bin_path: PathBuf,
 }
 
-pub(super) struct StandInCore {
+pub(crate) struct StandInCore {
     socket: PathBuf,
     state: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,
@@ -71,12 +72,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl StandInCore {
-    pub(super) fn start(sandbox: &Sandbox) -> Self {
+    pub(crate) fn start(sandbox: &Sandbox) -> Self {
         Self::launch(sandbox, false)
     }
 
     /// Binds a socket and accepts clients without ever replying.
-    pub(super) fn silent(sandbox: &Sandbox) -> Self {
+    pub(crate) fn silent(sandbox: &Sandbox) -> Self {
         Self::launch(sandbox, true)
     }
 
@@ -110,17 +111,17 @@ impl StandInCore {
         }
     }
 
-    pub(super) fn socket(&self) -> &Path {
+    pub(crate) fn socket(&self) -> &Path {
         &self.socket
     }
 
     /// Adds a live terminal belonging to this test process's POSIX session (`getsid`).
-    pub(super) fn add_own_terminal(&self, address: &str, cwd: &Path) {
+    pub(crate) fn add_own_terminal(&self, address: &str, cwd: &Path) {
         self.add_terminal(address, Some(own_session_id()), cwd, None);
     }
 
     /// Adds a live terminal with a custom `pid` and optional OSC 7501 `status.app`.
-    pub(super) fn add_terminal(
+    pub(crate) fn add_terminal(
         &self,
         address: &str,
         pid: Option<u32>,
@@ -143,7 +144,7 @@ impl StandInCore {
         });
     }
 
-    pub(super) fn set_label(&self, address: &str, key: &str, value: &str) {
+    pub(crate) fn set_label(&self, address: &str, key: &str, value: &str) {
         let mut state = lock(&self.state);
         let terminal = state
             .terminals
@@ -153,7 +154,7 @@ impl StandInCore {
         terminal.labels.insert(key.to_owned(), value.to_owned());
     }
 
-    pub(super) fn labels(&self, address: &str) -> BTreeMap<String, String> {
+    pub(crate) fn labels(&self, address: &str) -> BTreeMap<String, String> {
         lock(&self.state)
             .terminals
             .iter()
@@ -161,11 +162,11 @@ impl StandInCore {
             .map_or_default(|it| it.labels.clone())
     }
 
-    pub(super) fn terminals(&self) -> Vec<TerminalRecord> {
+    pub(crate) fn terminals(&self) -> Vec<TerminalRecord> {
         lock(&self.state).terminals.clone()
     }
 
-    pub(super) fn calls(&self) -> Vec<(String, Value)> {
+    pub(crate) fn calls(&self) -> Vec<(String, Value)> {
         lock(&self.state).calls.clone()
     }
 
@@ -174,26 +175,31 @@ impl StandInCore {
         lock(&self.held_connections).len()
     }
 
-    pub(super) fn clear_calls(&self) {
+    pub(crate) fn clear_calls(&self) {
         let mut state = lock(&self.state);
         state.calls.clear();
         state.label_patches.clear();
     }
 
-    pub(super) fn label_patches(&self) -> Vec<(String, BTreeMap<String, String>)> {
+    pub(crate) fn label_patches(&self) -> Vec<(String, BTreeMap<String, String>)> {
         lock(&self.state).label_patches.clone()
     }
 
-    pub(super) fn spawned(&self) -> Vec<SpawnedFollower> {
+    pub(crate) fn spawned(&self) -> Vec<SpawnedFollower> {
         lock(&self.state).spawned.clone()
     }
 
-    pub(super) fn follower_outputs(&self) -> Vec<String> {
+    pub(crate) fn follower_outputs(&self) -> Vec<String> {
         lock(&self.state).follower_outputs.clone()
     }
 
+    /// From now on it starts nothing.
+    pub(crate) fn refuse_to_run(&self) {
+        lock(&self.state).refuses_to_run = true;
+    }
+
     /// Attaches `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` to an invocation.
-    pub(super) fn attach(&self, invocation: Invocation, terminal: &str) -> Invocation {
+    pub(crate) fn attach(&self, invocation: Invocation, terminal: &str) -> Invocation {
         invocation
             .env("HC_TERMINAL_ID", terminal)
             .env("HC_TERMINAL_SOCKET", &self.socket)
@@ -292,6 +298,7 @@ fn dispatch(
         }
         "terminal.list" => Ok(list_terminals(&locked, params)),
         "terminal.label" => apply_labels(&mut locked, params),
+        "terminal.run" if locked.refuses_to_run => Err("refused"),
         "terminal.run" => Ok(handle_run(&mut locked, state, params, env)),
         _ => Err("method_not_found"),
     }
@@ -379,7 +386,7 @@ fn handle_run(locked: &mut State, shared: &Arc<Mutex<State>>, params: &Value, en
         .collect();
     let record = TerminalRecord {
         address: address.clone(),
-        pid: None,
+        pid: Some(own_session_id()),
         cwd: cwd.clone(),
         state: "live".to_owned(),
         app: None,

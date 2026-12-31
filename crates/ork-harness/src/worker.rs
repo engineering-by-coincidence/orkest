@@ -55,6 +55,12 @@ impl Worker {
         }
     }
 
+    /// Whether the end of a turn tells ork what the agent said last. The agents of the others have to
+    /// pass that on themselves.
+    pub fn tells_answers(self) -> bool {
+        matches!(self, Self::ClaudeCode | Self::Codex)
+    }
+
     /// The home that holds its login, inside that of the user. Kiro has only one login, elsewhere, so there
     /// this stands for it.
     pub fn usual_home(self) -> &'static str {
@@ -85,6 +91,15 @@ impl Worker {
             ],
             Self::Codex => &["CODEX_API_KEY"],
             Self::Antigravity | Self::OpenCode | Self::Kiro => &[],
+        }
+    }
+
+    /// The variables that have it use another login than the one in its home. One of `opencode` counts
+    /// for a single provider, so its account keeps the name of its home.
+    pub fn key_variables(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenCode => &["OPENROUTER_API_KEY"],
+            _ => self.account_variables(),
         }
     }
 }

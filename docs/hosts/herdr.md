@@ -48,11 +48,9 @@ machines to the desktop application, so labels must stand on their own without l
 | `ork.focus`   | The session's one-line caption from `ork focus`, when set.                                 |
 | `ork.quota`   | One line of JSON with what is left on the session's account for its model (see below).     |
 
-A value that is unknown is removed by sending `""`. `ork` compares the desired map against the
-labels the terminal already carries and sends only the keys that differ, omitting `terminal.label`
-altogether when nothing changed. Non-`ork` labels on the terminal are untouched. `ork` puts no account,
-path or balance on a label itself; `ork.focus` is what an agent says with `ork focus` or the first
-line of a task.
+A value that is unknown is removed by sending `""`. `ork` sends only what differs from the labels of the
+terminal, and nothing when all are the same. It leaves other labels alone, and puts no account, path or
+balance on one itself; `ork.focus` is what an agent says with `ork focus` or the first line of a task.
 
 ### Effort in a pane
 
@@ -97,9 +95,8 @@ the shortest window to the longest, with the field names and units of `ork quota
 {"read":1798051628,"windows":[{"name":"5h","minutes":300,"left":15.0,"resets":1798060000},{"pool":"Fable","name":"weekly","minutes":10080,"left":37.0,"resets":1798200000}]}
 ```
 
-Windows of an unnamed pool omit `"pool"`, and credit balances and spending totals are omitted. When
-no reading is on file or no window counts for the model, `ork.quota` is absent (and any earlier one
-is removed).
+Windows of an unnamed pool omit `"pool"`, and credit balances and spending totals are omitted. Without a
+reading on file, or a window that counts for the model, `ork.quota` is absent and an earlier one removed.
 
 While a session in Herdr is working and its account's reading is missing or at least ten minutes
 old, a hook starts at most one detached background process (`setsid`, no standard input or output,
@@ -134,6 +131,11 @@ The view brings `ork.state` and `ork.update` up to date, at most every two secon
 One that has only been quiet for that long stays `working`, and its update says for how long. The
 terminal goes when the run ends. [Worker activity](../worker-activity.md) describes its pages.
 Workers (`ORK_RUN` set) take no part in session labeling.
+
+## Agents in a pane
+
+`ork run --pane` opens an ordinary session beside the caller, in a terminal that also has `ork.task`, the
+number of the run. [How to use it](herdr-panes.md) has what the caller hears and what is refused.
 
 ## Which terminal gets them
 

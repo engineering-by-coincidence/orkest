@@ -268,6 +268,7 @@ impl<'a> Hook<'a> {
                 None => Ok(nothing),
             },
             Phase::Stop { sub_agents } => {
+                helpers::note_said(&self.home, self.harness, event, self.environment);
                 let busy = sub_agents.as_ref().is_some_and(|it| !it.is_empty());
                 let state = if busy { State::Working } else { State::Idle };
                 match self.record(event, state)? {
@@ -288,6 +289,7 @@ impl<'a> Hook<'a> {
             }
             Phase::Failed | Phase::Interrupted => {
                 let state = if event.phase == Phase::Failed {
+                    helpers::note_said(&self.home, self.harness, event, self.environment);
                     State::Idle
                 } else {
                     State::Interrupted
@@ -462,6 +464,9 @@ impl<'a> Hook<'a> {
     /// Copies missing worktree files on first sighting, or takes the note saved when the session opened.
     fn on_prompt(&self, recorded: &Recorded, current_title: Option<&str>) -> Result<Step, Error> {
         super::gate::note_prompt(&self.home, &recorded.session);
+        if recorded.has_started {
+            helpers::note_session(&self.home, &recorded.session, self.environment);
+        }
         // Only replace our own call sign. Leave native automatic titles and user titles alone.
         let session = &recorded.session;
         let title = if current_title == Some(session.name.as_str()) {

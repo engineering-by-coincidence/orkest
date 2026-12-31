@@ -1,6 +1,7 @@
 //! What ork tells agents. It is all in one place, because a few words decide what an agent does.
 
 mod mail;
+mod pane;
 
 use ork_delegation::Kind;
 use ork_harness::Harness;
@@ -10,6 +11,10 @@ use ork_worktree::{LeftOut, Report as WorktreeReport};
 pub(crate) use self::mail::{
     MAIL_NEXT_PROMPT, delivery, ended_unread, notice, send_elsewhere, start_mail_wait, unread,
     wait_running,
+};
+pub(crate) use self::pane::{
+    PANE_NOTE, closed, hidden, idle, no_session, other_account, pane_hint, pane_more, pane_notice,
+    pane_task, replaced, replaced_by,
 };
 
 /// What may help an agent that a program of another harness does not answer.

@@ -10,13 +10,13 @@ use crate::worker::{Launcher, Worker};
 /// its user. A tool of an MCP server has a name of its own, so it is not allowed either.
 const OPENCODE_READS: &str = r#"{"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow"},"share":"disabled","autoupdate":false}"#;
 const OPENCODE_SEARCHES: &str = r#"{"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow","webfetch":"allow","websearch":"allow"},"share":"disabled","autoupdate":false}"#;
-const OPENCODE_WORKS: &str = r#"{"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow","edit":"allow","bash":"allow","todowrite":"allow"},"share":"disabled","autoupdate":false}"#;
+pub(crate) const OPENCODE_WORKS: &str = r#"{"permission":{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"grep":"allow","glob":"allow","list":"allow","edit":"allow","bash":"allow","todowrite":"allow"},"share":"disabled","autoupdate":false}"#;
 
 /// What the agent of `agy` may not do. Such rules win over what its user allows, and unlike a refusal
 /// of the mode for plans they do not end the turn.
 const ANTIGRAVITY_READS: &str =
     r#"{"permissions":{"deny":["write_file(*)","command(*)","execute_url(*)","mcp(*)"]}}"#;
-const ANTIGRAVITY_WORKS: &str = r#"{"permissions":{"deny":["mcp(*)"]}}"#;
+pub(crate) const ANTIGRAVITY_WORKS: &str = r#"{"permissions":{"deny":["mcp(*)"]}}"#;
 
 /// What `claude` does not do when its agent can only read. A hook of the user could write.
 const CLAUDE_CODE_READS: &str = r#"{"disableAllHooks":true}"#;
@@ -38,7 +38,7 @@ const CODEX_WORKS: [&str; 3] = [
 /// What `kiro-cli` goes ahead with. The rest needs an approval, and it is refused without a person.
 const KIRO_READS: &str = "--trust-tools=fs_read,grep,glob";
 const KIRO_SEARCHES: &str = "--trust-tools=fs_read,grep,glob,web_search,web_fetch";
-const KIRO_WORKS: &str = "--trust-tools=fs_read,grep,glob,fs_write,shell";
+pub(crate) const KIRO_WORKS: &str = "--trust-tools=fs_read,grep,glob,fs_write,shell";
 
 /// One turn of a worker.
 #[derive(Clone, Copy, Debug)]

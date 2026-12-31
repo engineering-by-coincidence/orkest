@@ -2,8 +2,10 @@
 
 use std::path::Path;
 
+use ork_delegation::{Runs, Said};
 use ork_gate::Gate;
-use ork_harness::{Effort as EventEffort, Harness};
+use ork_harness::{Effort as EventEffort, Harness, Phase, SessionEvent};
+use ork_home::Home;
 use ork_sessions::{Effort, Recorded, Session, Sessions, TurnMarker};
 
 use crate::commands::home;
@@ -59,6 +61,57 @@ pub(super) fn effort(effort: &EventEffort) -> Effort<'_> {
         EventEffort::Default => Effort::Default,
         EventEffort::Named(level) => Effort::Named(level),
     }
+}
+
+/// Notes which session it is that begins to work in a pane for someone, if nobody waited until then. It
+/// is shown with its task until it says itself what it does.
+pub(super) fn note_session(home: &Home, own: &Session, environment: &Environment) {
+    let Some(herdr) = &environment.herdr else {
+        return;
+    };
+    let (harness, id) = (own.harness.as_str(), own.id.as_str());
+    let runs = Runs::new(home.root());
+    let task = runs.meet(&herdr.terminal, (harness, id));
+    let Some(task) = task.and_then(|run| runs.prompt(run)) else {
+        return;
+    };
+    let sessions = Sessions::new(home.root());
+    let known = sessions.get(harness, id, environment::now().as_secs());
+    if known.is_some_and(|session| session.focus.is_none()) {
+        let _ = sessions.set_focus(own, &texts::topic(&task));
+    }
+}
+
+/// Keeps what an agent says at the end of a turn, or why that has failed, if it works in a pane for
+/// someone.
+pub(super) fn note_said(
+    home: &Home,
+    harness: Harness,
+    event: &SessionEvent,
+    environment: &Environment,
+) {
+    let is_failure = event.phase == Phase::Failed;
+    let text = if is_failure {
+        Some(
+            event
+                .failure
+                .as_deref()
+                .unwrap_or("its CLI does not say why"),
+        )
+    } else {
+        event.last_message.as_deref()
+    };
+    let (Some(text), Some(herdr)) = (text, &environment.herdr) else {
+        return;
+    };
+    let said = Said {
+        at: environment::now().as_secs(),
+        text: text.to_owned(),
+        is_failure,
+    };
+    // Nobody reads what this hook complains about, and the one who waits hears that there is no answer.
+    let session = (harness.name(), event.id.as_str());
+    let _ = Runs::new(home.root()).note_said(&herdr.terminal, session, &said);
 }
 
 /// Where a harness marks that a turn of this session runs. Only Kiro does.

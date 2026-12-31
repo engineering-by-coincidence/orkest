@@ -39,7 +39,7 @@ OpenCode and Kiro:
 - **Files for a worktree.** A session or a worker that starts in a linked worktree of Git gets the ignored
   files that it needs from the main one, such as `.env`. [More about it below](#files-for-a-worktree).
 - **Herdr.** In a terminal of Herdr, `ork` labels its terminals with what a session or a worker is
-  doing.
+  doing. `ork run --pane` opens [an agent in a pane of its own](docs/hosts/herdr-panes.md) there.
 
 `--help` after any command lists its options, `--json` prints a report as JSON, `--on <host>` runs a
 command on [another machine](#use-another-machine), and a `-` at the end of a text reads the rest from

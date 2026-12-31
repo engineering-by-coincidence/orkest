@@ -211,7 +211,8 @@ test("server reports turns, model/effort, refusals, sub-agents, compaction and e
     await waitFor(() => readCalls().at(-1).event.hook_event_name === "PermissionRequest");
     ctx.pushEvent({ type: "permission.replied", data: { sessionID: "ses_1", reply: "once" } });
     await waitFor(() => readCalls().at(-1).event.hook_event_name === "PostToolUse");
-    ctx.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses_1" } });
+    const error = { type: "provider.free-limit", message: "Free usage limit reached." };
+    ctx.pushEvent({ type: "session.execution.failed", data: { sessionID: "ses_1", error } });
     ctx.pushEvent({ type: "session.execution.interrupted", data: { sessionID: "ses_1" } });
     ctx.pushEvent({ type: "session.compaction.ended", data: { sessionID: "ses_1" } });
     ctx.pushEvent({ type: "session.execution.succeeded", data: { sessionID: "ses_child" } });
@@ -221,6 +222,8 @@ test("server reports turns, model/effort, refusals, sub-agents, compaction and e
     for (const expected of ["PermissionRequest", "StopFailure", "Interrupt", "SubagentStop"]) {
       assert.ok(names.includes(expected), `missing ${expected} in ${names}`);
     }
+    const failed = readCalls().find((c) => c.event.hook_event_name === "StopFailure").event;
+    assert.equal(failed.error, error.message);
     assert.deepEqual(ctx.synthetics.at(-1), {
       sessionID: "ses_1",
       text: "COMPACT_GUIDE",
