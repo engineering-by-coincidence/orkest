@@ -243,6 +243,7 @@ impl Facts<'_> {
 
     fn points(self, room: usize) -> Vec<Line> {
         let Overview {
+            latest,
             blocker,
             trouble,
             next,
@@ -250,6 +251,11 @@ impl Facts<'_> {
             earlier,
             ..
         } = self.overview;
+        // A message of markers alone stands above as it is.
+        let is_above = |at, text: &str| {
+            let latest = latest.as_ref();
+            latest.is_some_and(|it| it.at == at && it.text.contains(text))
+        };
         let mut lines = Vec::new();
         let mut add = |mark, tone, text: &str, tag: &str| {
             let item = Item {
@@ -276,14 +282,17 @@ impl Facts<'_> {
         if *earlier > 0 {
             add("", Tone::Dim, &format!("{earlier} earlier ones"), "");
         }
-        for Point { mark, text, .. } in points {
+        for Point { at, mark, text } in points {
             match mark {
+                Mark::Reported if is_above(*at, text) => {}
                 Mark::Reported => add("•", Tone::Plain, text, "reported"),
                 Mark::Passed => add("✓", Tone::Good, text, "passed"),
                 Mark::Failed => add("✗", Tone::Bad, text, "failed"),
             }
         }
-        if let Some(Note { text, .. }) = next {
+        if let Some(Note { at, text }) = next
+            && !is_above(*at, text)
+        {
             add("→", Tone::Plain, &format!("Next: {text}"), "reported");
         }
         lines

@@ -304,3 +304,31 @@ fn a_command_that_has_come_further_is_there_once() {
         assert!(!screen.contains(outdated), "{screen}");
     }
 }
+
+#[test]
+fn a_message_of_markers_is_not_told_twice() {
+    let about = Overview {
+        latest: Some(note(3800, "Done: the parser\nNext: the printer")),
+        points: vec![
+            point(3000, Mark::Reported, "the lexer"),
+            point(3800, Mark::Reported, "the parser"),
+        ],
+        next: Some(note(3800, "the printer")),
+        ..quiet()
+    };
+    let expected = r"
+ ◉  Refine night clouds                              1h 04m
+
+ WORKING
+
+ Done: the parser
+ Next: the printer
+ said just now
+
+ •  the lexer                                      reported
+
+
+ [1 Overview]  2 Activity   3 Raw output            q close
+";
+    assert_eq!(overview(&about, &[], (60, 12)), expected);
+}
