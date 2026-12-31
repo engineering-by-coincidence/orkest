@@ -105,7 +105,7 @@ fn percentile(sorted: &[u64], rank: usize) -> Option<u64> {
 struct Data<'a> {
     runs: &'a [Completion],
     hosts: Vec<&'a Completion>,
-    checks: Vec<&'a Completion>,
+    checks: Vec<(u64, u64)>,
     lost: &'a [(u64, usize)],
 }
 
@@ -125,12 +125,10 @@ impl Data<'_> {
     }
 
     fn hosted(&self, job: &Completion) -> bool {
-        let first = self
-            .checks
-            .partition_point(|check| check.finished_ms <= job.start());
+        let first = self.checks.partition_point(|(end, _)| *end <= job.start());
         self.checks
             .get(first)
-            .is_some_and(|check| check.start() < job.finished_ms)
+            .is_some_and(|(_, earliest)| *earliest < job.finished_ms)
     }
 
     fn period(&self, label: &'static str, from: u64, to: u64) -> Period {
@@ -217,10 +215,21 @@ impl Report {
             .iter()
             .filter(|r| !r.joined && r.policy != Policy::Exclusive)
             .collect();
+        // Peers can finish out of order. Keep the earliest start in each suffix.
+        let mut checks: Vec<_> = runs
+            .iter()
+            .filter(|r| r.joined)
+            .map(|r| (r.finished_ms, r.start()))
+            .collect();
+        let mut earliest = u64::MAX;
+        for (_, start) in checks.iter_mut().rev() {
+            earliest = earliest.min(*start);
+            *start = earliest;
+        }
         let data = Data {
             runs: &runs,
             hosts,
-            checks: runs.iter().filter(|r| r.joined).collect(),
+            checks,
             lost,
         };
         let end = today + 1;

@@ -150,6 +150,7 @@ impl Gate {
                     return Ok(measurement.turn(start, check, None, peer));
                 }
                 Admission::Wait(reason, blocker) => {
+                    measurement.waited_behind |= reason == "earlier waiter";
                     let label = wait_label(reason, blocker.as_ref());
                     measurement.reason = Some(queue(reason, blocker, measurement.sample));
                     measurement.park(label);
@@ -220,21 +221,27 @@ impl Gate {
         ) {
             return Err(reason);
         }
-        let mut check = self.open("check").map_err(|_| "check unavailable")?;
-        let peer = if same_harness(primary, request.holder) {
-            check.try_lock_shared().map_err(|_| "check slot busy")?;
-            Some(self.register(request.holder, request.worktree)?)
+        let local = same_harness(primary, request.holder);
+        // A peer's watchdog inherits this descriptor as stderr. Never permit writes.
+        let mut check = if local {
+            File::open(self.directory.join("check"))
         } else {
-            if !try_take(&check).map_err(|_| "check unavailable")? {
-                return Err("check slot busy");
-            }
-            let sample = (request.sample)()?;
-            measurement.sample = Some(sample);
-            if let Some(reason) = sample.admission(request.plan.policy() == Policy::Primary) {
-                return Err(reason);
-            }
-            None
-        };
+            self.open("check")
+        }
+        .map_err(|_| "check unavailable")?;
+        if local {
+            check.try_lock_shared().map_err(|_| "check slot busy")?;
+        } else if !try_take(&check).map_err(|_| "check unavailable")? {
+            return Err("check slot busy");
+        }
+        let sample = (request.sample)()?;
+        measurement.sample = Some(sample);
+        if let Some(reason) = sample.admission(request.plan.policy() == Policy::Primary) {
+            return Err(reason);
+        }
+        let peer = local
+            .then(|| self.register(request.holder, request.worktree, sample))
+            .transpose()?;
         // The primary may have changed while we were deciding. While we hold the check
         // lock, its successor cannot sign in or start, even if the primary exits now.
         let mut lock = self.open("lock").map_err(|_| "unknown holder")?;
@@ -302,6 +309,6 @@ fn companion_turn<'a>(
     worktree: fn(&Path) -> PathBuf,
 ) -> bool {
     !earlier
-        .filter(|t| t.policy == Some(Policy::Focused))
+        .filter(|t| t.policy == Some(Policy::Focused) && !same_harness(active, &t.holder))
         .any(|t| conflict(&active.directory, &t.holder.directory, worktree).is_none())
 }

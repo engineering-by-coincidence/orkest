@@ -137,7 +137,7 @@ impl Gate {
     }
 
     /// Checks both turns without trusting a name left by a dead process.
-    fn holders(&self) -> io::Result<Inside> {
+    fn locks(&self) -> io::Result<Inside> {
         let mut inside = Inside::default();
         for name in ["lock", "check"] {
             let path = self.directory.join(name);
@@ -155,6 +155,11 @@ impl Gate {
                 inside.companion = read(&mut lock);
             }
         }
+        Ok(inside)
+    }
+
+    fn holders(&self) -> io::Result<Inside> {
+        let mut inside = self.locks()?;
         inside.peers = self.peers(false)?;
         if !inside.peers.is_empty() {
             inside.is_taken = true;
@@ -166,12 +171,11 @@ impl Gate {
     }
 
     pub fn holds(&self, pid: u32) -> bool {
-        self.holders().is_ok_and(|inside| {
+        self.locks().is_ok_and(|inside| {
             inside.is_taken
                 && (inside.holder.is_none_or(|h| h.pid == pid)
-                    || inside.peers.iter().any(|h| h.pid == pid)
                     || inside.companion.is_some_and(|h| h.pid == pid))
-        })
+        }) || self.peer_active(pid)
     }
 
     pub fn inside(&self) -> io::Result<Inside> {
@@ -217,16 +221,15 @@ impl Turn {
     fn watch(&mut self, command: &Child) {
         let watch = |lock| {
             // Keep a peer visible until the watchdog has stopped its orphaned command.
-            let marker = self
-                .peer
-                .as_ref()
-                .map(|p| p.marker.try_clone())
-                .transpose()?;
+            let (out, err) = match &self.peer {
+                Some(peer) => (peer.marker.try_clone()?, Stdio::from(lock)),
+                None => (lock, Stdio::null()),
+            };
             Command::new("/bin/sh")
                 .args(["-c", WATCH, &command.id().to_string()])
                 .stdin(Stdio::piped())
-                .stdout(lock)
-                .stderr(marker.map_or_else(Stdio::null, Stdio::from))
+                .stdout(out)
+                .stderr(err)
                 .spawn()
         };
         // If this fails, the command runs all the same.

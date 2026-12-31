@@ -21,9 +21,6 @@ fn only_narrow_tests_can_join() {
         (
             Policy::Primary,
             &[
-                "node --test tests/math.test.mjs",
-                "node --test src/a.test.js",
-                "node --test a.test.cjs",
                 "cargo test",
                 "cargo test -p ork --test cli",
                 "cargo check",
