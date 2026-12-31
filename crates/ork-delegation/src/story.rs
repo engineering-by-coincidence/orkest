@@ -4,7 +4,25 @@
 //! worker started. This module only reads them. It states as confirmed what the run or the gate
 //! established, and keeps that apart from what the worker says about itself.
 
+mod looks;
+mod points;
+mod speech;
+#[cfg(test)]
+mod tests;
+
 use serde::{Deserialize, Serialize};
+
+use self::looks::{is_pause, is_routine};
+use self::points::Points;
+use self::speech::{Speech, cut};
+
+/// How many lines the activity has at most. Beyond that the oldest uses of tools go first, because
+/// the raw log has them as well.
+const MOST_ROWS: usize = 10_000;
+
+/// How many commands can be in the gate for a run, as far as this keeps track. One whose gate was
+/// killed is never over.
+const MOST_JOBS: usize = 50;
 
 /// One thing that happened in a run.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -72,7 +90,7 @@ pub enum Standing {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Overview {
     pub state: State,
-    /// When that state began.
+    /// When that state began. For a run that is over, this is when it was last heard of.
     pub since: u64,
     /// The last thing that the worker said to those who look on.
     pub latest: Option<Note>,
@@ -115,6 +133,7 @@ pub struct Note {
 pub struct Point {
     pub at: u64,
     pub mark: Mark,
+    /// What the worker said, or the command that the gate ran.
     pub text: String,
 }
 
@@ -138,20 +157,51 @@ pub struct Row {
     pub what: What,
 }
 
-/// Takes in the events of a run as they come, and tells what they amount to.
+/// Takes in the events of a run as they come, and tells what they amount to. All that takes time
+/// happens when an event comes in, so an overview costs the same for a long run as for a short one.
 #[derive(Debug, Default)]
 pub struct Story {
     rows: Vec<Row>,
+    points: Points,
+    latest: Option<Note>,
+    /// What the worker said last, if that is what stops it. Once the run is over there is no
+    /// blocker any more, and nothing else would show that it ended like this.
+    last_words: Option<Note>,
+    blocker: Option<Note>,
+    next: Option<Note>,
+    trouble: Option<Note>,
+    /// The commands in the gate that are not over as far as anyone has written down.
+    jobs: Vec<Pending>,
+    /// When the gate last wrote something down.
+    last_step: Option<u64>,
+    last_event: Option<u64>,
+}
+
+/// A command that waits in the gate or runs in it, unless its gate was killed.
+#[derive(Debug)]
+struct Pending {
+    pid: u32,
+    command: String,
+    since: u64,
 }
 
 impl Story {
     pub fn add(&mut self, event: Event) {
-        self.rows.push(Row {
-            from: event.at,
-            to: event.at,
-            count: 1,
-            what: event.what,
-        });
+        let Event { at, what } = event;
+        self.last_event = self.last_event.max(Some(at));
+        match &what {
+            What::Thought(_) => return,
+            What::Said(text) => self.hear(at, text),
+            What::Did(_) | What::Told(_) => {}
+            What::Failed(reason) => {
+                self.trouble = Some(Note {
+                    at,
+                    text: cut(reason),
+                });
+            }
+            What::Job(job) => self.note_step(at, job),
+        }
+        self.show(at, what);
     }
 
     /// The activity, the oldest first, without thoughts.
@@ -161,21 +211,140 @@ impl Story {
 
     /// What there is to say about a run that began at `started`, while the gate says `live`.
     pub fn overview(&self, standing: &Standing, started: u64, live: &[Live]) -> Overview {
-        let _ = live;
+        let end = match standing {
+            Standing::GoesOn => None,
+            Standing::Answered => Some(State::Answered),
+            Standing::Failed(reason) => Some(State::Failed(reason.clone())),
+            Standing::Stopped => Some(State::Stopped),
+        };
+        let is_over = end.is_some();
+        let (state, since) = match end {
+            Some(end) => (end, self.last_event.unwrap_or(started)),
+            None => self
+                .in_the_gate(live)
+                .unwrap_or((State::Working, self.last_step.unwrap_or(started))),
+        };
+        let last_words = self.last_words.as_ref().filter(|_| is_over);
+        let (points, earlier) = self.points.shown();
         Overview {
-            state: match standing {
-                Standing::GoesOn => State::Working,
-                Standing::Answered => State::Answered,
-                Standing::Failed(reason) => State::Failed(reason.clone()),
-                Standing::Stopped => State::Stopped,
-            },
-            since: started,
-            latest: None,
-            blocker: None,
-            next: None,
-            trouble: None,
-            points: Vec::new(),
-            earlier: 0,
+            state,
+            since,
+            latest: last_words.or(self.latest.as_ref()).cloned(),
+            blocker: self.blocker.clone().filter(|_| !is_over),
+            next: self.next.clone().filter(|_| !is_over),
+            trouble: self.trouble.clone(),
+            points,
+            earlier,
         }
     }
+
+    /// The command of this run that the gate says is there now, the one that waits before others.
+    /// What was written down about a command proves nothing by itself, because a gate that is
+    /// killed leaves it like that.
+    fn in_the_gate(&self, live: &[Live]) -> Option<(State, u64)> {
+        let there = |job: &Pending| live.iter().find(|it| it.pid == job.pid);
+        let waiting = self.jobs.iter().find_map(|job| {
+            let state = State::Queued {
+                command: job.command.clone(),
+                reason: there(job)?.waits_for.clone()?,
+            };
+            Some((state, job.since))
+        });
+        waiting.or_else(|| {
+            let job = self.jobs.iter().find(|job| there(job).is_some())?;
+            let command = job.command.clone();
+            Some((State::Checking { command }, job.since))
+        })
+    }
+
+    fn hear(&mut self, at: u64, text: &str) {
+        let speech = Speech::read(text);
+        self.trouble = None;
+        if speech.done.as_ref().is_some_and(|done| !done.is_empty()) {
+            self.blocker = None;
+        }
+        self.last_words = None;
+        if let Some(blocked) = &speech.blocked {
+            self.blocker = note(at, blocked);
+            self.last_words = self.blocker.as_ref().map(|blocker| {
+                let text = speech.text.as_deref().unwrap_or_default();
+                let text = format!("{text} Blocked: {}", blocker.text);
+                let text = text.trim_start().to_owned();
+                Note { at, text }
+            });
+        }
+        if let Some(next) = &speech.next {
+            self.next = note(at, next);
+        }
+        self.points.hear(at, &speech);
+        if let Some(text) = speech.text {
+            self.latest = Some(Note { at, text });
+        }
+    }
+
+    fn note_step(&mut self, at: u64, job: &Job) {
+        self.last_step = Some(at);
+        self.jobs.retain(|it| it.pid != job.pid);
+        match job.step {
+            Step::Queued | Step::Started => {
+                if self.jobs.len() >= MOST_JOBS {
+                    self.jobs.remove(0);
+                }
+                self.jobs.push(Pending {
+                    pid: job.pid,
+                    command: job.command.clone(),
+                    since: at,
+                });
+            }
+            Step::Passed => {
+                self.points.passed(at, &job.command);
+                self.blocker = None;
+                self.last_words = None;
+            }
+            Step::Failed => self.points.failed(at, &job.command),
+            Step::Deferred => {}
+        }
+    }
+
+    fn show(&mut self, at: u64, what: What) {
+        if let What::Did(call) = &what
+            && let Some(row) = self.rows.last_mut()
+            && let What::Did(before) = &row.what
+            && (call == before || is_routine(call) && is_routine(before))
+        {
+            row.count += 1;
+            row.to = row.to.max(at);
+            // What was looked at says more than the pause before the next look.
+            if !is_pause(call) {
+                row.what = what;
+            }
+            return;
+        }
+        if self.rows.len() >= MOST_ROWS {
+            self.make_room();
+        }
+        self.rows.push(Row {
+            from: at,
+            to: at,
+            count: 1,
+            what,
+        });
+    }
+
+    /// Drops a quarter of the activity, so that this is seldom necessary.
+    fn make_room(&mut self) {
+        let mut excess = MOST_ROWS / 4;
+        self.rows.retain(|row| {
+            let goes = excess > 0 && matches!(row.what, What::Did(_));
+            excess -= usize::from(goes);
+            !goes
+        });
+        self.rows.drain(..excess.min(self.rows.len()));
+    }
+}
+
+/// Nothing when the worker says that there is nothing.
+fn note(at: u64, texts: &[String]) -> Option<Note> {
+    let text = cut(&texts.join("; "));
+    (!text.is_empty()).then_some(Note { at, text })
 }

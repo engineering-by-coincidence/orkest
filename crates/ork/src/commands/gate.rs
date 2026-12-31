@@ -1,14 +1,18 @@
 //! ork gate: schedule a build, test or check.
 
 mod handoff;
+mod witness;
 
 use std::ffi::OsString;
+use std::fmt;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitCode, ExitStatus};
 use std::time::{Duration, Instant};
 
+use ork_delegation::Step;
 use ork_gate::{Gate, Holder, Kind, Log, Plan, Policy, Turn};
 
+use self::witness::Witness;
 use crate::cli::GateOptions;
 use crate::commands::home;
 use crate::environment::{Environment, GATE_HELD};
@@ -30,7 +34,8 @@ pub(crate) fn run(
     format: output::Format,
     environment: &Environment,
 ) -> Result<ExitCode, Error> {
-    let gate = Gate::new(home(environment)?.root());
+    let home = home(environment)?;
+    let gate = Gate::new(home.root());
     if options.stats {
         let stats = gate
             .stats(crate::environment::now().as_secs())
@@ -59,14 +64,19 @@ pub(crate) fn run(
         if !matches!(plan, Plan::Normal(_)) {
             return Ok(deferred("request the benchmark on the outermost command"));
         }
-        return execute(command, holder, None, None);
+        return execute(command, holder, None, None).map(exit_code);
     }
+    let witness = Witness::new(&home, &words, environment);
+    let defer = |reason: &dyn fmt::Display| {
+        witness.saw(Step::Deferred);
+        Ok(deferred(reason))
+    };
     if let Err(error) = plan.check(&gate) {
-        return Ok(deferred(error));
+        return defer(&error);
     }
     let _priority = if plan == Plan::Urgent {
         let Ok(priority) = gate.urgent() else {
-            return Ok(deferred("cannot reserve the next turn for this benchmark"));
+            return defer(&"cannot reserve the next turn for this benchmark");
         };
         Some(priority)
     } else {
@@ -75,13 +85,20 @@ pub(crate) fn run(
     if !matches!(plan, Plan::Normal(_)) {
         output::note("gate: waiting up to 30s for exclusive access and 3 quiet seconds");
     }
-    let turn = match enter(&gate, &words, plan, options.exclusive, environment) {
+    let queued = || witness.saw(Step::Queued);
+    let turn = match enter(
+        &gate,
+        &words,
+        (plan, options.exclusive),
+        environment,
+        queued,
+    ) {
         Ok(turn) => Some(turn),
         Err(error)
             if error.kind() == std::io::ErrorKind::WouldBlock
                 || !matches!(plan, Plan::Normal(_)) =>
         {
-            return Ok(deferred(error));
+            return defer(&error);
         }
         Err(error) => {
             output::note(&format!("gate: running without a turn: {error}"));
@@ -90,16 +107,34 @@ pub(crate) fn run(
     };
     let log = turn.as_ref().and_then(|_| gate.log().ok());
     if let Err(error) = plan.check(&gate) {
-        return Ok(deferred(error));
+        return defer(&error);
     }
-    let code = execute(command, std::process::id(), turn, log.as_ref())?;
+    run_inside(command, turn, log.as_ref(), &witness)
+}
+
+/// Runs a command whose turn has come.
+fn run_inside(
+    command: &[OsString],
+    turn: Option<Turn>,
+    log: Option<&Log>,
+    witness: &Witness,
+) -> Result<ExitCode, Error> {
+    witness.saw(Step::Started);
+    let status = execute(command, std::process::id(), turn, log);
+    let has_passed = status.as_ref().is_ok_and(ExitStatus::success);
+    witness.saw(if has_passed {
+        Step::Passed
+    } else {
+        Step::Failed
+    });
+    let status = status?;
     if let Some(log) = log {
         output::note(&format!(
             "gate: the full output is in {}",
             log.path.display()
         ));
     }
-    Ok(code)
+    Ok(exit_code(status))
 }
 
 fn plan(options: &GateOptions, words: &[String], environment: &Environment) -> Plan {
@@ -122,7 +157,7 @@ fn plan(options: &GateOptions, words: &[String], environment: &Environment) -> P
     }
 }
 
-pub(super) fn deferred(reason: impl std::fmt::Display) -> ExitCode {
+pub(super) fn deferred(reason: impl fmt::Display) -> ExitCode {
     output::note(&format!(
         "gate: deferred: {reason}. Command did not run. Retry later."
     ));
@@ -141,9 +176,9 @@ fn holder(gate: &Gate, environment: &Environment) -> Option<u32> {
 fn enter(
     gate: &Gate,
     words: &[String],
-    plan: Plan,
-    explicit: bool,
+    (plan, explicit): (Plan, bool),
     environment: &Environment,
+    queued: impl FnOnce(),
 ) -> std::io::Result<Turn> {
     let holder = Holder {
         harness: match environment.callers.as_slice() {
@@ -166,7 +201,10 @@ fn enter(
         plan,
         ork_sessions::worktree,
         ork_gate::Sample::take,
-        |inside| output::note(&waiting(inside)),
+        |inside| {
+            output::note(&waiting(inside));
+            queued();
+        },
     );
     if turn.is_ok() && started.elapsed() >= NOTABLE_WAIT {
         output::note(&format!("gate: in after {}s", started.elapsed().as_secs()));
@@ -186,11 +224,10 @@ fn execute(
     holder: u32,
     turn: Option<Turn>,
     log: Option<&Log>,
-) -> Result<ExitCode, Error> {
+) -> Result<ExitStatus, Error> {
     let holder = holder.to_string();
-    let status = ork_gate::run(command, (GATE_HELD, &holder), turn, log, output::streams())
-        .map_err(|error| Error::Run(line(command), error))?;
-    Ok(exit_code(status))
+    ork_gate::run(command, (GATE_HELD, &holder), turn, log, output::streams())
+        .map_err(|error| Error::Run(line(command), error))
 }
 
 /// The command's own code, or what a shell reports for one that a signal ended.

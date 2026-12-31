@@ -217,6 +217,13 @@ fn list_files(names: &[String]) -> String {
     }
 }
 
+/// What fills the overview of a run while it goes on. A message without a call ends the turn of most
+/// agents, so this says that the work goes on.
+const PROGRESS: &str = "\
+    While you work, say in passing and in a sentence or two when you reach a milestone, change \
+    direction or are blocked. Begin a line with `Done:`, `Blocked:` or `Next:` where that fits, leave \
+    out routine checks, and go on without waiting for an answer.";
+
 /// A new thread starts with the same short subject that Herdr shows. Some harnesses
 /// use the start of the first message as the title in their history.
 pub(crate) fn order(
@@ -227,18 +234,18 @@ pub(crate) fn order(
     new_thread: bool,
 ) -> String {
     let rules = match kind {
-        Kind::Consult => "\
-            Another agent asks you the question below. Your last message goes back to it as the answer, \
-            so put everything into that one. You can read the files here, but you cannot change \
-            anything. What is refused stays refused: do not look for a way around it. Say where you \
-            found what you claim, and what you could not check."
-            .to_owned(),
+        Kind::Consult => format!(
+            "Another agent asks you the question below. {PROGRESS} Your last message goes back to it as \
+             the answer, so put everything into that one. You can read the files here, but you cannot \
+             change anything. What is refused stays refused: do not look for a way around it. Say where \
+             you found what you claim, and what you could not check."
+        ),
         Kind::Run => format!(
             "Another agent gives you the task below. Nobody can answer a question while you work, so \
              decide what is open yourself. Change files in this directory only. Do not commit, push or \
              switch branches unless the task says so. If something is refused, do what the refusal says or \
              leave it, and do not look for a way around it. Other agents share this machine, so put \
-             `{program} gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: \
+             `{program} gate --` in front of a full test run or a build. {PROGRESS} Your last message goes back to the other agent as your report: \
              what you changed, what you checked and how that went, what you decided, and what is still \
              open."
         ),

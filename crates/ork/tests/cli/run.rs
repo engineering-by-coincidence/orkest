@@ -1,6 +1,8 @@
 //! ork run, and what others can do about a worker while it works.
 
 mod allowance;
+mod events;
+mod jobs;
 mod steer;
 mod worktree;
 

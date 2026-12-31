@@ -76,6 +76,7 @@ pub(crate) fn run(
         &prepared.launcher,
         &prepared.prompt,
         texts::AFTER_REFUSAL,
+        texts::addition,
         request.limit,
     );
     let report = Report {
@@ -230,7 +231,7 @@ pub(crate) fn steer(
     }
     let command = origin.command(&environment.program);
     let steered = runs
-        .steer(id, &texts::addition(&text))
+        .steer(id, &text)
         .map_err(|error| failure(error, &runs, &command))?;
     let note = match steered {
         Steered::Arrived => format!("run {id} was interrupted, and goes on with that"),

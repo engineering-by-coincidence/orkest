@@ -43,6 +43,8 @@ pub(crate) struct Environment {
     pub(crate) shared_resource: Option<&'static str>,
     /// True for an agent that ork has started, and for its hooks.
     pub(crate) is_worker: bool,
+    /// The run of that agent. One that ork only asks for its quota has none.
+    pub(crate) run: Option<u32>,
     /// The name this binary was started by, for messages that tell someone to run it.
     pub(crate) program: String,
     /// The name of this machine, without its domain and in lower case.
@@ -158,6 +160,7 @@ impl Environment {
             .find(|name| std::env::var_os(name).is_some()),
             gate_held: text(GATE_HELD).and_then(|process| process.parse().ok()),
             is_worker: std::env::var_os(RUN).is_some(),
+            run: text(RUN).and_then(|run| run.parse().ok()),
             parent,
         }
     }

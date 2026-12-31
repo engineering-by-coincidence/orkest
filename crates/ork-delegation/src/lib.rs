@@ -5,6 +5,7 @@
 //! was stopped from outside.
 
 mod credits;
+mod events;
 mod look;
 mod policy;
 mod story;
@@ -111,6 +112,7 @@ pub struct Run {
     directory: PathBuf,
     begun: Instant,
     log: File,
+    events: File,
     credits_watch: Option<credits::CreditsWatch>,
     rename_failed: bool,
     lock: File,
@@ -245,6 +247,7 @@ impl Runs {
                 failure: None,
             },
             log: File::create(directory.join(LOG))?,
+            events: events::create(&directory)?,
             directory,
             begun: Instant::now(),
             credits_watch: None,
