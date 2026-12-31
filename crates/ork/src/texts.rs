@@ -71,7 +71,8 @@ const CHECKOUT: &str = "Check `git status` and peers. Agree on overlaps. For par
 const ISOLATE: &str =
     "`--exclusive` for shared services, `--benchmark` for timings. If deferred (75), retry later.";
 
-const TOPIC: &str = "Use a short safe topic for focus, titles and delegation openers. Keep user titles. Omit Ork names.";
+const TOPIC: &str = "Use a short safe topic for focus, titles and delegation openers. Keep user titles. Omit Ork names. \
+    For `hc run --bg`, add a task label like `--label 'ork.focus=Verify cache'`.";
 
 /// What an agent reads that has the tools of the MCP server, before it calls one.
 pub(crate) fn instructions(access: Access<'_>) -> String {

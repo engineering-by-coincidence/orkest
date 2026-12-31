@@ -25,6 +25,14 @@ the command palette. Search across spaces by task, agent name, tab, space or mac
 Enter focuses the matching pane or previews a helper. Clear the search to create a tab or space.
 Ctrl+D closes a single-pane tab.
 
+In Amp, expand **Background tasks** under an agent to see its live jobs. Select a job to
+preview it. The time is its age, including any time spent waiting. Hover for the original
+name or search by either name in **Go to**. A request for input opens the group automatically.
+
+Give a background job a short, public-safe description when launching it, for example
+`hc run --bg --name checks --label 'ork.focus=Watch pull request checks' -- gh pr checks --watch`.
+Without a description, Orkest uses a recognized command, script name or the short name.
+
 To bind Cmd+P on macOS, merge `"cmd-p": "mod.open:ork-picker"` into the `"layout:ork-amp"` or
 `"layout:ork"` section of `keys.json`. For a custom layout, use its name after `layout:`.
 Remove this binding if you uninstall the plugin.

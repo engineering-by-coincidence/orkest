@@ -156,7 +156,9 @@ fn resources(directory: &Path, root: &Path) -> Option<Vec<PathBuf>> {
         return None;
     }
     for path in directory.ancestors().take_while(|p| p.starts_with(root)) {
-        for name in ["target", ".venv", "node_modules", "dist", ".pytest_cache"] {
+        for name in [
+            "target", ".venv", "node_modules", "dist", ".pytest_cache", "public", ".wrangler",
+        ] {
             let resource = path.join(name);
             match fs::symlink_metadata(&resource) {
                 Ok(_) => paths.push(resource.canonicalize().ok()?),
@@ -166,4 +168,135 @@ fn resources(directory: &Path, root: &Path) -> Option<Vec<PathBuf>> {
         }
     }
     Some(paths)
+}
+
+impl Policy {
+    /// Resolve package aliases in the checkout where the command will actually run.
+    pub fn in_directory(words: &[String], directory: Option<&Path>) -> Self {
+        let [tool, args @ ..] = words else {
+            return Self::Exclusive;
+        };
+        if !matches!(tool.as_str(), "pnpm" | "npm") {
+            return Self::for_command(words);
+        }
+        if let [exec, tail @ ..] = args
+            && tool == "pnpm"
+            && exec == "exec"
+            && tail
+                .first()
+                .is_some_and(|bin| matches!(bin.as_str(), "vitest" | "tsc"))
+        {
+            return Self::for_command(tail);
+        }
+        let name = match args {
+            [run, name] if run == "run" => name,
+            [name] if tool == "pnpm" || name == "test" => name,
+            _ => return Self::Exclusive,
+        };
+        if !matches!(
+            name.as_str(),
+            "lint" | "typecheck" | "build" | "check" | "test"
+        ) {
+            return Self::Exclusive;
+        }
+        directory
+            .and_then(|dir| package_policy(dir, name))
+            .unwrap_or(Self::Exclusive)
+    }
+}
+
+fn package_policy(dir: &Path, name: &str) -> Option<Policy> {
+    let path = dir.join("package.json");
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+        return None;
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let scripts = manifest.get("scripts")?.as_object()?;
+    let mut budget = 32;
+    let policy = script_policy(scripts, name, &mut budget)?;
+    match (name, policy) {
+        ("lint" | "typecheck", Policy::Focused) => Some(Policy::Focused),
+        ("build" | "check" | "test", _) => Some(Policy::Primary),
+        _ => None,
+    }
+}
+
+type Scripts = serde_json::Map<String, serde_json::Value>;
+
+/// Only static, non-fixing commands can occupy the companion slot. An alias
+/// inherits the heaviest step, including lifecycle scripts. Bound cycles and fan-out.
+fn script_policy(scripts: &Scripts, name: &str, budget: &mut u8) -> Option<Policy> {
+    *budget = budget.checked_sub(1)?;
+    let mut policy = Policy::Focused;
+    let body = scripts.get(name)?.as_str()?;
+    for script in [
+        scripts.get(&format!("pre{name}")),
+        scripts.get(&format!("post{name}")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if steps(scripts, script.as_str()?, budget)? == Policy::Primary {
+            policy = Policy::Primary;
+        }
+    }
+    let main = steps(scripts, body, budget)?;
+    Some(if main == Policy::Primary {
+        main
+    } else {
+        policy
+    })
+}
+
+fn steps(scripts: &Scripts, body: &str, budget: &mut u8) -> Option<Policy> {
+    let mut policy = Policy::Focused;
+    for step in body.split("&&") {
+        let words: Vec<_> = step.split_ascii_whitespace().collect();
+        let next = match words.as_slice() {
+            ["tsc", "--noEmit"]
+            | ["biome", "check", "."]
+            | ["oxlint"]
+            | ["oxlint", "--deny-warnings"]
+            | ["eslint", "."] => Policy::Focused,
+            ["tsc", "-p" | "--project", config]
+                if local(config)
+                    && Path::new(config)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                    && config
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b)) =>
+            {
+                Policy::Focused
+            }
+            ["pnpm" | "npm", "run", name]
+                if name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b":-_".contains(&b)) =>
+            {
+                script_policy(scripts, name, budget)?
+            }
+            ["pnpm" | "npm", "test"] => script_policy(scripts, "test", budget)?,
+            // Conventional build entry points can host a check, never join one.
+            ["node", script] if build_entry(script) => Policy::Primary,
+            ["vite", "build"]
+            | ["vitest", "run"]
+            | ["vitest", "run", "--project", "unit"]
+            | ["wrangler", "deploy", "--dry-run"] => Policy::Primary,
+            _ => return None,
+        };
+        if next == Policy::Primary {
+            policy = next;
+        }
+    }
+    Some(policy)
+}
+
+fn build_entry(script: &str) -> bool {
+    let Some((file, extension)) = script.rsplit_once('.') else {
+        return false;
+    };
+    matches!(extension, "ts" | "js" | "mjs")
+        && matches!(file, "scripts/build" | "scripts/check-assets")
 }

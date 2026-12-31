@@ -5,7 +5,7 @@ ground-up rewrite as a single Rust binary. It does seven jobs, for Claude Code, 
 OpenCode and Kiro:
 
 - **The gate.** `ork gate -- <command>` runs one heavy command at a time in queue order. On Linux
-  and macOS one [focused test](docs/scope.md#sharing-the-gate) can join when CPU and memory permit.
+  and macOS one [focused check](docs/scope.md#sharing-the-gate) can join when CPU and memory permit.
   Use [`--benchmark` for timings, `--exclusive` for shared services and `--pause` before reboot](docs/quiet.md).
   [`ork gate --stats`](docs/gate-stats.md) compares wait times, overlap and failures across weeks.
   A hook refuses a heavy command that an agent starts outside the gate, including a whole run of

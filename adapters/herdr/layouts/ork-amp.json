@@ -136,9 +136,9 @@
     },
     "helpers": {
       "kind": "choice",
-      "label": "Helpers",
-      "description": "How an agent's helpers start in the agents list. Your own folds are kept.",
-      "default": "show",
+      "label": "Helpers and background tasks",
+      "description": "Choose how the list starts under each agent. Herdr remembers your choice for each session.",
+      "default": "folded",
       "choices": [
         { "value": "show", "label": "Show" },
         { "value": "folded", "label": "Folded" }

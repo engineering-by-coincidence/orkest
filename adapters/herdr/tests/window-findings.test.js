@@ -1,12 +1,7 @@
 // Regression tests for the five faults observed in the running Herdr application.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 
 import { deliverAgentMessage } from "../shared/controller.js";
 import { subAgentsOf } from "../shared/subagents.js";
@@ -17,65 +12,21 @@ import {
   resetHerdrStubs,
   setChecking,
 } from "./helpers/herdr-stubs.js";
+import { withInstalledMods } from "./helpers/installed-mods.js";
 
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
-const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
-
-function walkTree(node, matchFn) {
-  if (!node || typeof node !== "object") return null;
-  const items = Array.isArray(node) ? node : (!matchFn(node) && node.childrenList) || null;
-  if (!items) return matchFn(node) ? node : null;
-  for (const child of items) {
-    const hit = walkTree(child, matchFn);
-    if (hit) return hit;
-  }
-  return null;
-}
-
-const findElementById = (node, id) => walkTree(node, (n) => n.elementId === id);
-const findNodeWithChildText = (node, text) => walkTree(node, (n) => (n.childrenList || []).includes(text));
-const findParentOfId = (node, id) =>
-  walkTree(node, (n) => (n.childrenList || []).some((c) => c && typeof c === "object" && c.elementId === id));
-
-function collectAttrValues(node, attrName, out = []) {
-  if (!node || typeof node !== "object") return out;
-  if (Array.isArray(node)) {
-    for (const item of node) collectAttrValues(item, attrName, out);
-    return out;
-  }
-  if (node.attrs && attrName in node.attrs) out.push(node.attrs[attrName]);
-  for (const child of node.childrenList || []) collectAttrValues(child, attrName, out);
-  return out;
-}
+import { collectAttrValues, findElementById, findNodeWithChildText, findParentOfId } from "./helpers/element-tree.js";
 
 describe("running Herdr window findings", () => {
-  let tempRoot;
-  let herdrHome;
   let fakeOrk;
   let OrkMod;
   let OrkAmpMod;
   let Toggle;
 
-  before(async () => {
-    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-window-findings-"));
-    herdrHome = path.join(tempRoot, "herdr-home");
-    fakeOrk = path.join(tempRoot, "bin", "ork");
-    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
-    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeOrk, 0o755);
-    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
-      env: { ...process.env, HERDR_APP_HOME: herdrHome },
-    });
-    const loadMod = async (modName) =>
-      (await import(pathToFileURL(path.join(herdrHome, `mods/${modName}/main.js`)).href)).default;
+  withInstalledMods(async ({ loadMod, fakeOrk: executable }) => {
+    fakeOrk = executable;
     OrkMod = await loadMod("ork");
     OrkAmpMod = await loadMod("ork-amp");
     ({ Toggle } = await import("gpui-base"));
-  });
-
-  after(() => {
-    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
   });
 
   it("filters Claude Code background shells from records while keeping real sub-agents and other apps", () => {

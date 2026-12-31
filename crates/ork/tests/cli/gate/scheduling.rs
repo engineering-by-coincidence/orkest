@@ -307,3 +307,132 @@ fn an_oversized_log_does_not_evict_the_entire_history() {
     assert!(small.exists());
     assert!(!oversized.exists());
 }
+
+#[test]
+fn verified_package_checks_can_share_while_a_build_waits_for_the_main_slot() {
+    let sandbox = Sandbox::new();
+    let (main, second) = sandbox.repository();
+    fs::write(
+        second.join("package.json"),
+        r#"{"scripts":{
+        "lint":"pnpm run lint:biome && pnpm run lint:ox",
+        "lint:biome":"biome check .","lint:ox":"oxlint --deny-warnings",
+        "typecheck":"tsc -p tsconfig.client.json && tsc -p tsconfig.server.json"
+    }}"#,
+    )
+    .unwrap();
+    let first = run(&sandbox, &main, false);
+    let earlier = sandbox
+        .prepare(&["gate", "--", "cargo", "build"])
+        .in_dir(&main)
+        .start();
+    wait_until("build in line", || status(&sandbox)["queue"].is_array());
+    let gate = Gate::new(&sandbox.ork_home());
+    for verb in ["lint", "typecheck"] {
+        let policy =
+            Policy::in_directory(&["pnpm".into(), "run".into(), verb.into()], Some(&second));
+        assert_eq!(policy, Policy::Focused);
+        let turn = gate
+            .enter(
+                &check(second.clone()),
+                policy,
+                ork_sessions::worktree,
+                || Ok(SPARE),
+                |_| panic!("a waiting build should not reserve an idle companion slot"),
+            )
+            .unwrap();
+        let both = status(&sandbox);
+        assert_eq!(both["companion"]["pid"], 22);
+        assert_eq!(both["queue"][0]["holder"]["pid"], earlier.id());
+        drop(turn);
+    }
+    release(first, &main);
+    assert_eq!(earlier.finish().code, Some(0));
+}
+
+#[test]
+fn package_aliases_do_not_disguise_unsafe_work() {
+    let sandbox = Sandbox::new();
+    let (main, _) = sandbox.repository();
+    let policy = |cmd: &str| {
+        Policy::in_directory(
+            &cmd.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+            Some(&main),
+        )
+    };
+    for scripts in [
+        r#"{"lint":"pnpm run lint"}"#,
+        r#"{"lint":"oxlint","prelint":"vitest run"}"#,
+        r#"{"lint":"biome check .","postlint":"node write.js"}"#,
+        r#"{"lint":"oxlint --fix"}"#,
+        r#"{"lint":"tsc -p ../shared.json"}"#,
+        r#"{"lint":"tsc -p x;evil.json"}"#,
+        r#"{"lint":"node bench.js"}"#,
+    ] {
+        fs::write(
+            main.join("package.json"),
+            format!(r#"{{"scripts":{scripts}}}"#),
+        )
+        .unwrap();
+        assert_eq!(policy("pnpm run lint"), Policy::Exclusive);
+    }
+    fs::write(
+        main.join("package.json"),
+        r#"{"scripts":{"lint":"oxlint","build":"vite build"}}"#,
+    )
+    .unwrap();
+    assert_eq!(policy("npm run lint"), Policy::Focused);
+    assert_eq!(policy("pnpm run lint --fix"), Policy::Exclusive);
+    assert_eq!(policy("pnpm run build"), Policy::Primary);
+    assert_eq!(
+        policy("pnpm exec vitest run --project unit a.test.ts"),
+        Policy::Focused
+    );
+    assert_eq!(
+        policy("pnpm exec vitest run browser.test.ts"),
+        Policy::Exclusive
+    );
+}
+
+#[test]
+fn package_suites_can_host_checks_but_respect_exclusive_and_resource_flags() {
+    let sandbox = Sandbox::new();
+    let (main, _) = sandbox.repository();
+    sandbox.script("bin/pnpm", "exit 0");
+    fs::write(
+        main.join("package.json"),
+        r#"{"scripts":{
+        "check":"pnpm run check:static && pnpm test && wrangler deploy --dry-run",
+        "check:static":"pnpm run build && pnpm run lint && pnpm run check:assets",
+        "check:assets":"node scripts/check-assets.ts",
+        "build":"node scripts/build.ts","lint":"biome check .",
+        "pretest":"node scripts/build.ts","test":"vitest run"
+    }}"#,
+    )
+    .unwrap();
+    for (args, expected) in [
+        (vec!["gate", "--", "pnpm", "run", "check"], "primary"),
+        (vec!["gate", "--", "pnpm", "run", "lint"], "focused"),
+        (
+            vec!["gate", "--exclusive", "--", "pnpm", "run", "check"],
+            "exclusive",
+        ),
+        (
+            vec!["gate", "--exclusive", "--", "pnpm", "run", "lint"],
+            "exclusive",
+        ),
+    ] {
+        let output = sandbox.prepare(&args).in_dir(&main).run();
+        assert_eq!(output.code, Some(0), "{}", output.stderr);
+        assert_eq!(status(&sandbox)["recent"]["last"]["policy"], expected);
+    }
+    let run = sandbox
+        .prepare(&["gate", "--", "pnpm", "run", "lint"])
+        .in_dir(&main)
+        .env("DATABASE_URL", "local")
+        .run();
+    assert_eq!(run.code, Some(0));
+    assert_eq!(status(&sandbox)["recent"]["last"]["policy"], "exclusive");
+}

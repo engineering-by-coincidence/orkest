@@ -16,6 +16,7 @@ pub struct Waiting {
     pub holder: Holder,
     pub since: u64,
     order: u64,
+    pub(crate) policy: Option<Policy>,
     pub reason: String,
 }
 
@@ -27,7 +28,12 @@ pub(crate) struct Ticket {
 }
 
 impl Ticket {
-    pub(crate) fn new(gate: &Gate, holder: &Holder, reason: &str) -> io::Result<Self> {
+    pub(crate) fn new(
+        gate: &Gate,
+        holder: &Holder,
+        policy: Policy,
+        reason: &str,
+    ) -> io::Result<Self> {
         let directory = gate.directory.join("waiting");
         create_private(&directory)?;
         // Serialize publication and pruning so another writer never sees a new file unlocked.
@@ -48,6 +54,7 @@ impl Ticket {
             holder: holder.clone(),
             since: now(),
             order,
+            policy: Some(policy),
             reason: reason.to_owned(),
         };
         sign(&mut file, &waiting)?;

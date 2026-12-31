@@ -20,7 +20,7 @@ describe("a closed mod copy", () => {
     assert.deepEqual(await Promise.race([other, sleep(1000, "no answer")]), { sessions: [] });
   });
 
-  it("does not block resuming a conversation for good", (t) => {
+  it("prevents a duplicate across mod copies until a cancelled launch expires", async (t) => {
     const program = { key: "zsh", name: "zsh", shell: true, agent: false };
     const pane = { pane: "p1", terminal: "t1", cwd: "/work/app", program };
     const labels = {
@@ -28,13 +28,15 @@ describe("a closed mod copy", () => {
       "ork.harness": "codex",
       "ork.name": "deimos-b2",
     };
-    const shell = { address: "t1", state: "live", cwd: "/work/app", labels };
-    resetHerdrStubs({ panes: [pane], terminals: [shell], hc: cancelled });
+    const shell = { address: "t1", pid: 7, state: "live", cwd: "/work/app", labels };
+    resetHerdrStubs({ panes: [pane], terminals: [shell], exec: cancelled });
+    const other = await import("../shared/resume.js?second");
     const target = resumeTarget(pane, [shell]);
     const shown = () => collectElementTexts(resumeButton(target, {})).join(" ");
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     void resumeInPane(target, createMockCx());
     assert.match(shown(), /Resuming/u);
+    assert.match(collectElementTexts(other.resumeButton(target, {})).join(" "), /Resuming/u);
     t.mock.timers.tick(30_000);
     assert.match(shown(), /Resume deimos/u);
   });

@@ -24,7 +24,7 @@ pub(super) fn stale(environment: &Environment, program: &Path) -> Option<Vec<Ser
     let files = probe(
         environment,
         "lsof",
-        &["-nP", "-a", "-d", "txt", "-c", "/^ork$/", "-R", "-FpRin"],
+        &["-nP", "-a", "-d", "txt", "-c", "/^ork$/", "-R", "-FpRfin"],
     )?;
     let mut candidates = processes(files.strip_prefix('p')?.split("\np"));
     candidates.retain(|_, files| replaced(files, paths, inode));
@@ -86,7 +86,10 @@ fn replaced(files: &str, paths: [&str; 2], current: u64) -> bool {
     let mut images = files.split("\nftxt\n").skip(1).filter_map(|file| {
         let file = file.trim_end_matches('\n');
         let (inode, name) = file.rsplit_once('\n').unwrap_or(("", file));
-        paths.contains(&name.strip_prefix('n')?).then_some(inode)
+        // Linux marks a still-mapped executable this way after an atomic install.
+        let name = name.strip_prefix('n')?;
+        let path = name.strip_suffix(" (deleted)").unwrap_or(name);
+        paths.contains(&path).then_some(inode)
     });
     let Some(inode) = images.next().and_then(|field| field.strip_prefix('i')) else {
         return false;

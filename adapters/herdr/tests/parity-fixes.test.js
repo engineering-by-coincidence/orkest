@@ -1,12 +1,9 @@
 // Regression tests for GPUI tree and action parity fixes across Plain and Winamp Herdr mods.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 
 import { AMP_AGENTS_SORT_KEY } from "../shared/amp-palette.js";
 import { deliverAgentMessage } from "../shared/controller.js";
@@ -19,41 +16,11 @@ import {
   resetHerdrStubs,
   setChecking,
 } from "./helpers/herdr-stubs.js";
+import { withInstalledMods } from "./helpers/installed-mods.js";
 
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ADAPTER_DIR = path.resolve(TEST_DIR, "..");
-const INSTALL_SH = path.join(ADAPTER_DIR, "install.sh");
-
-function findElementById(node, targetId) {
-  if (!node || typeof node !== "object") return null;
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      const hit = findElementById(item, targetId);
-      if (hit) return hit;
-    }
-    return null;
-  }
-  if (node.elementId === targetId) return node;
-  for (const child of node.childrenList || []) {
-    const hit = findElementById(child, targetId);
-    if (hit) return hit;
-  }
-  return null;
-}
-
-function collectAttrValues(node, attrName, out = []) {
-  if (!node || typeof node !== "object") return out;
-  if (Array.isArray(node)) {
-    for (const item of node) collectAttrValues(item, attrName, out);
-    return out;
-  }
-  if (node.attrs && attrName in node.attrs) out.push(node.attrs[attrName]);
-  for (const child of node.childrenList || []) collectAttrValues(child, attrName, out);
-  return out;
-}
+import { collectAttrValues, findElementById } from "./helpers/element-tree.js";
 
 describe("GPUI parity regression fixes", () => {
-  let tempRoot;
   let herdrHome;
   let OrkMod;
   let OrkTabs;
@@ -62,30 +29,14 @@ describe("GPUI parity regression fixes", () => {
   let OrkAmpTabs;
   let OrkAmpSide;
 
-  before(async () => {
-    tempRoot = mkdtempSync(path.join(tmpdir(), "ork-herdr-parity-fixes-"));
-    herdrHome = path.join(tempRoot, "herdr-home");
-    const fakeOrk = path.join(tempRoot, "bin", "ork");
-    execFileSync("mkdir", ["-p", path.dirname(fakeOrk)]);
-    writeFileSync(fakeOrk, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeOrk, 0o755);
-
-    execFileSync("sh", [INSTALL_SH, "--ork", fakeOrk], {
-      env: { ...process.env, HERDR_APP_HOME: herdrHome },
-    });
-
-    const loadMod = async (modName) =>
-      (await import(pathToFileURL(path.join(herdrHome, `mods/${modName}/main.js`)).href)).default;
+  withInstalledMods(async ({ loadMod, herdrHome: home }) => {
+    herdrHome = home;
     OrkMod = await loadMod("ork");
     OrkTabs = await loadMod("ork-tabs");
     OrkAmpMod = await loadMod("ork-amp");
     OrkAmpPane = await loadMod("ork-amp-pane");
     OrkAmpTabs = await loadMod("ork-amp-tabs");
     OrkAmpSide = await loadMod("ork-amp-side");
-  });
-
-  after(() => {
-    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
   });
 
   it("counts down the five-hour reset in the folded bar and open monitor without repeating it", (t) => {

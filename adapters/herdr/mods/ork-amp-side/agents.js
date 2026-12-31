@@ -16,6 +16,7 @@ import {
   terminals,
 } from "herdr";
 import { visibleAgents as agents } from "./shared/navigation.js";
+import { resolvePaneStatus } from "./shared/pane-model.js";
 import { refreshBackground } from "./shared/resume.js";
 
 import {
@@ -24,6 +25,7 @@ import {
   mark,
   renderAgentRow,
   renderAgentSubRow,
+  taskDisclosure,
   sections,
   urgency,
 } from "./agent-rows.js";
@@ -219,9 +221,8 @@ export class AgentList {
       const members = families.get(parent) ?? [];
       return members.flatMap((k, i) => {
         const last = i === members.length - 1;
-        const status =
-          listed.get(k.address) ??
-          (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
+        const state = listed.get(k.address) ?? resolvePaneStatus(k.status, k.labels?.["ork.state"]);
+        const status = state === "done" && !listed.has(k.address) ? "idle" : state;
         return [
           { terminal: k, status, lines: [...lead, last ? "└" : "├"] },
           ...tree(k.address, [...lead, last ? "" : "│"]),
@@ -418,21 +419,11 @@ export class AgentList {
               cx.notify();
             };
             return [
-              renderAgentRow(
-                this,
-                t,
-                a,
-                kids,
-                now,
-                byPriority,
-                folded,
-                forced,
-                labelsByAddress.get(a.address),
-                onToggleHelpers,
-              ),
+              renderAgentRow(this, t, a, now, byPriority, labelsByAddress.get(a.address)),
+              ...(kids.length ? [taskDisclosure(t, a.address, kids, folded, forced, onToggleHelpers)] : []),
               ...(folded
                 ? []
-                : kids.map((k) => renderAgentSubRow(t, a.address, k, shown, listed, byPriority))),
+                : kids.map((k) => renderAgentSubRow(t, a.address, k, shown, listed, byPriority, now))),
             ];
           })
         : [];

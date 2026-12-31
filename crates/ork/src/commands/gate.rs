@@ -115,7 +115,10 @@ fn plan(options: &GateOptions, words: &[String], environment: &Environment) -> P
     } else if options.exclusive || environment.shared_resource.is_some() {
         Plan::Normal(Policy::Exclusive)
     } else {
-        Plan::Normal(Policy::for_command(words))
+        Plan::Normal(Policy::in_directory(
+            words,
+            environment.directory.as_deref(),
+        ))
     }
 }
 

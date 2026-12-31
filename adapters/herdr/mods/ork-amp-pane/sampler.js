@@ -1,24 +1,8 @@
 // Terminal-output spectrum sampler and WindowShade / Expanded layout height controls for `ork-amp-pane`.
 
 import { findNode } from "./shared/sidebar.js";
-import {
-  agents,
-  checking,
-  focused,
-  layout,
-  props,
-  run,
-  setShared,
-  settings,
-  shared,
-  terminalRows,
-} from "herdr";
-
-import {
-  AMP_EXPAND_AT_KEY,
-  AMP_SHADE_AT_KEY,
-  AMP_STREAMING_KEY,
-} from "./shared/amp-palette.js";
+import { agents, checking, focused, layout, props, run, setShared, settings, shared, terminalRows } from "herdr";
+import { AMP_EXPAND_AT_KEY, AMP_SHADE_AT_KEY, AMP_STREAMING_KEY } from "./shared/amp-palette.js";
 import {
   EQ_BANDS,
   EQ_MAX_H,
@@ -54,7 +38,7 @@ function rowDiffScore(prev, next) {
 }
 
 export function setLayoutPaneHeight(height) {
-  run("layout.resize", { id: "pane-details", px: height });
+  if (findNode(layout(), "pane-details")) run("layout.resize", { id: "pane-details", px: height });
 }
 
 export function getLayoutPaneHeight() {

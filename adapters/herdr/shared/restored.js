@@ -1,12 +1,13 @@
 // Share the result, never the process list. Each match belongs to one shell and session.
 import { panes, setShared, shared, terminals } from "herdr";
-import { canonicalHarness } from "./identity.js";
+import { canonicalHarness, harnessLaunchSpec, HARNESS_ICONS } from "./identity.js";
 import { resolvePaneStatus } from "./pane-model.js";
 
 const KEY = "ork.restoredShells";
-const codex = { key: "codex", name: "Codex", agent: true, shell: false, icon: "icons/codex.svg" };
-const claude = { key: "claude", name: "Claude Code", agent: true, shell: false, icon: "icons/claude.svg" };
-export const resumed = (pane, app) => ({ ...pane, app, resumed: true, program: app === "claude-code" ? claude : codex });
+export function resumed(pane, app) {
+  const { argv: [key], label } = harnessLaunchSpec(app);
+  return { ...pane, app, resumed: true, program: { key, name: label, agent: true, shell: false, ...HARNESS_ICONS[key] } };
+}
 
 export function publishShell(target, live) {
   const records = { ...shared(KEY) };

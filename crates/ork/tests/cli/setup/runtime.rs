@@ -13,7 +13,7 @@ fn probes(machine: &Machine, current: u64) {
     let lib = "ftxt\ni123\nn/usr/lib/dyld";
     let files = format!(
         r#"echo scanned >> "$HOME/scans"
-[ "$*" = '-nP -a -d txt -c /^ork$/ -R -FpRin' ] || exit 1
+[ "$*" = '-nP -a -d txt -c /^ork$/ -R -FpRfin' ] || exit 1
 /bin/cat <<'FILES'
 p10
 R2
@@ -52,10 +52,16 @@ p22
 {old}
 ftxt
 n{program}
+p23
+{old} (deleted)
+p24
+{now} (deleted)
+p25
+{old} (deleted).bak
 FILES"#
     );
     let args = format!(
-        r#"[ "$*" = '-ww -p 10,13,14,15,16,19,20 -o pid=,args=' ] || exit 1
+        r#"[ "$*" = '-ww -p 10,13,14,15,16,19,20,23 -o pid=,args=' ] || exit 1
 /bin/cat <<'ARGS'
    16 {program} mcp claude-code
    15 {program} mcp codex secret
@@ -66,6 +72,7 @@ FILES"#
    19 /other/ork mcp codex
    20 {program} mcp antigravity
    20 {program} mcp codex
+   23 {program} mcp codex
 ARGS"#
     );
     machine.sandbox.script("bin/lsof", &files);
@@ -84,7 +91,11 @@ fn only_a_check_reports_servers_running_the_replaced_program() {
     let report: Value = serde_json::from_str(&run.stdout).unwrap();
     assert_eq!(
         report["stale_servers"],
-        json!([{"pid":10, "harness":"codex"}, {"pid":16, "harness":"claude-code"}])
+        json!([
+            {"pid":10, "harness":"codex"},
+            {"pid":16, "harness":"claude-code"},
+            {"pid":23, "harness":"codex"}
+        ])
     );
     let text = machine.setup(&["--check"]);
     assert_eq!(text.code, Some(0));

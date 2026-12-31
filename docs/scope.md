@@ -20,7 +20,7 @@ store or a harness.
    and the sender is told which of the two happened. It also hears when a recipient ends without
    having read its message.
 3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
-   at a time across the machine. One focused test in an independent checkout can join when CPU
+   at a time across the machine. One small check in an independent checkout can join when CPU
    and memory permit. `--exclusive` reserves the gate for one command. Benchmarks also wait for
    a quiet host. An urgent benchmark asks agents to yield and takes the next free turn.
    A reboot pause holds new work and keeps a private handoff under `gate/` with session
@@ -156,15 +156,14 @@ against the real CLI:
 
 ## Sharing the gate
 
-The oldest live ticket gets the next turn, including the chance to share. Only an urgent
-benchmark takes priority. A read-only caller can wait but cannot reserve a place.
-A filtered Cargo test, a pytest case or up to five Vitest files may join in a separate checkout.
-`ork gate -- cargo test -p ork --test cli -- gate::` can join a Cargo build in another repository.
-The gate checks both checkout roots and resolves shared directories such as `target`, `.venv` and
-`node_modules`. Wrappers, unknown scripts, recognized timing and browser checks, and explicit
-environment overrides such as `CARGO_TARGET_DIR` stay exclusive. For dependencies the gate cannot
-see, such as a shared database, fixed port or custom build directory, use
-`ork gate --exclusive -- <command>` on the outermost command.
+The oldest live ticket gets the next main turn. Only an urgent benchmark takes priority.
+While a shareable job runs, the oldest compatible focused check can use the second slot even
+if a build is ahead of it. A read-only caller can wait but cannot reserve a place.
+Filtered Cargo tests, pytest cases, up to five Vitest files and recognized npm or pnpm lint
+and typecheck scripts can join. The gate follows local script aliases and lifecycle steps.
+Builds and broad checks can host one check. Unknown commands, recognized sensitive tests,
+explicit overrides such as `CARGO_TARGET_DIR` and shared directories stay exclusive.
+Use `ork gate --exclusive -- <command>` for shared services, fixed ports or timing-sensitive scripts.
 
 Sharing needs four processors, at least half the CPU idle and 4 GiB available. Linux samples
 150 ms and checks cgroup limits. macOS samples one second and needs normal memory pressure.
