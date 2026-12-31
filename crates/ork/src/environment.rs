@@ -33,7 +33,7 @@ pub(crate) struct Environment {
     /// Where Kiro has a marker for each running turn. Its hooks are told.
     pub(crate) kiro_turns: Option<PathBuf>,
     openrouter_key: Option<String>,
-    path: OsString,
+    pub(crate) path: OsString,
     pub(crate) temporary: PathBuf,
     /// This binary.
     pub(crate) executable: Option<PathBuf>,

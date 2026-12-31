@@ -1,0 +1,266 @@
+//! How a CLI is opened with a task for a person who looks on and can type to it.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::json;
+
+use crate::Harness;
+use crate::turn::{KIRO_WORKS, OPENCODE_WORKS};
+use crate::worker::{Launcher, Worker};
+
+/// It takes variables away and then becomes the program, which so keeps the process that was started.
+const ENV: &str = "/usr/bin/env";
+
+/// What a session begins with.
+#[derive(Clone, Copy, Debug)]
+pub struct Opening<'a> {
+    pub model: &'a str,
+    pub effort: Option<&'a str>,
+    pub text: &'a str,
+}
+
+/// What a terminal has to run for it. Another process starts that, so its variables are not ours.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Opened {
+    pub argv: Vec<String>,
+    pub variables: BTreeMap<String, String>,
+}
+
+impl Launcher {
+    /// The command for a session that works in the automatic mode of its CLI, as a turn without a
+    /// person does. What that mode does not allow is a question to its user, and no option here answers
+    /// one: not whether to trust a folder either.
+    pub fn open(&self, opening: &Opening<'_>) -> Opened {
+        let mut variables = self.own_variables();
+        let mut argv = vec![ENV.to_owned()];
+        for name in self.unwanted() {
+            if !variables.contains_key(&name) {
+                argv.extend(["-u".to_owned(), name]);
+            }
+        }
+        argv.push(self.program.to_string_lossy().into_owned());
+        argv.extend(arguments(self.worker, opening));
+        if self.worker == Worker::OpenCode {
+            let config = opencode_config(opening);
+            variables.insert("OPENCODE_CONFIG_CONTENT".to_owned(), config);
+        }
+        Opened { argv, variables }
+    }
+
+    /// What leads to the home with its login, if that is not the usual one.
+    fn own_variables(&self) -> BTreeMap<String, String> {
+        let home = self.home.as_deref();
+        let place = match self.worker {
+            Worker::OpenCode => home.and_then(Path::parent),
+            _ => home,
+        };
+        let place = place.map(|it| it.to_string_lossy().into_owned());
+        let variable = self.place_variable().map(str::to_owned);
+        variable.zip(place).into_iter().collect()
+    }
+
+    fn place_variable(&self) -> Option<&'static str> {
+        match self.worker {
+            Worker::OpenCode => Some("XDG_DATA_HOME"),
+            worker => worker.home_variable(),
+        }
+    }
+
+    /// The variables that whoever starts the terminal could have, and that would lead to another
+    /// session or another account.
+    fn unwanted(&self) -> Vec<String> {
+        let without = self.without.iter().map(|it| it.to_string_lossy());
+        let mut names: Vec<_> = without.map(std::borrow::Cow::into_owned).collect();
+        let of_a_session = Harness::ALL.into_iter().map(Harness::session_variable);
+        let of_an_account = self.worker.account_variables().iter().copied();
+        let others = of_a_session
+            .chain(of_an_account)
+            .chain(self.place_variable());
+        names.extend(others.map(str::to_owned));
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+}
+
+fn arguments(worker: Worker, opening: &Opening<'_>) -> Vec<String> {
+    let Opening {
+        model,
+        effort,
+        text,
+    } = *opening;
+    let with_effort = |option: &str| {
+        let effort = effort.map(|effort| [option.to_owned(), effort.to_owned()]);
+        effort.into_iter().flatten()
+    };
+    let words = |words: &[&str]| words.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+    match worker {
+        // With any settings it reports its status to Herdr, even if its own ones turn titles off.
+        Worker::ClaudeCode => {
+            let mut all = words(&["--settings", "{}", "--model", model]);
+            all.extend(with_effort("--effort"));
+            all.extend(words(&["--permission-mode", "auto", "--", text]));
+            all
+        }
+        // Sessions of the shared server have the variables of whoever started that.
+        Worker::Codex => {
+            let mut all = words(&["--no-daemon", "--model", model]);
+            if let Some(effort) = effort {
+                let effort = format!("model_reasoning_effort=\"{effort}\"");
+                all.extend(["-c".to_owned(), effort]);
+            }
+            all.extend(words(&["--approve-for-me", "--", text]));
+            all
+        }
+        Worker::Antigravity => {
+            let mut all = words(&["--model", model]);
+            all.extend(with_effort("--effort"));
+            all.extend(words(&["--mode", "auto", "--prompt-interactive", text]));
+            all
+        }
+        // Only its command `run` has options for the agent and the model.
+        Worker::OpenCode => words(&["--standalone", "--auto", "--prompt", text]),
+        Worker::Kiro => {
+            let mut all = words(&["chat", "--model", model]);
+            all.extend(with_effort("--effort"));
+            all.extend(words(&["--agent", "vibe", KIRO_WORKS, text]));
+            all
+        }
+    }
+}
+
+/// What its agent may do is the same as without a person.
+fn opencode_config(opening: &Opening<'_>) -> String {
+    let effort = opening.effort.map(|effort| format!("#{effort}"));
+    let model = opening.model.to_owned() + &effort.unwrap_or_default();
+    OPENCODE_WORKS.replacen('{', &format!("{{\"model\":{},", json!(model)), 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use serde_json::Value;
+
+    use super::{Opened, Opening};
+    use crate::worker::{Launcher, Worker};
+
+    fn open(worker: Worker, home: Option<&str>, effort: Option<&str>) -> Opened {
+        let launcher = Launcher {
+            worker,
+            program: format!("/bin/{}", worker.program()).into(),
+            without: vec!["CLAUDE_PID".into(), "ORK_RUN".into()],
+            home: home.map(PathBuf::from),
+        };
+        launcher.open(&Opening {
+            model: "m-1",
+            effort,
+            text: "-Fix it.",
+        })
+    }
+
+    /// The words after the part that takes variables away.
+    fn words(opened: &Opened, worker: Worker) -> String {
+        let program = format!("/bin/{}", worker.program());
+        let start = opened.argv.iter().position(|it| *it == program).unwrap();
+        opened.argv[start + 1..].join(" ")
+    }
+
+    #[test]
+    fn each_harness_begins_with_the_task_in_its_automatic_mode() {
+        let trusted = "--trust-tools=fs_read,grep,glob,fs_write,shell";
+        for (worker, expected) in [
+            (
+                Worker::ClaudeCode,
+                "--settings {} --model m-1 --effort high --permission-mode auto -- -Fix it.",
+            ),
+            (
+                Worker::Codex,
+                "--no-daemon --model m-1 -c model_reasoning_effort=\"high\" --approve-for-me -- \
+                 -Fix it.",
+            ),
+            (
+                Worker::Antigravity,
+                "--model m-1 --effort high --mode auto --prompt-interactive -Fix it.",
+            ),
+            (Worker::OpenCode, "--standalone --auto --prompt -Fix it."),
+            (
+                Worker::Kiro,
+                &format!("chat --model m-1 --effort high --agent vibe {trusted} -Fix it."),
+            ),
+        ] {
+            let opened = open(worker, None, Some("high"));
+            assert_eq!(words(&opened, worker), expected);
+            assert_eq!(opened.argv.last().unwrap(), "-Fix it.");
+            let without = words(&open(worker, None, None), worker);
+            assert!(!without.contains("effort"), "{without}");
+        }
+    }
+
+    #[test]
+    fn no_harness_is_told_to_skip_its_questions() {
+        for worker in Worker::ALL {
+            let opened = open(worker, None, Some("high"));
+            let all = format!("{opened:?}").to_lowercase();
+            for word in [
+                "dangerously", "bypass", "yolo", "skip", "trust-workspace", "trust-all",
+            ] {
+                assert!(!all.contains(word), "{word}: {all}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_terminal_takes_no_session_and_no_account_from_whoever_starts_it() {
+        for (worker, home, own, unwanted) in [
+            (
+                Worker::ClaudeCode,
+                "/h/.claude-2",
+                ("CLAUDE_CONFIG_DIR", "/h/.claude-2"),
+                "ANTHROPIC_API_KEY",
+            ),
+            (
+                Worker::Codex,
+                "/h/.codex-2",
+                ("CODEX_HOME", "/h/.codex-2"),
+                "CODEX_API_KEY",
+            ),
+            (
+                Worker::OpenCode,
+                "/h/data/opencode",
+                ("XDG_DATA_HOME", "/h/data"),
+                "OPENCODE_SESSION_ID",
+            ),
+        ] {
+            let taken_away = |opened: &Opened, name: &str| {
+                let mut pairs = opened.argv.windows(2);
+                pairs.any(|pair| pair[0] == "-u" && pair[1] == name)
+            };
+            let other = open(worker, Some(home), None);
+            assert_eq!(other.argv[0], "/usr/bin/env");
+            assert_eq!(other.variables[own.0], own.1);
+            assert!(!taken_away(&other, own.0), "{:?}", other.argv);
+            let usual = open(worker, None, None);
+            assert!(!usual.variables.contains_key(own.0));
+            for name in [own.0, unwanted, "CLAUDE_PID", "ORK_RUN", "CODEX_SESSION_ID"] {
+                assert!(taken_away(&usual, name), "{name}: {:?}", usual.argv);
+            }
+        }
+    }
+
+    #[test]
+    fn opencode_gets_its_model_and_its_rules_in_its_configuration() {
+        let opened = open(Worker::OpenCode, None, Some("high"));
+        assert_eq!(
+            opened.variables.keys().collect::<Vec<_>>(),
+            ["OPENCODE_CONFIG_CONTENT"]
+        );
+        let config: BTreeMap<String, Value> =
+            serde_json::from_str(&opened.variables["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        assert_eq!(config["model"], "m-1#high");
+        assert_eq!(config["permission"]["*"], "deny");
+        assert_eq!(config["permission"]["edit"], "allow");
+    }
+}

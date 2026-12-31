@@ -1,6 +1,7 @@
 //! What ork tells agents. It is all in one place, because a few words decide what an agent does.
 
 mod mail;
+mod pane;
 
 use ork_delegation::Kind;
 use ork_harness::Harness;
@@ -11,6 +12,7 @@ pub(crate) use self::mail::{
     MAIL_NEXT_PROMPT, delivery, ended_unread, notice, send_elsewhere, start_mail_wait, unread,
     wait_running,
 };
+pub(crate) use self::pane::{pane_notice, pane_task};
 
 /// What may help an agent that a program of another harness does not answer.
 pub(crate) const OUTSIDE: &str = "If that is not so outside of a sandbox, run this command there.";

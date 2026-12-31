@@ -108,6 +108,10 @@ pub(crate) fn run(
     let Some(host) = cli.on.as_deref() else {
         return Ok(None);
     };
+    if matches!(cli.command, Command::Run { pane: true, .. }) {
+        let reason = "--pane works only on this machine, beside the one that asks";
+        return Err(Error::Remote(reason.to_owned()));
+    }
     let policy = policy(host, environment)?;
     let order = order(cli, host, &policy, environment)?;
     let ssh = ssh(environment)?;
@@ -203,6 +207,7 @@ fn order<'a>(
         Command::Run {
             action: None,
             request: Some(request),
+            ..
         } => order.delegate("run", request, host, policy, environment)?,
         Command::Run {
             action: Some(action),

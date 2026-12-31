@@ -28,6 +28,9 @@ pub(crate) struct Terminal {
     pub labels: BTreeMap<String, String>,
     #[serde(default)]
     pub status: Option<Status>,
+    /// The terminal that it was started from.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -48,6 +51,8 @@ pub(crate) struct Child<'a> {
     pub cwd: &'a Path,
     pub env: BTreeMap<String, String>,
     pub labels: BTreeMap<String, String>,
+    /// Whether it goes on when the program of its parent has ended.
+    pub outlive_parent: bool,
 }
 
 pub(crate) trait Exchange {
@@ -61,11 +66,16 @@ pub(crate) struct Core<Transport> {
 impl Core<Socket> {
     pub(crate) fn connect(socket: &Path, deadline: Option<Instant>) -> Self {
         let cap = Instant::now() + PATIENCE;
+        Self::until(socket, deadline.map_or(cap, |it| it.min(cap)))
+    }
+
+    /// For someone who needs the answer, and can wait for it.
+    pub(crate) fn until(socket: &Path, deadline: Instant) -> Self {
         Self {
             transport: Socket {
                 path: socket.to_path_buf(),
                 stream: None,
-                deadline: deadline.map_or(cap, |it| it.min(cap)),
+                deadline,
                 next_id: 0,
             },
         }
@@ -102,20 +112,20 @@ impl<Transport: Exchange> Core<Transport> {
         Ok(())
     }
 
-    pub(crate) fn run(&mut self, parent: &str, child: &Child<'_>) -> io::Result<()> {
-        let _: Value = self.call(
+    pub(crate) fn run(&mut self, parent: &str, child: &Child<'_>) -> io::Result<Terminal> {
+        self.call(
             "terminal.run",
             json!({
                 "parent": parent,
                 "rm": true,
                 "no_notify": true,
+                "outlive_parent": child.outlive_parent,
                 "cwd": child.cwd,
                 "env": child.env,
                 "argv": child.argv,
                 "labels": child.labels,
             }),
-        )?;
-        Ok(())
+        )
     }
 
     fn call<Answer: DeserializeOwned>(

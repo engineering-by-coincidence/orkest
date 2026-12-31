@@ -7,8 +7,10 @@
 mod credits;
 mod events;
 mod look;
+mod pane;
 mod policy;
 mod story;
+mod turn_watch;
 mod work;
 
 use std::error::Error;
@@ -23,10 +25,12 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::credits::verify_codex_log;
 pub use crate::look::{Seen, Steered, Watch};
+pub use crate::pane::Said;
 pub use crate::policy::{Policy, Refusal, is_host};
 pub use crate::story::{
     Event, Job, Live, Mark, Note, Overview, Point, Row, Standing, State, Step, Story, What,
 };
+pub use crate::turn_watch::{Change, Doing, Ending, Notice, Sight, TurnWatch};
 
 /// Set for a worker, and for everything it starts. It holds the number of the run.
 pub const VARIABLE: &str = "ORK_RUN";
@@ -90,6 +94,9 @@ pub struct Order {
     /// Whether a consultation may look things up on the web.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub web: bool,
+    /// Whether the agent works in a pane that its user sees, in a session that goes on after this.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub pane: bool,
 }
 
 /// What is known about a run.
@@ -104,6 +111,9 @@ pub struct Record {
     pub seconds: Option<u64>,
     /// Why there is no answer, once it has ended without one.
     pub failure: Option<String>,
+    /// The terminal of an agent that works in a pane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 /// A run that is going on. When this is gone, everyone else sees that it is not.
@@ -245,6 +255,7 @@ impl Runs {
                 started: now,
                 seconds: None,
                 failure: None,
+                terminal: None,
             },
             log: File::create(directory.join(LOG))?,
             events: events::create(&directory)?,

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+mod pane;
+
 use crate::rpc::{Core, Exchange, Status, Terminal};
 use crate::{Context, SessionLabels, WorkerTerminal, clear_many_on, clear_on, spawn_on, sync_on};
 
@@ -27,6 +29,7 @@ impl FakeCore {
                 app: Some(app.to_owned()),
                 state: "working".to_owned(),
             }),
+            parent: None,
         });
     }
 
@@ -80,6 +83,7 @@ impl Exchange for &mut FakeCore {
                     state: "live".to_owned(),
                     labels,
                     status: None,
+                    parent: params["parent"].as_str().map(str::to_owned),
                 };
                 let reply = terminal_json(&created);
                 self.terminals.push(created);
@@ -108,6 +112,7 @@ fn terminal_json(terminal: &Terminal) -> Value {
         "pid": terminal.pid,
         "state": terminal.state,
         "labels": terminal.labels,
+        "parent": terminal.parent,
         "status": terminal.status.as_ref().map(|status| json!({
             "app": status.app,
             "state": status.state,
@@ -433,6 +438,7 @@ fn worker_terminal_nests_under_calling_session_or_env_terminal() {
     assert_eq!(params["parent"], "t2");
     assert_eq!(params["rm"], true);
     assert_eq!(params["no_notify"], true);
+    assert_eq!(params["outlive_parent"], false);
     assert_eq!(params["argv"], json!(["/bin/ork", "run", "follow", "7"]));
     assert_eq!(
         params["labels"],

@@ -106,6 +106,10 @@ pub(crate) enum Command {
     /// nobody can be asked is not done.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Run {
+        /// Let it work in a pane of Herdr beside this one, where its user sees it and can type to it.
+        /// This ends with its first turn or after the time limit, and its session stays open.
+        #[arg(long, conflicts_with = "after")]
+        pane: bool,
         #[command(subcommand)]
         action: Option<RunAction>,
         #[command(flatten)]
@@ -200,7 +204,8 @@ pub(crate) enum RunAction {
         #[arg(long)]
         view: bool,
     },
-    /// Interrupt a worker to tell it something. It remembers everything, and goes on.
+    /// Interrupt a worker to tell it something. It remembers everything, and goes on. One in a
+    /// pane is not interrupted, and reads it as mail.
     Steer {
         /// The number of the run.
         id: u32,

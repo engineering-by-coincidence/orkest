@@ -2,8 +2,10 @@
 
 use std::path::Path;
 
+use ork_delegation::{Runs, Said};
 use ork_gate::Gate;
-use ork_harness::{Effort as EventEffort, Harness};
+use ork_harness::{Effort as EventEffort, Harness, SessionEvent};
+use ork_home::Home;
 use ork_sessions::{Effort, Recorded, Session, Sessions, TurnMarker};
 
 use crate::commands::home;
@@ -59,6 +61,25 @@ pub(super) fn effort(effort: &EventEffort) -> Effort<'_> {
         EventEffort::Default => Effort::Default,
         EventEffort::Named(level) => Effort::Named(level),
     }
+}
+
+/// Keeps what an agent says at the end of a turn, if it works in a pane for someone.
+pub(super) fn note_said(
+    home: &Home,
+    harness: Harness,
+    event: &SessionEvent,
+    environment: &Environment,
+) {
+    let (Some(text), Some(herdr)) = (&event.last_message, &environment.herdr) else {
+        return;
+    };
+    let said = Said {
+        at: environment::now().as_secs(),
+        text: text.clone(),
+    };
+    // Nobody reads what this hook complains about, and the one who waits hears that there is no answer.
+    let session = (harness.name(), event.id.as_str());
+    let _ = Runs::new(home.root()).note_said(&herdr.terminal, session, &said);
 }
 
 /// Where a harness marks that a turn of this session runs. Only Kiro does.

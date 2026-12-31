@@ -228,7 +228,7 @@ Usage: ork run [OPTIONS] <TEXT>...
 
 Commands:
   follow  Show what a worker does, until it has ended
-  steer   Interrupt a worker to tell it something. It remembers everything, and goes on
+  steer   Interrupt a worker to tell it something. It remembers everything, and goes on. One in a pane is not interrupted, and reads it as mail
   help    Print this message or the help of the given subcommand(s)
 
 Arguments:
@@ -238,6 +238,9 @@ Arguments:
 Options:
       --json
           Print the report as JSON, if the command has one
+
+      --pane
+          Let it work in a pane of Herdr beside this one, where its user sees it and can type to it. This ends with its first turn or after the time limit, and its session stays open
 
       --on <HOST>
           Do it on another machine, over SSH. The user names the hosts that can be reached
@@ -284,7 +287,7 @@ Options:
   -V, --version    Print version
 
 $ ork run steer --help
-Interrupt a worker to tell it something. It remembers everything, and goes on
+Interrupt a worker to tell it something. It remembers everything, and goes on. One in a pane is not interrupted, and reads it as mail
 
 Usage: ork run steer [OPTIONS] <ID> <TEXT>...
 

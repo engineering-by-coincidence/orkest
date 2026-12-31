@@ -99,3 +99,28 @@ fn codex_memory_consolidation_turns_are_not_sessions() {
         Ok(Event::Session(_))
     ));
 }
+
+#[test]
+fn the_end_of_a_turn_brings_the_last_words_of_the_agent_of_the_session() {
+    let last = |harness: Harness, name: &str, agent: Option<&str>| {
+        let event = json!({
+            "hook_event_name": name,
+            "session_id": "s-1",
+            "agent_id": agent,
+            "cwd": "/",
+            "last_assistant_message": "Done.\n\nAll of it.",
+        });
+        match harness.event(event.to_string().as_bytes(), EventContext::default()) {
+            Ok(Event::Session(event)) => event.last_message,
+            _ => panic!("expected a session event"),
+        }
+    };
+    for harness in [Harness::ClaudeCode, Harness::Codex] {
+        let words = Some("Done.\n\nAll of it.".to_owned());
+        assert_eq!(last(harness, "Stop", None), words);
+        assert_eq!(last(harness, "Stop", Some("sub-1")), None);
+        assert_eq!(last(harness, "UserPromptSubmit", None), None);
+    }
+    // Nobody has seen what this one says there.
+    assert_eq!(last(Harness::OpenCode, "Stop", None), None);
+}

@@ -3,6 +3,7 @@
 //! This crate knows the JSON-RPC socket of Herdr's core and the labels that ork puts on its
 //! terminals, and nothing of harnesses, sessions or quota.
 
+mod pane;
 mod rpc;
 
 use std::collections::BTreeMap;
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{fs, io};
 
+pub use crate::pane::{Pane, PaneError, Seat, Shown, look, open_pane, seat};
 use crate::rpc::{Child, Core, Exchange, Terminal};
 
 /// Set by Herdr for every process that starts in one of its terminals.
@@ -248,6 +250,7 @@ fn spawn_on<Transport: Exchange>(
         cwd: worker.directory,
         env: worker.env.clone(),
         labels: worker_labels(worker),
+        outlive_parent: false,
     };
     let _ = core.run(&parent, &child);
 }

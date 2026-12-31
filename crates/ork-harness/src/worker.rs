@@ -55,6 +55,12 @@ impl Worker {
         }
     }
 
+    /// Whether the end of a turn tells ork what the agent said last. The agents of the others have to
+    /// pass that on themselves.
+    pub fn tells_answers(self) -> bool {
+        matches!(self, Self::ClaudeCode | Self::Codex)
+    }
+
     /// The home that holds its login, inside that of the user. Kiro has only one login, elsewhere, so there
     /// this stands for it.
     pub fn usual_home(self) -> &'static str {

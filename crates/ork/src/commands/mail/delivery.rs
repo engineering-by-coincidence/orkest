@@ -152,6 +152,22 @@ impl Postman<'_> {
     }
 }
 
+/// Sends something for someone who has no mailbox here, or who does not do it themselves.
+pub(crate) fn pass_on(
+    home: &Home,
+    letter: Letter<'_>,
+    recipient: Session,
+    environment: &Environment,
+) -> Result<Report, Error> {
+    Postman {
+        home,
+        sessions: &Sessions::new(home.root()),
+        mail: &Mail::new(home.root()),
+        environment,
+    }
+    .deliver(vec![recipient], letter)
+}
+
 /// The mail that a session reads now, from a hook that says this many bytes besides.
 pub(crate) fn take_letters(
     home: &Home,

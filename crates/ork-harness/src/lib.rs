@@ -12,6 +12,7 @@ mod installation;
 mod json;
 mod kiro;
 mod models;
+mod open;
 mod opencode;
 mod process;
 mod servers;
@@ -33,6 +34,7 @@ pub use crate::installation::{
     Installation, Obstacle, Outcome, Part, Places, Programs, SetupError, State, Task,
 };
 pub use crate::models::Model;
+pub use crate::open::{Opened, Opening};
 pub use crate::process::CallError;
 pub use crate::stream::{News, Stream};
 pub use crate::turn::Turn;

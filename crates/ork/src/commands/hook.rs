@@ -268,6 +268,7 @@ impl<'a> Hook<'a> {
                 None => Ok(nothing),
             },
             Phase::Stop { sub_agents } => {
+                helpers::note_said(&self.home, self.harness, event, self.environment);
                 let busy = sub_agents.as_ref().is_some_and(|it| !it.is_empty());
                 let state = if busy { State::Working } else { State::Idle };
                 match self.record(event, state)? {

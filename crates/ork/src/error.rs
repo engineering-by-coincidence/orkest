@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ork_delegation::{Refusal, RunError};
 use ork_harness::Worker;
@@ -46,6 +46,8 @@ pub(crate) enum Error {
     AllowanceUsedUp(String),
     /// Something about another machine, or from there.
     Remote(String),
+    /// Why there is no agent in a pane, or none any more.
+    Pane(String),
     /// What helps instead, if anything does.
     Delegation(RunError, Option<String>),
     Gate(io::Error),
@@ -130,13 +132,9 @@ impl Error {
             Self::NoDirectory(path, error) => {
                 write!(formatter, "cannot work in {}: {error}", path.display())
             }
-            Self::BrokenWorktree { worktree, policy } => write!(
-                formatter,
-                "{} has a `.git` that is not registered with a repository, so ork cannot check \
-                 {}\nif this worktree was moved, `git worktree repair` fixes it",
-                worktree.display(),
-                policy.display()
-            ),
+            Self::BrokenWorktree { worktree, policy } => {
+                broken_worktree(formatter, worktree, policy)
+            }
             Self::Policy(error) => {
                 write!(formatter, "could not read what the user allows: {error}")
             }
@@ -148,7 +146,9 @@ impl Error {
                 worker.program(),
                 worker.name()
             ),
-            Self::AllowanceUsedUp(reason) | Self::Remote(reason) => write!(formatter, "{reason}"),
+            Self::AllowanceUsedUp(reason) | Self::Remote(reason) | Self::Pane(reason) => {
+                write!(formatter, "{reason}")
+            }
             Self::Delegation(error, way_out) => {
                 write!(formatter, "{error}")?;
                 let mut way_out = way_out.iter();
@@ -185,6 +185,20 @@ impl Error {
             Self::NotACheck { command, task } => not_a_check(formatter, command, task.as_deref()),
         }
     }
+}
+
+fn broken_worktree(
+    formatter: &mut fmt::Formatter<'_>,
+    worktree: &Path,
+    policy: &Path,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "{} has a `.git` that is not registered with a repository, so ork cannot check {}\nif this \
+         worktree was moved, `git worktree repair` fixes it",
+        worktree.display(),
+        policy.display()
+    )
 }
 
 fn not_a_check(

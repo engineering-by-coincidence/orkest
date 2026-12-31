@@ -12,7 +12,7 @@ use ork_mail::{Letter, Mail, Message, ORK, Taken, USER};
 use ork_sessions::{Session, Sessions};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use self::delivery::{FAVOUR, catch_up, start_again, take_letters};
+pub(crate) use self::delivery::{FAVOUR, catch_up, pass_on, start_again, take_letters};
 use self::delivery::{Postman, tell};
 pub(crate) use self::ended::{
     end_session, finish_handovers, notify_ended, notify_ended_with, reconcile,
@@ -69,6 +69,14 @@ impl Report {
             Self::Unread { taken, .. } => taken,
             _ => None,
         }
+    }
+
+    /// True once everyone has read what was sent.
+    pub(crate) fn is_read(&self, mail: &Mail) -> bool {
+        let Self::Sent { sent } = self else {
+            return true;
+        };
+        !sent.iter().any(|it| mail.is_unread(&it.mailbox, &it.id))
     }
 }
 
@@ -182,13 +190,7 @@ fn send_from_outside(
         is_quiet,
         to_project: false,
     };
-    Postman {
-        home,
-        sessions: &sessions,
-        mail: &Mail::new(home.root()),
-        environment,
-    }
-    .deliver(vec![recipient], letter)
+    pass_on(home, letter, recipient, environment)
 }
 
 impl<'a> Desk<'a> {
