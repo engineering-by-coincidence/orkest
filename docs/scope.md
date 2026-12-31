@@ -36,9 +36,9 @@ store or a harness.
    allowance is used up, except with OpenCode, which pays from a balance; a run is stopped once
    Codex's log shows that it has begun to spend bought credits (the only one that goes on with them
    by itself; the watch cannot prevent the first request), unless the user allows that. A task is
-   also refused while another one runs in the same worktree. In Herdr a task can go to an ordinary
-   session in a pane of its own, which the user watches and can type into. The session that asked
-   gets the answer of each turn, sends more as mail and hears when its user is asked something.
+   also refused while another one runs in the same worktree. In Herdr a task can go to an ordinary session
+   in a pane, which the user watches and can type into. The one that asked gets the answer of each turn,
+   sends more as mail and hears of questions. Only the user, in `policy.json`, can turn questions off.
 5. **Quota.** What is left of the allowance of each account, when that resets, whether it will last
    until then or expire unused, and what is left of a balance or was spent. This covers the accounts
    of Claude Code, Codex, Antigravity, Kiro and OpenRouter (`ork status` says which one a session

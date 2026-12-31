@@ -20,6 +20,10 @@ pub struct Opening<'a> {
     pub text: &'a str,
     /// The program that its agent sends mail with.
     pub ork: &'a Path,
+    /// Where it works. It is absolute and has no links in it.
+    pub directory: &'a Path,
+    /// True when it asks nobody before it acts, because its user has allowed that.
+    pub yolo: bool,
 }
 
 /// What a terminal has to run for it. Another process starts that, so its variables are not ours.
@@ -32,7 +36,7 @@ pub struct Opened {
 impl Launcher {
     /// The command for a session that works in the automatic mode of its CLI and with the same limits as a
     /// turn without a person. What that mode does not allow is a question to its user, and no option here
-    /// answers one: not whether to trust a folder either.
+    /// answers one: not whether to trust a folder either. Only with `yolo` it goes ahead with everything.
     pub fn open(&self, opening: &Opening<'_>) -> Opened {
         let mut variables = self.own_variables();
         let mut argv = vec![ENV.to_owned()];
@@ -92,6 +96,8 @@ fn arguments(worker: Worker, opening: &Opening<'_>) -> Vec<String> {
         effort,
         text,
         ork,
+        directory,
+        yolo,
     } = *opening;
     let with_effort = |option: &str| {
         let effort = effort.map(|effort| [option.to_owned(), effort.to_owned()]);
@@ -106,7 +112,8 @@ fn arguments(worker: Worker, opening: &Opening<'_>) -> Vec<String> {
             let mut all = words(&["--mcp-config", &own, "--strict-mcp-config"]);
             all.extend(words(&["--settings", "{}", "--model", model]));
             all.extend(with_effort("--effort"));
-            all.extend(words(&["--permission-mode", "auto", "--", text]));
+            let mode = if yolo { "bypassPermissions" } else { "auto" };
+            all.extend(words(&["--permission-mode", mode, "--", text]));
             all
         }
         // Sessions of the shared server have the variables of whoever started that.
@@ -117,22 +124,48 @@ fn arguments(worker: Worker, opening: &Opening<'_>) -> Vec<String> {
                 let effort = format!("model_reasoning_effort=\"{effort}\"");
                 all.extend(["-c".to_owned(), effort]);
             }
-            all.extend(words(&["--approve-for-me", "--", text]));
+            let mode = if yolo {
+                "--dangerously-bypass-approvals-and-sandbox"
+            } else {
+                "--approve-for-me"
+            };
+            all.extend(words(&[mode, "--", text]));
             all
         }
         Worker::Antigravity => {
             let mut all = words(&["--model", model]);
             all.extend(with_effort("--effort"));
-            all.extend(words(&["--mode", "auto", "--settings", ANTIGRAVITY_WORKS]));
+            if yolo {
+                // The option leaves the question about the folder. These settings are never saved.
+                let settings = json!({
+                    "permissions": { "deny": ["mcp(*)"] },
+                    "trustedWorkspaces": [directory.to_string_lossy()],
+                });
+                let settings = settings.to_string();
+                all.extend(words(&[
+                    "--dangerously-skip-permissions",
+                    "--settings",
+                    &settings,
+                ]));
+            } else {
+                all.extend(words(&["--mode", "auto", "--settings", ANTIGRAVITY_WORKS]));
+            }
             all.extend(words(&["--prompt-interactive", text]));
             all
         }
-        // Only its command `run` has options for the agent and the model.
+        // Only its command `run` has options for the agent and the model. It never asks: what its rules do
+        // not name is refused.
         Worker::OpenCode => words(&["--standalone", "--auto", "--prompt", text]),
         Worker::Kiro => {
             let mut all = words(&["chat", "--agent-engine", "v3", "--model", model]);
             all.extend(with_effort("--effort"));
-            all.extend(words(&["--agent", "vibe", KIRO_WORKS, text]));
+            all.extend(words(&["--agent", "vibe"]));
+            if yolo {
+                all.extend(words(&["--trust-all-tools", "--trust-workspace"]));
+            } else {
+                all.extend(words(&[KIRO_WORKS]));
+            }
+            all.push(text.to_owned());
             all
         }
     }
@@ -157,6 +190,10 @@ mod tests {
     use crate::worker::{Launcher, Worker};
 
     fn open(worker: Worker, home: Option<&str>, effort: Option<&str>) -> Opened {
+        open_with(worker, home, effort, false)
+    }
+
+    fn open_with(worker: Worker, home: Option<&str>, effort: Option<&str>, yolo: bool) -> Opened {
         let launcher = Launcher {
             worker,
             program: format!("/bin/{}", worker.program()).into(),
@@ -168,6 +205,8 @@ mod tests {
             effort,
             text: "-Fix it.",
             ork: Path::new("/bin/ork"),
+            directory: Path::new("/work"),
+            yolo,
         })
     }
 
@@ -223,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn no_harness_is_told_to_skip_its_questions() {
+    fn no_harness_is_told_to_skip_its_questions_unless_the_user_allows_that() {
         for worker in Worker::ALL {
             let opened = open(worker, None, Some("high"));
             let all = format!("{opened:?}").to_lowercase();
@@ -232,6 +271,33 @@ mod tests {
             ] {
                 assert!(!all.contains(word), "{word}: {all}");
             }
+        }
+        for (worker, with, without) in [
+            (
+                Worker::ClaudeCode,
+                "--permission-mode bypassPermissions -- -Fix it.",
+                "auto",
+            ),
+            (
+                Worker::Codex,
+                "--dangerously-bypass-approvals-and-sandbox -- -Fix it.",
+                "--approve-for-me",
+            ),
+            (
+                Worker::Antigravity,
+                r#"--dangerously-skip-permissions --settings {"permissions":{"deny":["mcp(*)"]},"trustedWorkspaces":["/work"]} --prompt"#,
+                "--mode auto",
+            ),
+            (Worker::OpenCode, "--auto --prompt -Fix it.", "yolo"),
+            (
+                Worker::Kiro,
+                "--agent vibe --trust-all-tools --trust-workspace -Fix it.",
+                "--trust-tools",
+            ),
+        ] {
+            let words = words(&open_with(worker, None, None, true), worker);
+            assert!(words.contains(with), "{words}");
+            assert!(!words.contains(without), "{words}");
         }
     }
 

@@ -38,6 +38,16 @@ struct Permit {
     /// Whether this order may spend bought credits.
     #[serde(default)]
     credits: bool,
+    /// Whether its agent may work in a pane without asking anyone first.
+    #[serde(default)]
+    yolo: bool,
+}
+
+/// What an order may do that nobody but the user can allow.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Extras {
+    pub credits: bool,
+    pub yolo: bool,
 }
 
 /// An order or a host that the user does not allow.
@@ -110,11 +120,10 @@ impl Policy {
         Some(there.components().chain(below.components()).collect())
     }
 
-    /// Refuses an order that is not allowed in each of these places. Returns true when every
-    /// covering entry (at least one) allows spending bought credits.
-    pub fn check(&self, order: &Order, places: &[&Path]) -> Result<bool, Refusal> {
-        let mut listed_any = false;
-        let mut allows_credits = true;
+    /// Refuses an order that is not allowed in each of these places. Returns what else every covering
+    /// entry (at least one) allows.
+    pub fn check(&self, order: &Order, places: &[&Path]) -> Result<Extras, Refusal> {
+        let mut extras: Option<Extras> = None;
         for place in places {
             // The closest directory counts.
             let mut around = place.ancestors();
@@ -132,12 +141,17 @@ impl Policy {
                     file: self.file.clone(),
                 });
             }
-            listed_any = true;
-            allows_credits &= permits
-                .iter()
-                .any(|permit| permit.covers(order) && permit.credits);
+            let covering = || permits.iter().filter(|permit| permit.covers(order));
+            let before = extras.unwrap_or(Extras {
+                credits: true,
+                yolo: true,
+            });
+            extras = Some(Extras {
+                credits: before.credits && covering().any(|permit| permit.credits),
+                yolo: before.yolo && covering().any(|permit| permit.yolo),
+            });
         }
-        Ok(listed_any && allows_credits)
+        Ok(extras.unwrap_or_default())
     }
 }
 

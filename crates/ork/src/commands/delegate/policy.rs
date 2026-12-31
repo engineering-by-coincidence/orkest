@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ork_delegation::{Order, Policy};
+use ork_delegation::{Extras, Order, Policy};
 use ork_harness::{Launcher, Worker};
 use ork_home::Home;
 use ork_sessions::in_main_worktree;
@@ -14,12 +14,11 @@ use crate::commands::quota;
 use crate::environment::{self, Environment};
 use crate::error::Error;
 
-/// Refuses what the user does not allow to be used there, and reports whether policy allows
-/// spending bought credits.
+/// Refuses what the user does not allow to be used there, and reports what else they allow.
 pub(super) fn check_policy(
     order: &Order,
     environment: &Environment,
-) -> Result<(bool, PathBuf), Error> {
+) -> Result<(Extras, PathBuf), Error> {
     let user_home = environment.user_home.as_deref();
     let user_home = user_home.ok_or_else(|| io::Error::other("HOME is not an absolute path"));
     let policy = user_home.and_then(Policy::read).map_err(Error::Policy)?;
@@ -34,8 +33,8 @@ pub(super) fn check_policy(
     }
     // A worktree can be anywhere, and still belongs to its repository.
     let places = [&*order.directory, &in_main_worktree(&order.directory)];
-    let allows_credits = policy.check(order, &places).map_err(Error::NotAllowed)?;
-    Ok((allows_credits, file))
+    let extras = policy.check(order, &places).map_err(Error::NotAllowed)?;
+    Ok((extras, file))
 }
 
 /// Checks the account's allowance before starting a worker. Returns a one-line note when going on
