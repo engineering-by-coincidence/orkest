@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::history::{Measurement, Ticket};
 use crate::policy::{Policy, conflict};
-use crate::{Gate, Holder, Plan, Sample, Turn, read, sign, taken};
+use crate::{Gate, Holder, Plan, Sample, Turn, Waiting, read, sign, taken};
 
 struct Request<'a> {
     holder: &'a Holder,
@@ -46,20 +46,29 @@ impl Gate {
                 thread::sleep(Duration::from_millis(10));
             }
         }
-        if request.plan != Plan::Urgent
-            && let Some(first) = self.queue().into_iter().next()
-            && first.holder.pid != request.holder.pid
-        {
-            request.plan.waiting(self, start)?;
-            measurement.waited_behind = true;
-            return Ok(Admission::Wait("earlier waiter", Some(first.holder)));
-        }
-        if try_take(lock)? {
+        let queue = self.queue();
+        let mut earlier = queue.iter().take_while(|t| t.holder != *request.holder);
+        let first = earlier.next().filter(|_| request.plan != Plan::Urgent);
+        if first.is_none() && try_take(lock)? {
             return Ok(Admission::Primary);
         }
         drop(guard);
         request.plan.waiting(self, start)?;
-        let primary = read(lock);
+        let primary: Option<Holder> = read(lock);
+        if let Some(head) = first {
+            // Never take the main slot ahead of a ticket. The companion slot has
+            // its own order among checks that could join this particular holder.
+            measurement.waited_behind = true;
+            if request.plan.policy() != Policy::Focused
+                || !taken(lock).unwrap_or(false)
+                || !primary.as_ref().is_some_and(|active| {
+                    let contenders = std::iter::once(head).chain(earlier);
+                    companion_turn(active, contenders, request.worktree)
+                })
+            {
+                return Ok(Admission::Wait("earlier waiter", Some(head.holder.clone())));
+            }
+        }
         Ok(match self.join(request, primary.as_ref(), measurement) {
             Ok(check) => Admission::Companion(check),
             Err(reason) => Admission::Wait(reason, primary),
@@ -104,7 +113,7 @@ impl Gate {
         let mut callback = Some(waiting);
         let mut queue = |reason, blocker| {
             if let Some(notify) = callback.take() {
-                ticket = Ticket::new(self, request.holder, reason).ok();
+                ticket = Ticket::new(self, request.holder, request.plan.policy(), reason).ok();
                 notify(blocker);
             } else if let Some(ticket) = &mut ticket {
                 ticket.update(self, reason);
@@ -223,4 +232,14 @@ impl Measurement {
             measurement: Some(self),
         }
     }
+}
+
+fn companion_turn<'a>(
+    active: &Holder,
+    earlier: impl Iterator<Item = &'a Waiting>,
+    worktree: fn(&Path) -> PathBuf,
+) -> bool {
+    !earlier
+        .filter(|t| t.policy == Some(Policy::Focused))
+        .any(|t| conflict(&active.directory, &t.holder.directory, worktree).is_none())
 }

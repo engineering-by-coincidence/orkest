@@ -33,7 +33,7 @@ Each top-level command that took a turn and reported its exit contributes one co
 nonzero exit or signal counts as a failure. Nested commands reuse their parent's turn. The
 30-day table groups commands by how they entered.
 
-- **Focused, shared** joined a running command.
+- **Focused, shared** ran alongside a host. This includes verified package lint and type checks.
 - **Focused, queued** encountered contention and eventually took the first slot.
 - **Focused, no queue** took the first slot without encountering contention.
 - **Primary** includes eligible builds and broad checks. The split shows whether a focused check
