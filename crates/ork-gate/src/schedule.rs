@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::history::{Measurement, Ticket};
 use crate::peers::Peer;
@@ -157,12 +157,17 @@ impl Gate {
                 }
             }
         }
+        // An empty file stands for a holder that may not write its name, and lets its commands pass.
+        // Until the check lock is drained this one has no commands, so it says that instead.
+        let _ = sign(&mut lock, &"finishing check");
         // A read-only sandbox can still use the original lock if no second file exists.
-        let _ = lock.set_len(0);
         let check = match self.open("check") {
             Ok(mut file) => {
                 if !try_take(&file)? {
-                    measurement.reason = Some(queue("finishing check", read(&mut file), None));
+                    // Peers have a marker each. The file itself can hold the name of an old check.
+                    let peer = self.peers(false).ok().and_then(|mut peers| peers.pop());
+                    let blocker = peer.or_else(|| read(&mut file));
+                    measurement.reason = Some(queue("finishing check", blocker, None));
                     self.drain(&file, request.plan, start, &mut measurement)?;
                 }
                 Some(file)
@@ -234,13 +239,14 @@ impl Gate {
         } else if !try_take(&check).map_err(|_| "check unavailable")? {
             return Err("check slot busy");
         }
+        let asked = SystemTime::now();
         let sample = (request.sample)()?;
         measurement.sample = Some(sample);
         if let Some(reason) = sample.admission(request.plan.policy() == Policy::Primary) {
             return Err(reason);
         }
         let peer = local
-            .then(|| self.register(request.holder, request.worktree, sample))
+            .then(|| self.register(request.holder, request.worktree, (asked, sample)))
             .transpose()?;
         // The primary may have changed while we were deciding. While we hold the check
         // lock, its successor cannot sign in or start, even if the primary exits now.
@@ -308,7 +314,13 @@ fn companion_turn<'a>(
     earlier: impl Iterator<Item = &'a Waiting>,
     worktree: fn(&Path) -> PathBuf,
 ) -> bool {
+    // A check of the holder's own harness joins as a peer, and only from the head of the queue.
+    // Behind another ticket it cannot use the slot, so it does not keep the slot from others.
+    let wants_slot = |(place, t): &(usize, &Waiting)| {
+        t.policy == Some(Policy::Focused) && (*place == 0 || !same_harness(active, &t.holder))
+    };
     !earlier
-        .filter(|t| t.policy == Some(Policy::Focused) && !same_harness(active, &t.holder))
-        .any(|t| conflict(&active.directory, &t.holder.directory, worktree).is_none())
+        .enumerate()
+        .filter(wants_slot)
+        .any(|(_, t)| conflict(&active.directory, &t.holder.directory, worktree).is_none())
 }

@@ -156,8 +156,8 @@ against the real CLI:
 ## Sharing the gate
 
 The first live ticket gets the next turn unless an urgent benchmark takes priority.
-Every additional job needs spare CPU and memory. Within one harness, each slot beyond two
-requires four processors and 4 GiB per job across the group. Earlier tickets stop new peers. All jobs finish
+Every additional job needs the spare CPU and memory named below. Within one harness, each slot beyond two
+also requires four processors and 4 GiB per job across the group. Earlier tickets stop new peers. All jobs finish
 before a new main turn. Read-only callers cannot reserve a place. Explicit exclusivity,
 benchmarks, unknown or sensitive commands and shared resources still take precedence.
 Use `--exclusive` for fixed ports or timing-sensitive work. `ork status` lists active peers.
@@ -168,8 +168,8 @@ cases, up to five Vitest files and verified npm or pnpm lint and typecheck scrip
 focused. They need four logical processors, two idle equivalents, 20% idle and 4 GiB available.
 A second broad job (including a single local Node .test.js, .test.mjs or .test.cjs file) needs
 12 processors, eight idle equivalents, 50% idle and 12 GiB. Linux samples 150 ms and checks
-cgroup limits. macOS samples one second and needs normal memory pressure.
-It counts free pages and pageable file cache less the kernel reserve. Uncertain readings keep
+cgroup limits. macOS samples one second and needs normal memory pressure. A sandbox that forbids
+`top` there leaves no sample, so a job started inside one waits for its own turn. It counts free pages and pageable file cache less the kernel reserve. Uncertain readings keep
 the check waiting. Shared directories and resource overrides prevent overlap.
 `ork status` shows active commands, each waiter's age and why it queued. `ork status --json`
 includes totals and the last result under `gate.recent`. The last 40 records in

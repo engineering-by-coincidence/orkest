@@ -170,12 +170,22 @@ impl Gate {
         Ok(inside)
     }
 
+    /// Whether this process is inside, or may be: a holder whose sandbox forbids writing has no name.
     pub fn holds(&self, pid: u32) -> bool {
-        self.locks().is_ok_and(|inside| {
-            inside.is_taken
-                && (inside.holder.is_none_or(|h| h.pid == pid)
-                    || inside.companion.is_some_and(|h| h.pid == pid))
+        self.locks().is_ok_and(|inside| match inside.holder {
+            Some(holder) => {
+                holder.pid == pid || inside.companion.is_some_and(|check| check.pid == pid)
+            }
+            None => inside.is_taken && self.is_nameless(),
         }) || self.peer_active(pid)
+    }
+
+    /// True for a holder that could not write its name. One that still drains the checks says so.
+    fn is_nameless(&self) -> bool {
+        let lock = File::open(self.directory.join("lock"));
+        lock.is_ok_and(|lock| {
+            taken(&lock).unwrap_or(false) && lock.metadata().is_ok_and(|it| it.len() == 0)
+        })
     }
 
     pub fn inside(&self) -> io::Result<Inside> {

@@ -4,12 +4,14 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use ork_home::create_private;
 
 use crate::{Gate, Holder, Sample, policy::conflict, read, sign, taken};
 
-// Only reap files marked as our own, even if an unrelated file resembles a holder.
+// Only reap files marked as our own, even if an unrelated file resembles a holder. An empty one is
+// from a job that was killed before it could sign: nobody else signs while the writer lock is held.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct PeerRecord {
     ork_peer: bool,
@@ -87,7 +89,9 @@ impl Gate {
             } else if prune
                 && file.metadata()?.len() <= 65_536
                 && file.metadata()?.uid() == self.directory.metadata()?.uid()
-                && read::<PeerRecord>(&mut file).is_some_and(|r| r.ork_peer && r.job.pid == pid)
+                && (file.metadata()?.len() == 0
+                    || read::<PeerRecord>(&mut file)
+                        .is_some_and(|r| r.ork_peer && r.job.pid == pid))
             {
                 drop(Peer { marker: file, path });
             }
@@ -100,7 +104,7 @@ impl Gate {
         &self,
         job: &Holder,
         worktree: fn(&Path) -> PathBuf,
-        sample: Sample,
+        (asked, sample): (SystemTime, Sample),
     ) -> Result<Peer, &'static str> {
         let writer = self
             .open("history")
@@ -116,6 +120,12 @@ impl Gate {
             }
             if let Some(reason) = conflict(&peer.directory, &job.directory, worktree) {
                 return Err(reason);
+            }
+            // The sample does not show the load of one that came in while it was taken.
+            let marker = self.directory.join("peers").join(peer.pid.to_string());
+            let since = marker.symlink_metadata().and_then(|it| it.modified());
+            if since.is_ok_and(|since| since >= asked) {
+                return Err("CPU busy");
             }
         }
         // Bound simultaneous admissions even when several jobs sampled the same idle interval.

@@ -69,7 +69,7 @@ before this counter was introduced contribute no observations to it.
 
 The gate appends a record under `gate/trends/` in the ork home. Files are named by UTC day since
 1970. Each completion stores its end time in milliseconds, queue and run durations, scheduling
-category, whether it joined another job, exclusive cause, queue reasons, sleep times and success. Interrupted waits store
+category, whether it joined another job and one of its own harness, exclusive cause, queue reasons, sleep times and success. Interrupted waits store
 only a count. No command text, arguments, working directories, session or process IDs, output or
 hardware samples go into this history. No data is sent to a service.
 

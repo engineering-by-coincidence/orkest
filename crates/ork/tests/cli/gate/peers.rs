@@ -137,6 +137,47 @@ fn one_harness_runs_three_independent_jobs_and_drains_before_an_exclusive_turn()
 }
 
 #[test]
+fn a_name_left_by_an_earlier_holder_does_not_pass_while_peers_drain() {
+    let s = setup();
+    let (a, b) = s.repository();
+    let host = start(&s, &a, "CODEX_SESSION_ID", "one");
+    wait_until("host", || a.join("started").exists());
+    let left = host.id().to_string();
+    let peer = simulated(&s, &b);
+    wait_until("peer", || b.join("started").exists());
+    let peer_id = peer.id();
+    // A check that was killed long ago left its name as well.
+    let old = r#"{"pid":7,"directory":"/","command":"old check"}"#;
+    fs::write(s.ork_home().join("gate/check"), old).unwrap();
+    release(host, &a);
+    let last = s.path("last");
+    fs::create_dir_all(&last).unwrap();
+    let next = s
+        .prepare(&["gate", "--exclusive", "--", "cargo", "build"])
+        .in_dir(&last)
+        .start();
+    wait_until("peer drain", || {
+        status(&s)["queue"][0]["reason"] == "finishing check"
+    });
+    // The host left this in the background, with its own variable.
+    fs::write(s.path("check.sh"), "echo ran").unwrap();
+    let stray = s
+        .prepare(&["gate", "--", "/bin/sh", "check.sh"])
+        .env("ORK_GATE_HELD", left)
+        .start();
+    wait_until("stray command waits", || {
+        status(&s)["queue"].as_array().is_some_and(|q| q.len() == 2)
+    });
+    release(peer, &b);
+    fs::write(last.join("release"), "").unwrap();
+    let next = next.finish();
+    assert_eq!(next.code, Some(0));
+    let blocker = format!("[codex] (process {peer_id})");
+    assert!(next.stderr.contains(&blocker), "{}", next.stderr);
+    assert_eq!(stray.finish().stdout, "ran\n");
+}
+
+#[test]
 fn peer_conflicts_and_other_harnesses_wait_behind_a_running_group() {
     let s = setup();
     let (a, b) = s.repository();
@@ -270,8 +311,9 @@ fn only_literal_local_node_test_files_can_share() {
 fn a_same_harness_waiter_cannot_reserve_the_foreign_check_slot() {
     let s = setup();
     let (a, b) = s.repository();
-    let c = s.path("third");
-    fs::create_dir_all(c.join(".git")).unwrap();
+    fs::create_dir_all(s.path("third/.git")).unwrap();
+    // A process reports its real directory. The temporary one is behind a link on macOS.
+    let c = fs::canonicalize(s.path("third")).unwrap();
     let host = start(&s, &a, "CODEX_SESSION_ID", "first");
     wait_until("host", || a.join("started").exists());
     let build = start(&s, &a, "CODEX_SESSION_ID", "second");
@@ -300,13 +342,57 @@ fn a_same_harness_waiter_cannot_reserve_the_foreign_check_slot() {
             Policy::Focused,
             ork_sessions::worktree,
             || Ok(SPARE),
-            |_| panic!("foreign check was blocked"),
+            |by| panic!("foreign check was blocked by {by:?}; {}", status(&s)),
         )
         .unwrap();
     assert_eq!(status(&s)["companion"]["pid"], 42);
     drop(turn);
     drop(local);
     drop(build);
+    release(host, &a);
+}
+
+#[test]
+fn a_foreign_check_does_not_pass_a_same_harness_check_at_the_head_of_the_queue() {
+    let s = setup();
+    let (a, b) = s.repository();
+    fs::create_dir_all(s.path("third/.git")).unwrap();
+    fs::create_dir_all(s.path("fourth/.git")).unwrap();
+    let host = start(&s, &a, "CODEX_SESSION_ID", "first");
+    wait_until("host", || a.join("started").exists());
+    let job = Holder {
+        directory: fs::canonicalize(s.path("third")).unwrap(),
+        harness: Some("claude-code".into()),
+        command: "cargo test".into(),
+        exclusion: None,
+        pid: 42,
+    };
+    let turn = Gate::new(&s.ork_home())
+        .enter(
+            &job,
+            Policy::Focused,
+            ork_sessions::worktree,
+            || Ok(SPARE),
+            |by| panic!("the slot was free, but {by:?} blocks it"),
+        )
+        .unwrap();
+    let check = |directory: &Path, variable: &str| {
+        s.prepare(&["gate", "--", "cargo", "test", "filter"])
+            .env(variable, "check")
+            .in_dir(directory)
+            .start()
+    };
+    let head = check(&b, "CODEX_SESSION_ID");
+    wait_until("head", || {
+        status(&s)["queue"][0]["reason"] == "check slot busy"
+    });
+    let late = check(&s.path("fourth"), "CLAUDE_CODE_SESSION_ID");
+    wait_until("the later check yields", || {
+        status(&s)["queue"][1]["reason"] == "earlier waiter"
+    });
+    drop(late);
+    drop(head);
+    drop(turn);
     release(host, &a);
 }
 
@@ -327,6 +413,8 @@ fn foreign_files_survive_and_a_fourth_job_waits_on_twelve_cpus() {
         r#"{"pid":78,"directory":"/","command":"build","ork_peer":true}"#,
     )
     .unwrap();
+    // A job was killed before it could sign.
+    fs::write(dir.join("79"), "").unwrap();
     std::os::unix::fs::symlink(dir.join("999999"), dir.join("999998")).unwrap();
     let host = start(&s, &a, "CODEX_SESSION_ID", "first");
     wait_until("host", || a.join("started").exists());
@@ -353,6 +441,7 @@ fn foreign_files_survive_and_a_fourth_job_waits_on_twelve_cpus() {
     assert!(dir.join("999998").is_symlink());
     assert!(dir.join("77").exists());
     assert!(!dir.join("78").exists());
+    assert!(!dir.join("79").exists());
 }
 
 #[test]
