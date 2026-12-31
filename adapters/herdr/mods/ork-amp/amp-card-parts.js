@@ -54,32 +54,6 @@ export function snoozeButton(view, item, restore, t) {
       );
 }
 
-export function renderSubTreeOverlay(treeLines, pxPanel, treeLeadPx, treeStepPx, borderColor) {
-  return div().absolute().top(0).bottom(0).left(pxPanel + treeLeadPx)
-    .w(treeLines.length * treeStepPx).children(
-      treeLines.flatMap((line, lineIdx) => {
-        if (!line) return [];
-        const x = lineIdx * treeStepPx;
-        const segments = [];
-        if (line === "│" || line === "├") {
-          segments.push(div().absolute().top(0).bottom(0).left(x).w(1.5).bg(borderColor));
-        }
-        if (line === "├") {
-          segments.push(
-            div().absolute().top(10).left(x).w(9).h(6).border_l(1.5).border_b(1.5).rounded_bl(4)
-              .border_color(borderColor),
-          );
-        } else if (line === "└") {
-          segments.push(
-            div().absolute().top(0).left(x).w(9).h(16).border_l(1.5).border_b(1.5).rounded_bl(5)
-              .border_color(borderColor),
-          );
-        }
-        return segments;
-      }),
-    );
-}
-
 export function renderExpandedSpecBar(
   { branch, contentInset, details, isSelected, isSnoozed, timing },
   p,

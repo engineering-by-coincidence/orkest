@@ -278,10 +278,11 @@ function expandedTasks({ allPanes, paneInfo, paneId, captionText, etched, lcdInk
       .when(tasks.length > 0, (el) => el.truncate().tooltip(captionText))
       .when(!tasks.length, (el) => el.whitespace_normal()).child(captionText)))
     .children(tasks.map(({ terminal, agent, status }) => {
-      const title = agent.update || agent.task || agent.alias || "Background task";
+      const title = agent.task || agent.alias || "Background task";
+      const update = agent.update === title ? "" : agent.update;
       const state = agent.waits ? "WAIT" : { working: "RUN", blocked: "HELP", idle: "IDLE", done: "DONE" }[status] || "LIVE";
       const color = status === "blocked" ? t.blocked : agent.waits ? t.accent : p.lcdPhosphor;
-      const hint = [state, title, agent.update && agent.task].filter(Boolean).join(" · ");
+      const hint = [state, title, update].filter(Boolean).join(" · ");
       return Button.new("amp-job-" + paneId + "-" + terminal).tab_stop(true).flex().flex_none().w_full()
         .h(16).items_center().gap(5).text_size(10.5).rounded(2).cursor_pointer().tooltip(hint).accessibility_label(hint)
         .hover((el) => el.bg(p.lcdSlotHover)).focus((el) => el.border_1().border_color(p.lcdPeak))
@@ -290,6 +291,8 @@ function expandedTasks({ allPanes, paneInfo, paneId, captionText, etched, lcdInk
           run("terminal.peek", { terminal });
         })
         .child(etched(div().w(32).flex_none().text_color(color).child(state)))
-        .child(etched(div().min_w(0).flex_1().truncate().text_color(lcdInk).child(title)));
+        .child(etched(div().min_w(0).flex_1().truncate().text_color(lcdInk).child(title)))
+        .when(Boolean(update), (el) => el.child(etched(div().min_w(0).flex_1().truncate()
+          .text_color(status === "blocked" ? t.blocked : t.muted).child(update))));
     }));
 }

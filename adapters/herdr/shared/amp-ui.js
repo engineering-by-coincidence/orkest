@@ -128,6 +128,19 @@ export function ampStatusChip(
   return el;
 }
 
+// The lines of a tree to the left of one row, over its whole height, with a branch to the row at `y`.
+export function ampTreeLines(lines, left, color, y, step = 13) {
+  const box = div().absolute().top(0).bottom(0).left(left).w(lines.length * step);
+  for (const [i, line] of lines.entries()) {
+    const at = () => div().absolute().left(i * step);
+    if (line === "│" || line === "├") box.child(at().top(0).bottom(0).w(1.5).bg(color));
+    if (line !== "├" && line !== "└") continue;
+    const top = line === "├" ? y - 6 : 0;
+    box.child(at().top(top).w(9).h(y - top).border_l(1.5).border_b(1.5).rounded_bl(5).border_color(color));
+  }
+  return box;
+}
+
 export function applySectionBand(el, p, { px = AMP_TOKENS.gutter.side, interactive = true } = {}) {
   let styled = el.w_full().flex_none().h(AMP_TOKENS.header.groupHeight).px(px)
     .gap(AMP_TOKENS.gap.section).items_center().bg(p.groupHeaderBg).border_t_1().border_b_1()

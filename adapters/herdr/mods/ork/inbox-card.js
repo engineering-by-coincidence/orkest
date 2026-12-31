@@ -134,7 +134,6 @@ export function renderInboxItem(view, t, item, isSelected) {
   const status = isNeedsYou ? "Needs you" : item.waits ? "Waiting" : statusLabel(item.status);
   const statusColor = isNeedsYou ? t.blocked : item.waits ? t.accent : t.muted;
   const edge = item.current ? t.accent : t.muted;
-  const line = item.update || item.task;
   const note = (text) =>
     div().w_full().text_size(TYPE.meta).text_color(t.muted).whitespace_normal().line_height("16px").child(text);
 
@@ -266,11 +265,11 @@ export function renderInboxItem(view, t, item, isSelected) {
       el.child(div().w_full().whitespace_normal().line_height("18px").text_size(TYPE.body).font_medium()
         .text_color(t.foreground).child(report)),
     )
-    .when(Boolean(line && line !== report && line !== context), (el) =>
-      el.child(div().w_full().text_size(TYPE.body).line_height("18px").text_color(report ? t.muted : t.foreground)
-        .tooltip(item.task || line).when(isCompact, (text) => text.truncate())
-        .when(!isCompact, (text) => text.whitespace_normal()).child(line)),
-    )
+    .children([...new Set([item.task, item.update])].filter((line) => line && line !== report && line !== context)
+      .map((line) => div().w_full().text_size(TYPE.body).line_height("18px")
+        .text_color(line === item.update ? (isNeedsYou ? t.blocked : t.muted) : report ? t.muted : t.foreground)
+        .tooltip(line).when(isCompact, (text) => text.truncate())
+        .when(!isCompact, (text) => text.whitespace_normal()).child(line)))
     .when(isShowFooter, (el) =>
       el.child(
         h_flex()

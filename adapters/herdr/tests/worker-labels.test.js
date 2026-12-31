@@ -1,19 +1,20 @@
 // What both skins show of a worker that says on its labels how it stands.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { collectAttrValues, findElementById } from "./helpers/element-tree.js";
+import { collectAttrValues, findElementById, findNodeWithChildText } from "./helpers/element-tree.js";
 import { collectElementTexts, createMockCx, getHerdrCalls, resetHerdrStubs, setChecking } from "./helpers/herdr-stubs.js";
 import { withInstalledMods } from "./helpers/installed-mods.js";
 
 const agent = { key: "codex", name: "Codex", agent: true };
 const texts = (el) => collectElementTexts(el).join(" | ");
+const ink = (el, text) => findNodeWithChildText(el, text)?.attrs.text_color;
 const hints = (el) => ["tooltip", "accessibility_label"].flatMap((name) => collectAttrValues(el, name)).join(" | ");
 
 /** Four workers of the session in t1: at work, in line at the gate, stuck, and one of an older version. */
 function world(props = {}) {
   const stands = [["working", "Parser done"], ["waiting", "Site build runs first"], ["blocked", "No key for the registry"], []];
   const workers = stands.map(([state, update], i) => ({
-    address: "w" + (i + 1), parent: "t1", state: "live", cwd: "/work/app", program: { key: "ork", name: "ork" },
+    address: "w" + (i + 1), parent: "t1", state: "live", cwd: "/work/app", created_ms: Date.now(), program: { key: "ork", name: "ork" },
     labels: { "ork.run": String(i + 1), "ork.harness": "codex", "ork.focus": "Task " + (i + 1),
       ...(state && { "ork.state": state, "ork.update": update }) },
   }));
@@ -48,16 +49,22 @@ describe("workers with labels", () => {
       await panel.refreshAll(cx);
       const card = (id) => findElementById(panel.render(cx), "inbox-" + panel.inbox().rows.find((row) => row.runId === id).id);
       const [working, waiting, blocked, old] = [1, 2, 3, 4].map(card);
-      assert.match(texts(working), /Parser done/);
-      assert.doesNotMatch(texts(working), /Task 1|waiting|needs you/i);
-      assert.match(hints(working), /Task 1/);
-      assert.match(texts(waiting), /waiting.*Site build runs first/i);
+      assert.match(texts(working), /Task 1 \| Parser done/);
+      assert.doesNotMatch(texts(working), /waiting|needs you/i);
+      assert.match(texts(waiting), /waiting.*Task 2 \| Site build runs first/i);
       assert.ok(collectAttrValues(waiting, "text_color").includes("#5aa9ff"));
-      assert.match(texts(blocked), /needs you.*No key for the registry/i);
+      assert.match(texts(blocked), /needs you.*Task 3 \| No key for the registry/i);
+      assert.equal(ink(blocked, "No key for the registry"), "#ff6b6b");
       assert.doesNotMatch(texts(blocked), /Reason unavailable/);
       assert.match(texts(old), /Task 4/);
       assert.doesNotMatch(texts(old), /waiting|needs you/i);
       assert.deepEqual(getHerdrCalls().badge.flat(), ["1"]);
+
+      panel.navigate("inbox");
+      const { id } = panel.directory(true).rows.find((row) => row.runId === 3);
+      const request = findElementById(panel.render(cx), "inspect-request" + id);
+      assert.match(texts(request), /Needs attention.*\| Task 3 \| No key for the registry \| .*Codex/i);
+      assert.match(hints(request), /Task 3\nNo key for the registry/);
 
       workers[0].labels = { ...workers[0].labels, "ork.state": "blocked", "ork.update": "Which port?" };
       await panel.refreshAll(cx);
@@ -86,19 +93,36 @@ describe("workers with labels", () => {
     const strip = await mount("ork-amp-pane", { pane: "p1" });
     strip.barWidth = 900;
     strip.barHeight = 200;
-    assert.match(texts(strip.render(cx)), /HELP.*No key for the registry.*RUN.*Parser done.*WAIT.*Site build runs first.*Task 4/);
-    world({ part: "agents" });
+    const jobs = texts(strip.render(cx));
+    assert.match(jobs, /HELP \| Task 3 \| No key for the registry \| RUN \| Task 1 \| Parser done/);
+    assert.match(jobs, /WAIT \| Task 2 \| Site build runs first \| LIVE \| Task 4/);
+    const third = world({ part: "agents" })[2];
     const side = await mount("ork-amp-side", { part: "agents" });
     const [working, waiting, blocked, old] = [1, 2, 3, 4].map((id) => findElementById(side.render(cx), "helper-t1-w" + id));
-    assert.match(texts(working), /Parser done/);
-    assert.match(hints(working), /Parser done · Task 1/);
-    assert.match(texts(waiting), /Site build runs first/);
+    assert.match(texts(working), /Task 1 \| <1M \| Parser done/);
+    assert.match(hints(working), /Task 1 · Parser done/);
+    assert.match(texts(waiting), /Task 2 \| <1M \| Site build runs first/);
     assert.match(hints(waiting), /Waiting at the gate/);
-    assert.match(texts(blocked), /No key for the registry/);
+    assert.match(texts(blocked), /Task 3 \| <1M \| ! \| No key for the registry/);
     assert.match(hints(blocked), /Needs you/i);
-    assert.match(texts(old), /Task 4/);
+    assert.deepEqual([ink(working, "Parser done"), ink(blocked, "No key for the registry")], ["#6e778a", "#ff6b6b"]);
+    assert.match(texts(old), /Task 4 \| <1M$/);
+    assert.deepEqual([working, waiting, blocked, old].map((row) => row.attrs.h), [40, 40, 40, 26]);
+    for (const row of [working, waiting, blocked, old]) {
+      assert.equal(row.childrenList.at(-1).childrenList[0].attrs.gap, 7);
+      const through = row.childrenList.at(-2).childrenList.some(({ attrs }) => attrs.top === 0 && attrs.bottom === 0);
+      assert.equal(through, row !== old, "the line runs through to the next worker, and ends at the last");
+    }
     assert.doesNotMatch(hints(old), /waiting|needs you/i);
-    const { setShared } = await import("herdr");
+    const { agents, panes, setShared } = await import("herdr");
+    third.labels["herdr.pinned"] = "1";
+    panes().push({ ...third, pane: "p3", tab: "a", terminal: "w3" });
+    agents().push({ ...third, pane: "p3", status: "working", space_name: "app", tab_name: "1", since: 1, seq: 1, pinned: true });
+    const own = findElementById(side.render(cx), "agent-w3");
+    assert.match(texts(own), /Task 3 \| No key for the registry$/);
+    assert.equal(ink(own, "No key for the registry"), "#ff6b6b");
+    panes().pop();
+    agents().pop();
     setShared("agents.sort", "grouped");
     assert.match(texts(side.render(cx)), /1 NEEDS YOU/);
     const deck = await mount("ork-amp-deck");
