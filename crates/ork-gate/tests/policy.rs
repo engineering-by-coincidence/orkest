@@ -35,6 +35,12 @@ fn only_narrow_tests_can_join() {
         (
             Policy::Exclusive,
             &[
+                "node --test",
+                "node --test --watch a.test.js",
+                "node --test ../a.test.mjs",
+                "node --test *.test.js",
+                "node --test browser.test.js",
+                "node --test a.mjs",
                 "cargo bench",
                 "cargo test perf_budget",
                 "cargo test timing_test",

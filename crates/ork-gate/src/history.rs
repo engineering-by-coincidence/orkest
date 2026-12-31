@@ -91,6 +91,10 @@ impl Drop for Ticket {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Keep independent outcome flags in the timing record"
+)]
 struct Timing {
     #[serde(skip_serializing_if = "Option::is_none")]
     exclusion: Option<Exclusion>,
@@ -102,6 +106,8 @@ struct Timing {
     run_ms: u64,
     success: bool,
     joined: bool,
+    #[serde(default)]
+    same_harness: bool,
     #[serde(default)]
     waited_behind: bool,
     reason: Option<String>,
@@ -188,6 +194,7 @@ impl Gate {
             run_ms: timing.run_ms,
             success: timing.success,
             joined: timing.joined,
+            same_harness: timing.same_harness,
             waited_behind: timing.waited_behind,
             reason: timing.reason.clone(),
         });
@@ -209,8 +216,11 @@ pub(crate) struct Measurement {
     pub policy: Policy,
     pub wait: Duration,
     pub joined: bool,
+    pub same_harness: bool,
     pub waited_behind: bool,
     pub reason: Option<&'static str>,
+    /// What the last look at the gate gave as the reason.
+    pub glimpse: Option<&'static str>,
     pub sample: Option<Sample>,
 }
 
@@ -228,6 +238,7 @@ impl Measurement {
                 run_ms: millis(elapsed),
                 success,
                 joined: self.joined,
+                same_harness: self.same_harness,
                 waited_behind: self.waited_behind,
                 reason: self.reason.map(str::to_owned),
                 sample: self.sample,

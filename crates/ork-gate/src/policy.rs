@@ -178,6 +178,22 @@ impl Policy {
         let [tool, args @ ..] = words else {
             return Self::Exclusive;
         };
+        if let ("node", [flag, file], Some(dir)) = (tool.as_str(), args, directory)
+            && flag == "--test"
+            && !sensitive(file)
+            && local(file)
+            && file
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"./_-".contains(&b))
+            && [".test.js", ".test.mjs", ".test.cjs"]
+                .iter()
+                .any(|suffix| file.ends_with(suffix))
+            && let Ok(path) = dir.join(file).canonicalize()
+            && path == dir.join(file)
+            && path.is_file()
+        {
+            return Self::Primary;
+        }
         if tool == "npx" && args.first().is_some_and(|bin| bin == "vitest") {
             return match directory {
                 Some(dir) if dir.join("node_modules/.bin/vitest").is_file() => {

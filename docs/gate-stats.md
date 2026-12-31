@@ -15,9 +15,10 @@ Look for three things together.
 
 1. **Faster results.** Check Wait p50 (the median), Wait p95 (the slow end) and Total p95. A shorter
    queue helps only if execution time stays low enough for results to arrive sooner.
-2. **Useful overlap.** Joined counts jobs admitted to the second slot. Overlap counts the time
+2. **Useful overlap.** Joined counts jobs that shared a turn. Overlap adds up the time
    these jobs and their hosts actually ran together. A check that ran for 20 seconds alongside a
    build for only 6 seconds contributes 6 seconds. Both commands must have recorded an end time.
+   Several peers can overlap the same host, so the sum can exceed wall time.
    Their overlap appears on the day the check finished, even across midnight.
 3. **Cost to other work.** Compare run times for primary jobs with and without a check. Compare
    failures per completed run and look for interrupted waits. If a few jobs dominate the queue,
@@ -36,7 +37,8 @@ nonzero exit or signal counts as a failure. Nested commands reuse their parent's
 - **Focused, shared** ran alongside a host. This includes verified package lint and type checks.
 - **Focused, queued** encountered contention and eventually took the first slot.
 - **Focused, no queue** took the first slot without encountering contention.
-- **Primary, shared** counts builds and broad checks admitted to the second slot.
+- **Primary, shared** counts builds and broad checks that joined an active job.
+- **Same harness** counts the subset of all joined jobs admitted under their own harness’s scheduling.
 - **Primary hosting** and **Primary alone** split main-slot builds and broad checks by overlap. A focused command in the first slot stays in its focused group.
 - **Exclusive** includes explicit `--exclusive` jobs and commands whose independence is uncertain.
 
@@ -67,7 +69,7 @@ before this counter was introduced contribute no observations to it.
 
 The gate appends a record under `gate/trends/` in the ork home. Files are named by UTC day since
 1970. Each completion stores its end time in milliseconds, queue and run durations, scheduling
-category, whether it joined another job, exclusive cause, queue reasons, sleep times and success. Interrupted waits store
+category, whether it joined another job and one of its own harness, exclusive cause, queue reasons, sleep times and success. Interrupted waits store
 only a count. No command text, arguments, working directories, session or process IDs, output or
 hardware samples go into this history. No data is sent to a service.
 

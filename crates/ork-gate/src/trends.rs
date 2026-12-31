@@ -27,6 +27,10 @@ pub(super) enum Event {
 
 /// Separate from the short diagnostic history. No hardware sample, paths, ids or arguments.
 #[derive(Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Keep independent outcome flags in the daily record"
+)]
 pub(super) struct Completion {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclusion: Option<Exclusion>,
@@ -38,6 +42,8 @@ pub(super) struct Completion {
     pub run_ms: u64,
     pub success: bool,
     pub joined: bool,
+    #[serde(default)]
+    pub same_harness: bool,
     #[serde(default)]
     pub waited_behind: bool,
     pub reason: Option<String>,

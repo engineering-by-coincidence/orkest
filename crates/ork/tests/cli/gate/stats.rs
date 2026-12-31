@@ -238,3 +238,20 @@ fn measured_waits_do_not_charge_all_elapsed_time_to_the_last_blocker() {
     assert_eq!(week["exclusive_causes"], json!({}));
     assert_eq!(week["exclusive"]["runs"], 1);
 }
+
+#[test]
+fn a_late_short_peer_cannot_hide_overlap_with_a_long_peer() {
+    let s = Sandbox::new();
+    fixture(
+        &s,
+        TODAY,
+        &[
+            completed(TODAY, 100, 100, 0, false),
+            completed(TODAY, 120, 10, 0, true),
+            completed(TODAY, 200, 190, 0, true),
+        ],
+    );
+    let stats = at_today(&s);
+    assert_eq!(stats["periods"][0]["primary_with_check"]["runs"], 1);
+    assert_eq!(stats["periods"][0]["overlap_ms"], 90);
+}

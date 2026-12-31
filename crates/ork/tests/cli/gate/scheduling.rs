@@ -51,6 +51,7 @@ pub(super) fn status(sandbox: &Sandbox) -> Value {
 fn check(directory: PathBuf) -> Holder {
     Holder {
         directory,
+        harness: None,
         exclusion: None,
         pid: 22,
         command: "cargo test".into(),
