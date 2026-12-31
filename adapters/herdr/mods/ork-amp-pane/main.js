@@ -55,6 +55,7 @@ import { renderDetails } from "./shared/pane-details.js";
 import { paneUsage, terminalUsage } from "./shared/quota-live.js";
 import { readPaneQuota, stopPaneQuota } from "./shared/remote-quota.js";
 import { checkShell, stopShellCheck } from "./shared/resume.js";
+import { isWaiting } from "./shared/worker.js";
 import {
   EQ_BANDS,
   formatClock,
@@ -369,9 +370,10 @@ export default class AmpPane extends View {
       width - (paneInfo.zoomed && width >= 350 ? 94 : 0);
     const model = identity.modelShort;
     const effort = identity.effortLabel || rawEffort;
-    const state =
+    const waits = st === "working" && isWaiting(labels);
+    const state = waits ? "WAITING" :
       { working: "WORKING", blocked: "NEEDS YOU", done: "DONE", idle: "IDLE" }[st] || (paneInfo.resumed ? "LIVE" : "UNKNOWN");
-    const stateColor = st === "blocked" ? t.blocked : t.muted;
+    const stateColor = st === "blocked" ? t.blocked : waits ? t.accent : t.muted;
     const botTint = st === "blocked" ? t.blocked : paneInfo.focused ? sigColor : t.muted;
     const links = taskLinks(rawFocus).slice(0, width >= 700 ? 2 : Number(width >= 360));
     const harness = field("harness") || paneInfo.program?.key || sharedAgent?.harness || "";
@@ -459,6 +461,7 @@ export default class AmpPane extends View {
       task,
       toggleStatusBay,
       visMode,
+      waits,
       width,
     };
 

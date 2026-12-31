@@ -25,6 +25,7 @@ import {
 } from "./inbox.js";
 import { quotaForHarness } from "./quota.js";
 import { buildTelemetrySnapshot, extractSessionsFromStatus, subAgentsOf } from "./subagents.js";
+import { isWaiting, labelState, workerUpdate } from "./worker.js";
 
 export {
   attentionInbox,
@@ -75,24 +76,6 @@ export function agentDetails(row) {
     Number(row?.subAgentCount) || (Array.isArray(row?.subAgents) ? row.subAgents.length : 0);
   const subs = subCount === 1 ? "1 sub-agent" : subCount > 1 ? `${subCount} sub-agents` : "";
   return [effort, subs].filter(Boolean);
-}
-
-export function filterIdle(rows, query) {
-  const needle = String(query || "").trim().toLowerCase();
-  if (!needle) return rows;
-  return rows.filter((row) =>
-    [
-      row.fullName,
-      row.shortName,
-      row.harness,
-      row.model,
-      row.cwd,
-      row.space,
-      row.branch,
-      row.task,
-      row.terminal,
-    ].some((value) => value?.toLowerCase().includes(needle)),
-  );
 }
 
 // Resume starts a live child with `ork.session=<id>` right away over the exited shell host.
@@ -204,7 +187,7 @@ export function buildTerminalRows({
     const effort = cleanText(labels["ork.effort"] || "", 20);
     const identity = parseAgentIdentity(fullName, model, effort);
     const status = normalizeStatus(
-      labels["ork.state"] === "asking" ? "asking" : term?.status || labels["ork.state"] || "",
+      labels["ork.state"] === "asking" ? "asking" : term?.status || labelState(labels) || "",
     );
     const quota = quotaForHarness(rawHarness, quotaAccounts);
     return {
@@ -349,13 +332,16 @@ export function agentDirectory({
     const effort = shownEffort(row.effort || term?.labels?.["ork.effort"], peer);
     const identity = parseAgentIdentity(fullName, model, effort);
     const paneName = cleanText(agent?.pane_name, 120);
-    const labelState = term?.labels?.["ork.state"];
+    const onLabel = labelState(term?.labels);
     const rawStatus =
-      peer?.status === "blocked" || labelState === "asking"
+      peer?.status === "blocked" || onLabel === "asking"
         ? "blocked"
-        : agent?.status || term?.status || labelState || peer?.status || row.status;
+        : agent?.status || term?.status || onLabel || peer?.status || row.status;
     const status = normalizeStatus(rawStatus, peer?.asking);
-    const since = agent?.since ?? term?.status_ms ?? peer?.since;
+    const waits = status === "working" && isWaiting(term?.labels);
+    // Only the start of a run is known, not since when it waits or is blocked.
+    const hasBegunLater = waits || (runId !== null && onLabel === "blocked");
+    const since = agent?.since ?? term?.status_ms ?? (hasBegunLater ? null : peer?.since);
     const startedAt =
       agentLifetimeSince(row) ?? agentLifetimeSince(peer) ?? agentLifetimeSince(term);
     const subs = subAgentsOf(peer, term);
@@ -391,6 +377,8 @@ export function agentDirectory({
       key: id,
       space: agent?.space_name || "",
       status,
+      waits,
+      update: workerUpdate(term?.labels),
       since,
       startedAt,
       subAgents: subs,

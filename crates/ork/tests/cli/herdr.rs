@@ -2,6 +2,7 @@
 
 mod core;
 mod effort;
+mod labels;
 mod more;
 
 use std::collections::BTreeMap;

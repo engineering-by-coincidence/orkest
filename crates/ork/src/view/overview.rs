@@ -190,24 +190,25 @@ impl Facts<'_> {
             .collect()
     }
 
-    /// How long nothing has come from a worker that should work, and what it did last.
-    fn quiet(self, room: usize) -> Vec<Line> {
+    /// How long nothing has come from a worker that should work, if that is long.
+    pub(super) fn quiet_for(self) -> Option<u64> {
         let Overview {
             state,
             latest,
             thought,
             ..
         } = self.overview;
-        // The age of its words stands beside them.
-        let Some(action) = self.last_action() else {
+        let words = [latest, thought].into_iter().flatten().map(|it| it.at);
+        let last = words.chain(self.last_action().map(|it| it.to)).max()?;
+        let time = self.now.saturating_sub(last);
+        (*state == State::Working && time >= QUIET).then_some(time)
+    }
+
+    /// The same with what it did last. The age of its words stands beside them.
+    fn quiet(self, room: usize) -> Vec<Line> {
+        let (Some(time), Some(action)) = (self.quiet_for(), self.last_action()) else {
             return Vec::new();
         };
-        let words = [latest, thought].into_iter().flatten().map(|it| it.at);
-        let last = words.fold(action.to, u64::max);
-        let time = self.now.saturating_sub(last);
-        if *state != State::Working || time < QUIET {
-            return Vec::new();
-        }
         let (what, end) = activity::words(&action.what);
         let what = cut(&what, 2 * room);
         let text = format!("Nothing new for {}. Last action: {what}{end}", span(time));
@@ -215,10 +216,11 @@ impl Facts<'_> {
         text.iter().map(|it| Line::of(Tone::Warning, it)).collect()
     }
 
-    /// What came from the worker last, apart from its thoughts.
+    /// What came from the worker last, apart from its thoughts. That can be one more of an earlier row.
     fn last_action(&self) -> Option<&Row> {
-        let mut rows = self.rows.iter().rev();
-        rows.find(|it| !matches!(it.what, What::Told(_) | What::Thought(_)))
+        let rows = self.rows.iter();
+        rows.filter(|it| !matches!(it.what, What::Told(_) | What::Thought(_)))
+            .max_by_key(|it| it.to)
     }
 
     fn silence(self, room: usize) -> Vec<Line> {

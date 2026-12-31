@@ -2,6 +2,7 @@
 //! the output module draws them.
 
 mod activity;
+mod badge;
 mod frame;
 mod keys;
 mod overview;
@@ -14,6 +15,7 @@ use std::path::Path;
 
 use ork_delegation::{Live, Overview, Seen, Standing, State, Story, What};
 
+pub(crate) use self::badge::Badge;
 pub(crate) use self::keys::{Key, Keys, Scroll};
 pub(crate) use self::text::Line;
 

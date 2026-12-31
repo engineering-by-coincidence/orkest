@@ -31,6 +31,7 @@ export function renderShadedPaneDeck(view, ctx) {
     t,
     toggleStatusBay,
     visMode,
+    waits,
     width,
   } = ctx;
 
@@ -120,7 +121,7 @@ export function renderShadedPaneDeck(view, ctx) {
               ),
             ).child(
               ledDot(
-                st === "idle" ? p.ledOff : st === "working" ? p.lcdUnitFocus : stateColor,
+                st === "idle" ? p.ledOff : st === "working" && !waits ? p.lcdUnitFocus : stateColor,
                 st === "blocked",
               ),
             ).when(st === "blocked", (el) =>

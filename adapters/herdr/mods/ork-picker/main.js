@@ -17,18 +17,18 @@ function destinations(query) {
       const targets = agents.length ? [...agents] : [members[0]];
       targets.push(...helpers.filter((p) => p.tab === tab.id));
       for (const pane of targets) {
-        const { alias, full, live, model, name } = pane?.agent ?? {};
+        const { alias, full, live, model, name, update, waits } = pane?.agent ?? {};
         const program = pane?.program?.name;
         const fallback = (tab.named && tab.name) || pane?.name || (program || "Tab") + " " + (tab.index || tab.name);
         const title = pane?.agent ? agentTitle(pane, tab) : fallback;
         const detail = contextLine(pane?.peek && "Preview", where,
           tab.named && tab.name !== title && tab.name, program !== title && program);
-        const fields = [title, alias, full, live, name, tab.name, detail, pane?.name, pane?.title, pane?.cwd, pane?.branch, model];
+        const fields = [title, alias, full, live, name, tab.name, detail, pane?.name, pane?.title, pane?.cwd, pane?.branch, model, update];
         if (query && !fields.some((s) => s?.toLowerCase().includes(query))) continue;
         const status = pane?.status || tab.status;
         const current = !pane?.peek && space.active && tab.active && (agents.length <= 1 || pane.focused);
         const canClose = !pane?.peek && members.length === 1 && !(tab.panes > 1);
-        rows.push({ title, detail, alias: alias !== title && alias, full, status, current, tab: tab.id, canClose,
+        rows.push({ title, detail, alias: alias !== title && alias, full, update, waits, status, current, tab: tab.id, canClose,
           pane: pane?.agent && pane.pane, peek: pane?.peek && pane.terminal });
       }
     }
@@ -88,16 +88,18 @@ export default class GoTo extends View {
     const rows = this.rows();
     this.at = Math.max(0, Math.min(this.at, rows.length - 1));
     const rowView = (row, i) => {
-      const hint = contextLine(row.title, row.full || row.alias, row.detail, row.status);
+      const mark = row.status === "blocked" ? "Needs you" : row.waits && "Waiting";
+      const color = row.waits ? t.accent : t[row.status];
+      const hint = contextLine(row.title, row.full || row.alias, row.update, row.detail, mark || row.status);
       return h_flex().id("destination-" + i).w_full().flex_none().items_center().gap(10).py(7).px(10).rounded(5)
         .cursor_pointer().accessibility_label(hint).tooltip(hint).on_click(() => this.go(row))
         .when(i === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
-        .child(div().flex_none().w(12).text_color(t[row.status] || t.muted).child(row.command?.endsWith(".new") ? "+" : "●"))
+        .child(div().flex_none().w(12).text_color(color || t.muted).child(row.command?.endsWith(".new") ? "+" : "●"))
         .child(v_flex().min_w(0).flex_1().gap(2)
           .child(div().truncate().font_medium().child(row.title))
           .when(Boolean(row.detail), (el) => el.child(div().truncate().text_size(11).text_color(t.muted).child(row.detail))))
         .when(Boolean(row.alias), (el) => el.child(div().max_w(148).truncate().text_color(t.accent).child(row.alias)))
-        .when(row.status === "blocked", (el) => el.child(div().text_size(11).text_color(t.blocked).child("Needs you")));
+        .when(Boolean(mark), (el) => el.child(div().text_size(11).text_color(color).child(mark)));
     };
     return v_flex().id("go-to").track_focus(this.handle).font_family(ampMonoFont(settings(), shared)).text_size(13)
       .w_full().min_h(0).p(14).gap(10).bg(t.popover).text_color(t.foreground)

@@ -7,6 +7,7 @@ use std::time::Duration;
 use ork_delegation::{Live, Record, Runs, Standing};
 use ork_gate::{Gate, Holder, Inside};
 
+use super::labels::{self, Labels};
 use crate::environment::{self, Environment, Pages};
 use crate::error::Error;
 use crate::output::Terminal;
@@ -49,7 +50,9 @@ pub(super) fn watch(
     let topic = topic.unwrap_or_else(|| format!("run {}", record.id));
     let view = View::new(topic, record.started, standing, record.seconds);
     let mut view = view.within(&record.order.directory);
-    let live = goes_on.then(|| ask(gate));
+    let link = goes_on.then(|| labels::link(record.id, environment));
+    let (mut badges, labels) = link.flatten().unzip();
+    let live = goes_on.then(|| ask(gate, labels));
     let mut keys = Keys::default();
     let mut terminal = Terminal::take(environment.pages == Pages::Coloured)?;
     let closed = if goes_on { End::Closed } else { End::Over };
@@ -59,8 +62,12 @@ pub(super) fn watch(
             return Ok(End::Over);
         }
         view.hear(seen, live.as_ref().and_then(|it| it.try_iter().last()));
+        let now = environment::now().as_secs();
+        if let Some(badges) = &mut badges {
+            badges.tell(view.badge(now));
+        }
         let size = Terminal::size();
-        terminal.draw(&view.screen(size, environment::now().as_secs()), size)?;
+        terminal.draw(&view.screen(size, now), size)?;
         let Some(pressed) = Terminal::read(TICK)? else {
             return Ok(closed);
         };
@@ -74,8 +81,9 @@ pub(super) fn watch(
     }
 }
 
-/// Asks the gate again and again, beside the drawing: it reads several files for each answer.
-fn ask(gate: Gate) -> Receiver<Vec<Live>> {
+/// Asks the gate again and again, beside the drawing: it reads several files for each answer. Herdr
+/// gets its labels from here as well, because it can be slow to answer.
+fn ask(gate: Gate, mut labels: Option<Labels>) -> Receiver<Vec<Live>> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         loop {
@@ -84,6 +92,9 @@ fn ask(gate: Gate) -> Receiver<Vec<Live>> {
                 && sender.send(live(inside)).is_err()
             {
                 return;
+            }
+            if labels.as_mut().is_some_and(|it| !it.renew()) {
+                labels = None;
             }
             thread::sleep(GATE_TICK);
         }

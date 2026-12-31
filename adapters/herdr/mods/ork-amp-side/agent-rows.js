@@ -11,7 +11,7 @@ import { ampChevron, ampLedPip, ampMiniStreamEq, ampStatusChip, applyListRow } f
 
 const rank = { blocked: 4, done: 3, working: 2, live: 1.5, idle: 1 };
 export const urgency = (status) => rank[status] ?? 0;
-export const sections = { blocked: "NEEDS YOU", done: "DONE", working: "WORKING", live: "LIVE", idle: "IDLE" };
+export const sections = { blocked: "NEEDS YOU", done: "DONE", working: "WORKING", live: "LIVE", idle: "IDLE", waiting: "WAITING" };
 export const groupedBySpace = () => shared(AMP_AGENTS_SORT_KEY) === "grouped";
 
 export function age(ms) {
@@ -56,6 +56,14 @@ export function mark({ t, p, mono }, status, compact = false, streaming = false,
       });
     }
     return slot.tooltip(streaming ? "Working · streaming output" : "Working").child(indicator);
+  }
+  if (status === "waiting") {
+    const indicator = svg("mods/workspace-chrome/clock.svg").size(10.5).flex_none().text_color(t.accent);
+    const tooltip = "Waiting at the gate";
+    if (compact) return slot.tooltip(tooltip).child(indicator);
+    return ampStatusChip(p, mono, {
+      label: "WAIT", color: t.accent, bg: p.stateTintBg.working, borderColor: `${t.accent}48`, indicator, tooltip,
+    });
   }
   if (status === "done") {
     const indicator = svg("mods/workspace-chrome/check.svg").size(10.5).flex_none()
@@ -105,11 +113,13 @@ export function renderAgentRow(listView, look, a, now, byPriority, labels) {
   const spaceTag = full && agent && title && agent !== title ? title : "";
   const task = (a.agent ? a.agent.task : labels?.["ork.focus"]) || detail;
   const subtitle =
-    task && task !== agent && task !== title
+    a.agent?.update ||
+    (task && task !== agent && task !== title
       ? task
       : !full && agent && title && agent !== title
         ? title
-        : "";
+        : "");
+  if (a.agent?.waits) a = { ...a, status: "waiting" };
   return applyListRow(
     v_flex().id(`agent-${a.address}`).py(subtitle ? 6 : 7).gap(3),
     p,
@@ -126,6 +136,7 @@ export function renderAgentRow(listView, look, a, now, byPriority, labels) {
         a.space_name,
         a.focused && "Current",
         a.status === "blocked" ? "Needs you" : a.status,
+        a.agent?.update,
         task,
       ].filter(Boolean).join(" · "),
     ).tooltip([a.space_name, rawAgent, task, machine].filter(Boolean).join(" · "))
@@ -206,10 +217,11 @@ export function renderAgentSubRow(look, parent, { terminal: k, status, lines }, 
   const etched = (el) => (mono ? el.font_family(mono) : el);
   const pic = appIcon(k.program, AMP_TOKENS.agentRow.iconSize, t);
   const { agent } = describeHelper(k);
-  const title = agent.task || agent.alias || k.program?.name || "Agent";
+  if (agent.waits) status = "waiting";
+  const title = agent.update || agent.task || agent.alias || k.program?.name || "Agent";
   const elapsed = k.created_ms > 0 && k.created_ms <= now ? age(now - k.created_ms) : "";
   const state = k.status === "error" ? "Error" : sections[status] || "Live";
-  const hint = contextLine(title, k.name, k.program?.name, state, elapsed);
+  const hint = contextLine(title, agent.update && agent.task, k.name, k.program?.name, state, elapsed);
   return applyListRow(
     Button.new(`helper-${parent}-${k.address}`).tab_stop(true).flex().focus((s) => s.bg(t.selected))
       .h(26).pl(28).pr(AMP_TOKENS.row.pxSide).items_center(),

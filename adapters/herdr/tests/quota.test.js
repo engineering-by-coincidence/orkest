@@ -12,7 +12,6 @@ import {
   normalizeQuotaAccounts,
   parseBalanceReading,
   quotaWindow,
-  usageSummary,
   walletBalance,
   windowHasPassedReset,
 } from "../shared/quota.js";
@@ -74,16 +73,6 @@ describe("ork quota normalization, passed resets, and credits", () => {
     assert.equal(rows[0].weekly, 72);
     assert.equal(rows[0].surplusPts, 18);
     assert.equal(rows[0].expiringSoon, true);
-
-    const summary = usageSummary(
-      {
-        quotaAccounts: rows,
-        quotaUpdatedAt: "12/23 · 15:00",
-        quotaFetchedAtMs: (nowSec - 60) * 1000,
-      },
-      nowMs,
-    );
-    assert.deepEqual(summary, { label: "Reset pending", warning: true });
   });
 
   it("separates OpenRouter USD API balances from Kiro credits and ignores zero Codex placeholder credits", () => {

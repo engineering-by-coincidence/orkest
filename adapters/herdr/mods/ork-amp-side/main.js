@@ -17,6 +17,7 @@ import {
   settings,
   shared,
   spaces,
+  terminals,
   theme,
   updates,
 } from "herdr";
@@ -45,6 +46,7 @@ import {
   sidebarMode,
   toggleSidebar,
 } from "./shared/sidebar.js";
+import { countBlockedWorkers } from "./shared/worker.js";
 import { SpaceList } from "./spaces.js";
 
 export default class AmpSide extends View {
@@ -128,7 +130,8 @@ export default class AmpSide extends View {
 
   agentsTitle(t, p, list) {
     const mono = ampMonoFont(settings(), shared);
-    const needs = groupedBySpace() ? list.filter((a) => a.status === "blocked").length : 0;
+    const inNeed = () => list.filter((a) => a.status === "blocked").length + countBlockedWorkers(terminals(), list);
+    const needs = groupedBySpace() ? inNeed() : 0;
     return h_flex().gap(6).items_center().flex_none().child(
         div().font_family(mono).text_size(10.5).font_semibold().text_color(p.sectionLabel)
           .child("AGENTS"),

@@ -80,11 +80,12 @@ export function isAgentPane(paneInfo, labels = {}) {
 }
 
 export function resolvePaneStatus(paneStatus, labelState) {
-  if (paneStatus === "error" || paneStatus === "blocked" || labelState === "asking") {
+  if (["error", "blocked"].includes(paneStatus) || ["asking", "blocked"].includes(labelState)) {
     return "blocked";
   }
   if (paneStatus === "done" || paneStatus === "working") return paneStatus;
-  if (labelState === "working") return "working";
+  // The check of a worker that waits in the gate is part of its work.
+  if (labelState === "working" || labelState === "waiting") return "working";
   if (paneStatus) return paneStatus;
   if (labelState === "idle" || labelState === "interrupted") return "idle";
   return "";

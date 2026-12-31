@@ -60,6 +60,11 @@ impl Kept {
 }
 
 impl Points {
+    /// The newest one, unless that is only how the worker began a message.
+    pub(super) fn newest(&self) -> Option<&Point> {
+        self.firm.points.last().map(|entry| &entry.point)
+    }
+
     pub(super) fn hear(&mut self, at: u64, speech: &Speech) {
         if speech.has_markers() {
             self.has_markers = true;

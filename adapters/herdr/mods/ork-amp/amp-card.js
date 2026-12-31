@@ -39,7 +39,7 @@ export function renderInboxItem(view, t, item, isSelected) {
   const subAgents = Array.isArray(item.subAgents) ? item.subAgents : [];
   const repo = repoBasename(item.cwd);
   let report = item.activity;
-  if (item.status === "blocked") {
+  if (item.status === "blocked" && !item.update) {
     let next = "Review session";
     if (item.attention?.startsWith("Permission needed")) next = "Review request";
     if (item.attention?.startsWith("Question")) next = "Reply in session";
@@ -57,20 +57,22 @@ export function renderInboxItem(view, t, item, isSelected) {
   const ageTooltip = isSnoozed ? "Time until restored" : timing.detail || "Status duration";
   const isTight = view.deckWidth < 330;
   const shouldShowStatus =
-    isSnoozed || isSubAgent || subAgents.length > 0 || view.allSpaces || item.status === "blocked";
+    isSnoozed || isSubAgent || subAgents.length > 0 || view.allSpaces || item.waits || item.status === "blocked";
   const isCompact = !isSelected && item.status !== "blocked";
   const nameKey = String(item.shortName || "").toLowerCase();
-  const taskKey = String(item.task || "").toLowerCase();
+  const caption = item.update || item.task;
+  const taskKey = String(caption || "").toLowerCase();
   const modelKey = String(model || "").toLowerCase();
   const redundantSubTask =
     isNested &&
     !isSelected &&
+    !item.update &&
     Boolean(taskKey) &&
     ((nameKey && taskKey.startsWith(nameKey)) || (modelKey && taskKey.startsWith(modelKey)));
   const shouldShowTaskLine = Boolean(
-    item.task &&
-      item.task !== report &&
-      item.task !== context &&
+    caption &&
+      caption !== report &&
+      caption !== context &&
       !redundantSubTask &&
       taskKey !== repo.toLowerCase() &&
       (!isCompact || !report),
@@ -84,7 +86,8 @@ export function renderInboxItem(view, t, item, isSelected) {
   const shouldShowMetadata = Boolean(
     context && (isSelected || (!shouldShowTaskLine && !report) || isSubAgent || isEvent),
   );
-  const status = item.status === "blocked" ? "Needs you" : statusLabel(item.status);
+  const status = item.status === "blocked" ? "Needs you" : item.waits ? "Waiting" : statusLabel(item.status);
+  const statusColor = item.status === "blocked" ? t.blocked : item.waits ? t.accent : t.muted;
   const p = ampPal(t);
   let railColor = isEvent ? t[item.status] : null;
   if (item.current) railColor = p.lcdPhosphorDim;
@@ -215,7 +218,7 @@ export function renderInboxItem(view, t, item, isSelected) {
               ),
           ),
         ).child(div().flex_1()).when(shouldShowStatus, (el) =>
-          el.child(agentLabel(status, item.status === "blocked" ? t.blocked : t.muted)),
+          el.child(agentLabel(status, statusColor)),
         ).when(
           Boolean(age && (!shouldShowStatus || !isTight || isSnoozed || item.status === "idle")),
           (el) => el.child(agentLabel(age, t.muted, true).tooltip(ageTooltip)),
@@ -242,11 +245,12 @@ export function renderInboxItem(view, t, item, isSelected) {
           ),
         ),
     ).children(
-      [report, shouldShowTaskLine && item.task].filter(Boolean).map((line) =>
+      [report, shouldShowTaskLine && caption].filter(Boolean).map((line) =>
         div().w_full().pl(contentInset).text_size(isSelected ? 13 : 12)
           .when(isSelected, (el) => el.font_medium()).line_height(isSelected ? "17px" : "16px")
           .text_color((report && line !== report) || isNested ? t.muted : t.foreground)
-          .tooltip(line).when(isCompact, (text) => text.truncate())
+          .tooltip([line, line === item.update && item.task].filter(Boolean).join(" · "))
+          .when(isCompact, (text) => text.truncate())
           .when(!isCompact, (text) => text.whitespace_normal()).child(line),
       ),
     ).when(shouldShowMetadata || isEvent || Boolean(subBadgeEl), (el) =>

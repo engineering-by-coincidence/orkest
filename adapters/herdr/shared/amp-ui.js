@@ -43,16 +43,6 @@ export function ampExtrudedBevel(p, { isPressed = false } = {}) {
     );
 }
 
-export function ampRecessedFrame(
-  content,
-  p,
-  { isFocused = false, radius = AMP_TOKENS.radius.md } = {},
-) {
-  return div().w_full().rounded(radius).border_r_1().border_b_1()
-    .border_color(isFocused ? p.lcdInsetLight : p.switchBorder)
-    .child(content.rounded(radius).border_t_1().border_l_1().border_color(p.lcdInsetDark));
-}
-
 export function ampGrooves(p, mx = 8, minW = 10) {
   return v_flex().flex_1().min_w(minW).mx(mx).gap(AMP_TOKENS.header.grooveGap).justify_center()
     .child(div().w_full().h(1).bg(p.grooveHiIdle))

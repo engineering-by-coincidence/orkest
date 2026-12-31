@@ -125,45 +125,15 @@ created terminal) and these labels:
 | `ork.harness` | `claude-code`, `codex`, `antigravity`, `opencode` or `kiro`.   |
 | `ork.model`   | The model identifier.                                          |
 | `ork.effort`  | The effort, when one was requested.                            |
-| `ork.state`   | `working`.                                                     |
+| `ork.state`   | `working`, `blocked`, or `waiting` for its turn in the gate.   |
+| `ork.update`  | What says most about it now, in at most 100 characters.        |
 | `ork.focus`   | The first non-empty line of the task, cut to 100 characters.   |
 
-The child terminal closes and disappears when `ork run follow` exits at the end of the run. Workers
-themselves (`ORK_RUN` set) take no part in session labeling.
-
-## Reading worker activity
-
-The terminal of a worker runs `ork run follow <id> --view`, which works in any other terminal as well.
-It has three pages, made from the files of the run without asking a model:
-
-| Key | Page | What it shows |
-| --- | --- | --- |
-| `1` | Overview | How the run stands, what the worker said last and when, what blocks it, milestones, checks and the next step. |
-| `2` | Activity | Messages, failures, steps in the gate and uses of tools in order. Repeated looks at the same thing share a line with their count and time. |
-| `3` | Raw output | The log of the run, as `ork run follow <id>` prints it. |
-
-Tab goes to the next page. Arrows, `j` and `k`, the page keys, `g` and `G` move within one, and `q`
-closes the view while the run goes on.
-
-The overview keeps apart what is established and what a worker says about itself:
-
-| Mark | Means |
-| --- | --- |
-| `✓` passed, `✗` failed | The gate ran this command and saw how it ended. A failure stays until the same command passes. |
-| `•` reported, `→` next | The worker says so. |
-| `⚠` | The worker says that it is blocked. Work that it calls done clears this, and so does a check that had failed and passes now. |
-| `!` | A tool failed, and the worker has said and done nothing since. |
-
-Only commands run through `ork gate` count as checks. While one waits, the page says what runs
-first and that the result is not verified yet. Workers are asked to say when they reach a milestone,
-change direction or are blocked, with `Done:`, `Blocked:` and `Next:` in front where that fits.
-Under what a worker said last stands what it has thought since. One that does neither is shown with
-its last action.
-
-The run and the gate write these events to `events.jsonl` beside the log of the run, checks without
-their arguments, and nothing leaves the machine. A sandbox that keeps commands from writing to
-`~/.cache/ork` hides the checks in it from this page. In a pipe, with `--json`, with `--on` and with
-`TERM=dumb` the flag changes nothing. `NO_COLOR` takes the colours away.
+The view brings `ork.state` and `ork.update` up to date, at most every two seconds. A worker is
+`blocked` when it says so, or when its last check failed and nothing came from it for five minutes.
+One that has only been quiet for that long stays `working`, and its update says for how long. The
+terminal goes when the run ends. [Worker activity](../worker-activity.md) describes its pages.
+Workers (`ORK_RUN` set) take no part in session labeling.
 
 ## Which terminal gets them
 

@@ -31,8 +31,8 @@ OpenCode and Kiro:
   Start the task or question with a short topic safe to display in history. Ork uses the first
   nonblank line, up to 100 characters, as the heading of a new worker conversation.
   With `--after <number>` they go on with a conversation.
-  `ork run follow <number>` shows what a model does, and `ork run steer <number> '...'` tells it
-  something meanwhile. `ork models` lists the exact names of the models that they offer.
+  `ork run follow <number> --view` [shows what a model does](docs/worker-activity.md), `ork run steer
+  <number> '...'` tells it something meanwhile, and `ork models` lists the exact names of the models.
 - **Quota.** `ork quota` shows what is left of each account, when it resets, and whether it lasts until
   then: Claude Code in every home, Codex, Antigravity and Kiro, and the balance at OpenRouter if there is
   a key for it. It asks again when a number is more than three minutes old, or ten for Antigravity.

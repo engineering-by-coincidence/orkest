@@ -17,6 +17,7 @@ pub const TERMINAL_VARIABLE: &str = "HC_TERMINAL_ID";
 pub const SOCKET_VARIABLE: &str = "HC_TERMINAL_SOCKET";
 
 const SESSION_LABEL: &str = "ork.session";
+const RUN_LABEL: &str = "ork.run";
 const QUOTA_LABEL: &str = "ork.quota";
 const SESSION_KEYS: [&str; 9] = [
     SESSION_LABEL, "ork.name", "ork.harness", "ork.model", "ork.effort", "ork.state", "ork.agents",
@@ -58,6 +59,14 @@ pub struct WorkerTerminal<'a> {
     pub directory: &'a Path,
     pub argv: &'a [String],
     pub env: BTreeMap<String, String>,
+}
+
+/// How the worker of a run stands, for the terminal that shows it.
+pub struct WorkerStanding<'a> {
+    pub run: u32,
+    pub state: &'a str,
+    /// Nothing when there is nothing to say.
+    pub update: &'a str,
 }
 
 /// Updates the labels of a session's terminal, and removes any `gone_ids` in the same connection.
@@ -115,6 +124,24 @@ pub fn spawn_worker(
 ) {
     let mut core = Core::connect(&context.socket, None);
     spawn_on(&mut core, context, caller_session_id, worker);
+}
+
+/// Brings the labels of the caller's own terminal up to date. False when that is not the terminal of
+/// this run, and an error when Herdr gives no answer.
+pub fn renew_worker(context: &Context, worker: &WorkerStanding<'_>) -> io::Result<bool> {
+    let mut core = Core::connect(&context.socket, None);
+    let terminal = core.get(&context.terminal)?;
+    if terminal.labels.get(RUN_LABEL) != Some(&worker.run.to_string()) {
+        return Ok(false);
+    }
+    let mut patch = BTreeMap::new();
+    for (key, value) in [("ork.state", worker.state), ("ork.update", worker.update)] {
+        if terminal.labels.get(key).map_or("", String::as_str) != value {
+            patch.insert(key.to_owned(), value.to_owned());
+        }
+    }
+    core.label(&terminal.address, &patch)?;
+    Ok(true)
 }
 
 fn sync_on<Transport: Exchange>(
@@ -326,7 +353,7 @@ fn desired_session_labels<'a>(session: &'a SessionLabels<'a>) -> BTreeMap<&'stat
 fn worker_labels(worker: &WorkerTerminal<'_>) -> BTreeMap<String, String> {
     let run = worker.run.to_string();
     let pairs = [
-        ("ork.run", Some(run.as_str())),
+        (RUN_LABEL, Some(run.as_str())),
         ("ork.harness", Some(worker.harness)),
         ("ork.model", Some(worker.model)),
         ("ork.effort", worker.effort),

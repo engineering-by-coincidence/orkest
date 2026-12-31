@@ -245,6 +245,12 @@ fn a_worker_that_has_gone_quiet_does_not_look_busy() {
 ";
     assert_eq!(overview(&about, &rows, (60, 14)), expected);
 
+    // One more of an earlier row is news as well.
+    let mut looks = row(1000, What::Did("Bash ps aux".to_owned()));
+    looks.to = NOW - 10;
+    let screen = overview(&about, &[looks, rows[0].clone()], (60, 20));
+    assert!(!screen.contains("Nothing new"), "{screen}");
+
     // It is known what these wait for, and one that has just thought is there.
     let waits = State::Checking {
         command: "npm test".to_owned(),

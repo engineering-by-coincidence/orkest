@@ -22,7 +22,6 @@ import {
 import {
   applyAmpCommand,
   refreshAllForAmpView,
-  refreshSelectedScreenForAmpView,
   saveBalanceForView,
 } from "./amp-actions.js";
 import { initAmpViewState, releaseAmpViewState, renderAmpDeskPanel } from "./amp-desk.js";
@@ -44,6 +43,7 @@ import {
   walletReadingFor,
 } from "./shared/controller.js";
 import { cleanText } from "./shared/identity.js";
+import { refreshSelectedScreen } from "./shared/selected-screen.js";
 
 export default class OrkAmpMod extends AgentDesk {
   init(initialProps, cx) {
@@ -200,7 +200,7 @@ export default class OrkAmpMod extends AgentDesk {
     this.screenTerminal = "";
     this.screenLines = [];
     this.screenError = false;
-    if (this.showScreen) cx.spawn(async (asyncCx) => refreshSelectedScreenForAmpView(this, asyncCx));
+    if (this.showScreen) cx.spawn(async (asyncCx) => refreshSelectedScreen(this, asyncCx));
     cx.notify();
   }
 

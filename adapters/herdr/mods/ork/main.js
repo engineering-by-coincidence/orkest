@@ -32,7 +32,6 @@ import {
 } from "./inbox-view.js";
 import {
   refreshAllForView,
-  refreshSelectedScreenForView,
   saveBalanceForView,
 } from "./ork-actions.js";
 import {
@@ -45,6 +44,7 @@ import {
 } from "./shared/controller.js";
 import { cleanText } from "./shared/identity.js";
 import { destination } from "./shared/model.js";
+import { refreshSelectedScreen } from "./shared/selected-screen.js";
 import { DRAWER_MS, renderOrkRoot } from "./ui.js";
 import { renderQuota } from "./usage-view.js";
 
@@ -301,7 +301,7 @@ export default class OrkMod extends AgentDesk {
     this.screenTerminal = "";
     this.screenLines = [];
     this.screenError = false;
-    if (this.showScreen) cx.spawn(async (asyncCx) => refreshSelectedScreenForView(this, asyncCx));
+    if (this.showScreen) cx.spawn(async (asyncCx) => refreshSelectedScreen(this, asyncCx));
     cx.notify();
   }
 

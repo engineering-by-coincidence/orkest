@@ -1,5 +1,6 @@
 //! ork run and ork consult: hand a task or a question to another model, through its own CLI.
 
+mod labels;
 mod policy;
 mod watch;
 

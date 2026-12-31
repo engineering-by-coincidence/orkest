@@ -229,6 +229,11 @@ impl Story {
         &self.rows
     }
 
+    /// The last thing that the worker calls done, or the last command that the gate saw the end of.
+    pub fn milestone(&self) -> Option<&Point> {
+        self.points.newest()
+    }
+
     /// What there is to say about a run that began at `started`, while the gate says `live`.
     pub fn overview(&self, standing: &Standing, started: u64, live: &[Live]) -> Overview {
         let end = match standing {

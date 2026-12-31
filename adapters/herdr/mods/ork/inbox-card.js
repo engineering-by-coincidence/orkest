@@ -107,7 +107,7 @@ export function renderInboxItem(view, t, item, isSelected) {
   const isEvent = Boolean(item.eventKey);
   const repo = repoBasename(item.cwd);
   let report = item.activity;
-  if (item.status === "blocked") {
+  if (item.status === "blocked" && !item.update) {
     let next = "Review session";
     if (item.attention?.startsWith("Permission needed")) next = "Review request";
     if (item.attention?.startsWith("Question")) next = "Reply in session";
@@ -131,8 +131,12 @@ export function renderInboxItem(view, t, item, isSelected) {
   const isShowFooter = Boolean(context || (!isCompact && (age || isEvent)));
   const surface = isEvent ? t.surface : t.canvas;
   const isNeedsYou = item.status === "blocked";
-  const status = isNeedsYou ? "Needs you" : statusLabel(item.status);
+  const status = isNeedsYou ? "Needs you" : item.waits ? "Waiting" : statusLabel(item.status);
+  const statusColor = isNeedsYou ? t.blocked : item.waits ? t.accent : t.muted;
   const edge = item.current ? t.accent : t.muted;
+  const line = item.update || item.task;
+  const note = (text) =>
+    div().w_full().text_size(TYPE.meta).text_color(t.muted).whitespace_normal().line_height("16px").child(text);
 
   const row = v_flex()
     .w_full()
@@ -223,8 +227,8 @@ export function renderInboxItem(view, t, item, isSelected) {
             : div()
                 .flex_none()
                 .text_size(TYPE.meta)
-                .text_color(isNeedsYou ? t.blocked : t.muted)
-                .when(isNeedsYou, (el) => el.font_semibold())
+                .text_color(statusColor)
+                .when(isNeedsYou || item.waits, (el) => el.font_semibold())
                 .child(status),
         )
         .when(!isSnoozed, (el) =>
@@ -259,29 +263,13 @@ export function renderInboxItem(view, t, item, isSelected) {
         ),
     )
     .when(Boolean(report), (el) =>
-      el.child(
-        div()
-          .w_full()
-          .whitespace_normal()
-          .line_height("18px")
-          .text_size(TYPE.body)
-          .font_medium()
-          .text_color(t.foreground)
-          .child(report),
-      ),
+      el.child(div().w_full().whitespace_normal().line_height("18px").text_size(TYPE.body).font_medium()
+        .text_color(t.foreground).child(report)),
     )
-    .when(Boolean(item.task && item.task !== report && item.task !== context), (el) =>
-      el.child(
-        div()
-          .w_full()
-          .text_size(TYPE.body)
-          .line_height("18px")
-          .text_color(report ? t.muted : t.foreground)
-          .tooltip(item.task)
-          .when(isCompact, (text) => text.truncate())
-          .when(!isCompact, (text) => text.whitespace_normal())
-          .child(item.task),
-      ),
+    .when(Boolean(line && line !== report && line !== context), (el) =>
+      el.child(div().w_full().text_size(TYPE.body).line_height("18px").text_color(report ? t.muted : t.foreground)
+        .tooltip(item.task || line).when(isCompact, (text) => text.truncate())
+        .when(!isCompact, (text) => text.whitespace_normal()).child(line)),
     )
     .when(isShowFooter, (el) =>
       el.child(
@@ -299,31 +287,11 @@ export function renderInboxItem(view, t, item, isSelected) {
           ),
       ),
     )
-    .when(details.length > 0, (el) =>
-      el.child(
-        div()
-          .w_full()
-          .text_size(TYPE.meta)
-          .text_color(t.muted)
-          .whitespace_normal()
-          .line_height("16px")
-          .child(details.join(" · ")),
-      ),
-    )
+    .when(details.length > 0, (el) => el.child(note(details.join(" · "))))
     .when(isSelected && Array.isArray(item.subAgents) && item.subAgents.length > 0, (el) =>
       el.children(renderSubAgentLines(item, t)),
     )
-    .when(isSelected && !isSnoozed && Boolean(timing.lifetimeDetail), (el) =>
-      el.child(
-        div()
-          .w_full()
-          .text_size(TYPE.meta)
-          .text_color(t.muted)
-          .whitespace_normal()
-          .line_height("16px")
-          .child(timing.lifetimeDetail),
-      ),
-    )
+    .when(isSelected && !isSnoozed && Boolean(timing.lifetimeDetail), (el) => el.child(note(timing.lifetimeDetail)))
     .when(Boolean(branch), (el) =>
       el.child(
         h_flex()

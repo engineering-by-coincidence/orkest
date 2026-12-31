@@ -169,6 +169,11 @@ impl StandInCore {
         lock(&self.state).calls.clone()
     }
 
+    /// How many clients a silent core has had.
+    pub(super) fn held(&self) -> usize {
+        lock(&self.held_connections).len()
+    }
+
     pub(super) fn clear_calls(&self) {
         let mut state = lock(&self.state);
         state.calls.clear();

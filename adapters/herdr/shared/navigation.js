@@ -5,6 +5,7 @@ import { backgroundTask } from "./background-task.js";
 import { cleanText, isRemoteTerminal, shortMartianName } from "./identity.js";
 import { isAgentPane, paneContext, resolvePaneStatus } from "./pane-model.js";
 import { confirmedPanes } from "./restored.js";
+import { isWaiting, workerUpdate } from "./worker.js";
 
 export const contextLine = (...parts) => [...new Set(parts.filter(Boolean))].join(" · ");
 
@@ -53,7 +54,8 @@ function describeAgent(pane, term, native, sessions) {
   const task = [labels["ork.focus"], session?.task, live].map((s) => cleanText(s, 300)).find((s) => s && !isLaunch(s));
   const status = resolvePaneStatus(native?.status || pane.status, labels["ork.state"]) || "live";
   return { ...pane, title: live, status, program, pinned: Boolean(labels["herdr.pinned"]),
-    agent: { full, alias, task, live, model: labels["ork.model"], name } };
+    agent: { full, alias, task, live, model: labels["ork.model"], name,
+      update: workerUpdate(labels), waits: status === "working" && isWaiting(labels) } };
 }
 
 export function describeHelper(term) {
