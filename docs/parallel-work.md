@@ -22,7 +22,8 @@ Evidence     Failing case, focused check after the fix and any untested boundary
 
 Start independent changes together. If two changes need the same interface, agree on its
 behavior first. Keep a blocked change out of the queue until its prerequisite is ready.
-Use `ork run follow <number>` for progress. Send a non-urgent finding with
+Use `ork run follow <number> --view` for progress, see
+[what it shows](hosts/herdr.md#reading-worker-activity). Send a non-urgent finding with
 `ork mail send --quiet <name> '<finding>'` so an idle recipient stays idle.
 
 ## Review the result

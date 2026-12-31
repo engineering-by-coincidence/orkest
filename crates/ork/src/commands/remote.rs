@@ -211,7 +211,7 @@ fn order<'a>(
             order.option("--asked-as", Some(host));
             order.add("run");
             match action {
-                RunAction::Follow { id } => {
+                RunAction::Follow { id, .. } => {
                     order.add("follow");
                     order.add(&id.to_string());
                 }

@@ -116,7 +116,7 @@ its first prompt to register its account again. A local account cannot fill that
 ## Worker labels
 
 When `ork run` or `ork consult` starts a worker from a terminal of Herdr, it opens a child terminal
-running `<ork> run follow <id>` with `rm: true` and `no_notify: true` (`notify: false` on the
+running `<ork> run follow <id> --view` with `rm: true` and `no_notify: true` (`notify: false` on the
 created terminal) and these labels:
 
 | Label         | Holds                                                          |
@@ -133,27 +133,35 @@ themselves (`ORK_RUN` set) take no part in session labeling.
 
 ## Reading worker activity
 
-A worker terminal shows the run log. Opening `ork run follow <id>` again replays the log from
-the beginning and then streams new output. Piping it produces plain text. With `--json` the
-command waits for the run to end and emits a single report.
+The terminal of a worker runs `ork run follow <id> --view`, which works in any other terminal as well.
+It has three pages, made from the files of the run without asking a model:
 
-The sidebar label describes the task. A command in the log records an attempt. To tell whether
-a check passed, look for its result. For example, if unit tests passed, an integration test
-failed and the worker queued a retry, the fix is still unverified. Repeated queue checks alone
-cannot tell you which other job is blocking the retry.
+| Key | Page | What it shows |
+| --- | --- | --- |
+| `1` | Overview | How the run stands, what the worker said last and when, what blocks it, milestones, checks and the next step. |
+| `2` | Activity | Messages, failures, steps in the gate and uses of tools in order. Repeated looks at the same thing share a line with their count and time. |
+| `3` | Raw output | The log of the run, as `ork run follow <id>` prints it. |
 
-The proposed worker view has three ways to read the same run. Its design and acceptance cases
-are tracked in [issue #101](https://github.com/engineering-by-coincidence/orkest/issues/101).
+Tab goes to the next page. Arrows, `j` and `k`, the page keys, `g` and `G` move within one, and `q`
+closes the view while the run goes on.
 
-| View | What the reader needs |
+The overview keeps apart what is established and what a worker says about itself:
+
+| Mark | Means |
 | --- | --- |
-| Overview | Latest milestone and its age, confirmed state, blocker and next step when known. |
-| Activity | Ordered updates with repeated checks grouped by count and time range. |
-| Raw output | The original follow stream for inspecting individual events. |
+| `✓` passed, `✗` failed | The gate ran this command and saw how it ended. A failure stays until the same command passes. |
+| `•` reported, `→` next | The worker says so. |
+| `⚠` | The worker says that it is blocked. Work that it calls done, or a check that passes, clears this. |
+| `!` | A tool failed, and the worker has said nothing since. |
 
-The overview must work immediately from local events. A worker's report or an optional
-background summary may explain a result. Only the run and its associated jobs can establish
-whether work is queued, running or complete.
+Only commands run through `ork gate` count as checks. While one waits, the page says what runs
+first and that the result is not verified yet. Workers are asked to say when they reach a milestone,
+change direction or are blocked, with `Done:`, `Blocked:` and `Next:` in front where that fits. A
+worker that says nothing is shown with its last action.
+
+The run and the gate write these events to `events.jsonl` beside the log of the run, commands with
+their arguments, and nothing leaves the machine. In a pipe, with `--json`, with `--on` and with
+`TERM=dumb` the flag changes nothing. `NO_COLOR` takes the colours away.
 
 ## Which terminal gets them
 

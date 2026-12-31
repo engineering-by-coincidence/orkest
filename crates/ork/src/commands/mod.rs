@@ -141,7 +141,9 @@ fn run_task(
     environment: &Environment,
 ) -> Result<ExitCode, Error> {
     let is_answered = match (action, request) {
-        (Some(RunAction::Follow { id }), _) => delegate::follow(*id, origin, format, environment)?,
+        (Some(RunAction::Follow { id, view }), _) => {
+            delegate::follow(*id, *view, origin, format, environment)?
+        }
         (Some(RunAction::Steer { id, text }), _) => {
             delegate::steer(*id, text, origin, environment)?;
             true

@@ -45,6 +45,7 @@ pub(crate) struct Environment {
     pub(crate) is_worker: bool,
     /// The run of that agent. One that ork only asks for its quota has none.
     pub(crate) run: Option<u32>,
+    pub(crate) pages: Pages,
     /// The name this binary was started by, for messages that tell someone to run it.
     pub(crate) program: String,
     /// The name of this machine, without its domain and in lower case.
@@ -70,6 +71,16 @@ pub(crate) struct Caller {
     pub(crate) id: String,
     /// What leads to it from outside.
     pub(crate) route: Route,
+}
+
+/// What a terminal can show, if there is one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Pages {
+    /// One line after the other. What only passes output on says that it is dumb, or nothing.
+    None,
+    /// The user wants no colours.
+    Plain,
+    Coloured,
 }
 
 /// The time since 1970.
@@ -161,6 +172,7 @@ impl Environment {
             gate_held: text(GATE_HELD).and_then(|process| process.parse().ok()),
             is_worker: std::env::var_os(RUN).is_some(),
             run: text(RUN).and_then(|run| run.parse().ok()),
+            pages: pages(text),
             parent,
         }
     }
@@ -291,6 +303,14 @@ impl Environment {
         let is_this =
             fs::canonicalize(&found).ok()? == fs::canonicalize(self.executable.as_ref()?).ok()?;
         is_this.then_some(found)
+    }
+}
+
+fn pages(text: impl Fn(&'static str) -> Option<String>) -> Pages {
+    match (text("TERM").as_deref(), text("NO_COLOR")) {
+        (None | Some("dumb"), _) => Pages::None,
+        (_, Some(_)) => Pages::Plain,
+        (_, None) => Pages::Coloured,
     }
 }
 

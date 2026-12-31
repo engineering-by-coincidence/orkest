@@ -333,8 +333,15 @@ fn follow_steer_and_remote_status_caller_work_across_ssh() {
     assert!(remote_worker_input(&pair).ends_with("Use\n\nspaces"));
 
     let follow_a = pair.sandbox.ork(&["--on", HOST, "run", "follow", "1"]);
-    let follow_b = pair.sandbox.ork(&["--on", HOST, "run", "follow", "1"]);
-    assert_eq!(follow_a.stdout, follow_b.stdout);
+    // The pages are for a run on this machine.
+    let follow_b = pair
+        .sandbox
+        .ork(&["--on", HOST, "run", "follow", "1", "--view"]);
+    assert_eq!(
+        (&follow_a.stdout, &follow_a.stderr),
+        (&follow_b.stdout, &follow_b.stderr)
+    );
+    assert!(!pair.ssh_args().pop().unwrap().contains("--view"));
     assert!(follow_a.stdout.contains("Working there."));
     assert!(
         follow_a

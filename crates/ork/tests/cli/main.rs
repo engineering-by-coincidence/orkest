@@ -29,5 +29,6 @@ mod sandbox;
 mod setup;
 mod status;
 mod support;
+mod terminal;
 mod wake;
 mod worker;

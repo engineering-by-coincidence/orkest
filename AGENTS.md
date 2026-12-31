@@ -35,7 +35,7 @@ A new top-level entry must be added to the allowlist in `crates/xtask/src/struct
   lines.
 - **Suppressions give their reason.** Write `#[expect(lint, reason = "...")]`, never `#[allow]`.
 - **One place reads the environment and one place prints.** In the binary those are
-  `environment.rs` and `output.rs`. Everything else takes values and returns reports, so it can be
+  `environment.rs` and `output.rs` with its modules. Everything else takes values and returns reports, so it can be
   tested without globals.
 - **Size.** A source file has at most 500 lines and a Markdown file 200. Shipped Rust has at most
   31,000 lines in total, `adapters/` 33,000 (with source lines of at most 140 characters), and the

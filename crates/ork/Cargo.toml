@@ -23,6 +23,9 @@ rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rustix = { workspace = true, features = ["pipe"] }
 

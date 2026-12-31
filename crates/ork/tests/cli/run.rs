@@ -4,6 +4,7 @@ mod allowance;
 mod events;
 mod jobs;
 mod steer;
+mod view;
 mod worktree;
 
 use std::ffi::OsStr;

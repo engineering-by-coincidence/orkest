@@ -273,6 +273,11 @@ impl Runs {
         fs::read_to_string(self.path(id).join(ANSWER)).ok()
     }
 
+    /// What the worker of a run was told first, if it got that far.
+    pub fn prompt(&self, id: u32) -> Option<String> {
+        fs::read_to_string(self.path(id).join(PROMPT)).ok()
+    }
+
     /// How a run stands. Whoever has its record may have read that before the run ended.
     pub fn standing(&self, record: &Record) -> Standing {
         match (&record.failure, record.seconds) {

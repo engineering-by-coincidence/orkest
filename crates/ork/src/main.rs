@@ -12,6 +12,7 @@ mod herdr;
 mod output;
 mod table;
 mod texts;
+mod view;
 
 use std::process::ExitCode;
 

@@ -161,6 +161,12 @@ impl Invocation {
         self
     }
 
+    /// Gives the program these in place of its standard input and output.
+    pub(crate) fn between(mut self, input: impl Into<Stdio>, output: impl Into<Stdio>) -> Self {
+        self.command.stdin(input).stdout(output);
+        self
+    }
+
     pub(crate) fn run(self) -> Run {
         self.start().finish()
     }

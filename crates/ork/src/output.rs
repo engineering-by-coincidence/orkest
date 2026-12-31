@@ -1,4 +1,6 @@
-//! The only module that writes to the terminal.
+//! The only module that writes to the terminal, with the one below it for whole pages.
+
+mod terminal;
 
 use std::fmt::Display;
 use std::fs::File;
@@ -10,6 +12,7 @@ use ork_gate::Streams;
 use ork_harness::Answer;
 use serde::Serialize;
 
+pub(crate) use self::terminal::Terminal;
 use crate::error::Error;
 
 #[derive(Clone, Copy, Debug)]
@@ -109,9 +112,18 @@ fn place(stream: &impl AsFd) -> Option<(u64, u64)> {
     Some((file.dev(), file.ino()))
 }
 
+/// In front of every line of an entry in the log of a worker but the first.
+const INDENT: &str = "      ";
+
 /// Formats and streams the log of a worker to standard output.
 pub(crate) struct Follower {
     is_terminal: bool,
+    thoughts: Thoughts,
+}
+
+/// Tells the thoughts in the log of a worker from the rest. One can go on over several lines.
+#[derive(Default)]
+pub(crate) struct Thoughts {
     in_thought: bool,
 }
 
@@ -123,7 +135,7 @@ impl Follower {
     pub(crate) fn new() -> Self {
         Self {
             is_terminal: io::stdout().is_terminal(),
-            in_thought: false,
+            thoughts: Thoughts::default(),
         }
     }
 
@@ -150,41 +162,34 @@ impl Follower {
                 Some(line) => (line, "\n"),
                 None => (piece, ""),
             };
-            self.render_line(line, ending, &mut out);
+            let (text, thought) = self.thoughts.split(line);
+            out.push_str(text);
+            if let Some(thought) = thought {
+                out.push_str("\x1b[2m");
+                out.push_str(thought);
+                out.push_str("\x1b[0m");
+            }
+            out.push_str(ending);
         }
         out
     }
+}
 
-    fn render_line(&mut self, line: &str, ending: &str, out: &mut String) {
+impl Thoughts {
+    /// The start of a line, and what is a thought after that.
+    pub(crate) fn split<'a>(&mut self, line: &'a str) -> (&'a str, Option<&'a str>) {
         if line.is_empty() {
-            out.push_str(ending);
-            return;
+            return (line, None);
         }
-        if let Some(rest) = line.strip_prefix("      ") {
-            if self.in_thought {
-                out.push_str("      \x1b[2m");
-                out.push_str(rest);
-                out.push_str("\x1b[0m");
-            } else {
-                out.push_str(line);
-            }
-            out.push_str(ending);
-            return;
+        if line.starts_with(INDENT) {
+            let parts = line.split_at_checked(INDENT.len());
+            let parts = parts.filter(|_| self.in_thought);
+            return parts.map_or((line, None), |(start, rest)| (start, Some(rest)));
         }
-        if let Some((prefix, body)) = split_timestamp(line)
-            && let Some(thought) = body.strip_prefix("thinking: ")
-        {
-            self.in_thought = true;
-            out.push_str(prefix);
-            out.push_str("\x1b[2m");
-            out.push_str(thought);
-            out.push_str("\x1b[0m");
-            out.push_str(ending);
-            return;
-        }
-        self.in_thought = false;
-        out.push_str(line);
-        out.push_str(ending);
+        let thought = split_timestamp(line)
+            .and_then(|(time, text)| Some((time, text.strip_prefix("thinking: ")?)));
+        self.in_thought = thought.is_some();
+        thought.map_or((line, None), |(time, thought)| (time, Some(thought)))
     }
 }
 
@@ -221,14 +226,14 @@ fn plain(text: impl Display) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Follower;
+    use super::{Follower, Thoughts};
 
     #[test]
     fn thoughts_are_prefixed_for_pipes_and_dimmed_for_terminals() {
         let log = " 0:05 thinking: First\x1b[31m line.\n\n      Second line.\n 0:06 Answer.\n";
         let mut piped = Follower {
             is_terminal: false,
-            in_thought: false,
+            thoughts: Thoughts::default(),
         };
         assert_eq!(
             piped.render(log),
@@ -237,7 +242,7 @@ mod tests {
 
         let mut tty = Follower {
             is_terminal: true,
-            in_thought: false,
+            thoughts: Thoughts::default(),
         };
         assert_eq!(
             tty.render(log),
