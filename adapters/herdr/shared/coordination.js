@@ -75,14 +75,16 @@ function duration(ms) {
 
 function attentionCard(view, t, row, { control, GUTTER, TYPE, p, tk }) {
   const title = row.attention || row.task || "Waiting for input";
+  const reason = row.update === title ? "" : row.update;
   const about = [row.machine || row.space || repoBasename(row.cwd), row.harness, row.shortName];
   const detail = [...new Set(about.filter((label) => label && label !== title))].join(" · ");
   const ink = mixColors(p?.lcdInkFocus || t.foreground, t.blocked, 0.55);
   const radius = tk?.radius.md ?? 8;
   const card = control("inspect-request" + row.id, t).relative().w_full().flex_none().flex().items_center()
     .px(GUTTER).py(10).gap(8).rounded(radius).bg(p?.lcdBg || t.surface).border_1().border_color(mixColors(t.border, t.blocked, 0.62))
-    .hover((s) => s.bg(p?.lcdSlotHover || t.hover).border_color(t.blocked)).accessibility_label("Inspect " + title + " " + detail)
-    .tooltip(title).on_click((_ev, cx) => view.inspectAgent(row, cx))
+    .hover((s) => s.bg(p?.lcdSlotHover || t.hover).border_color(t.blocked))
+    .accessibility_label(["Inspect", title, reason, detail].filter(Boolean).join(" "))
+    .tooltip([title, reason].filter(Boolean).join("\n")).on_click((_ev, cx) => view.inspectAgent(row, cx))
     .when(Boolean(p), (el) => el.child(ampVfdGlassBg(p)).child(div().absolute().left(0).top(0).bottom(0).w(tk.row.railWidth).bg(t.blocked)))
     .child(attentionGlow(t.blocked, radius))
     .child(v_flex().min_w(0).flex_1().gap(4)
@@ -92,6 +94,8 @@ function attentionCard(view, t, row, { control, GUTTER, TYPE, p, tk }) {
         .child(formatRelativeAge(row.since)))
       .child(div().w_full().text_size(TYPE.title).font_semibold().text_color(p?.lcdInkFocus || t.foreground)
         .whitespace_normal().line_height("18px").max_h(54).overflow_hidden().child(title))
+      .when(Boolean(reason), (el) => el.child(div().w_full().text_size(TYPE.body).text_color(ink)
+        .whitespace_normal().line_height("16px").max_h(32).overflow_hidden().child(reason)))
       .child(div().w_full().text_size(TYPE.meta).text_color(p?.lcdQuotaOkText || t.muted).truncate().child(detail)))
     .child(div().text_size(22).text_color(ink).child("›"));
   return div().w_full().flex_none().px(GUTTER).pt(GUTTER).child(card);

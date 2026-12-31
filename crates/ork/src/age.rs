@@ -10,6 +10,23 @@ pub(crate) fn age(seconds: u64) -> String {
     }
 }
 
+/// How long something takes, with minutes beside hours: 45s, 19m or 1h 04m.
+pub(crate) fn span(seconds: u64) -> String {
+    match seconds {
+        0..3600 => age(seconds),
+        3600..86_400 => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
+        _ => format!("{}d {:02}h", seconds / 86_400, seconds % 86_400 / 3600),
+    }
+}
+
+/// How long ago something was. Seconds would change all the time and tell nobody more.
+pub(crate) fn ago(seconds: u64) -> String {
+    match seconds {
+        0..60 => "just now".to_owned(),
+        _ => format!("{} ago", age(seconds)),
+    }
+}
+
 /// Time until a reset, retaining minutes beside hours.
 pub(crate) fn until(seconds: u64) -> String {
     match seconds {
@@ -49,7 +66,21 @@ pub(crate) fn utc(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{age, utc};
+    use super::{age, ago, span, utc};
+
+    #[test]
+    fn a_span_has_two_units_from_an_hour_on() {
+        for (seconds, expected) in [
+            (45, "45s"),
+            (1199, "19m"),
+            (3840, "1h 04m"),
+            (86_399, "23h 59m"),
+            (97_200, "1d 03h"),
+        ] {
+            assert_eq!(span(seconds), expected);
+        }
+        assert_eq!((ago(59), ago(60)), ("just now".into(), "1m ago".into()));
+    }
 
     #[test]
     fn utc_formats_epoch_seconds() {

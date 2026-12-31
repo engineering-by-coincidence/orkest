@@ -116,7 +116,7 @@ its first prompt to register its account again. A local account cannot fill that
 ## Worker labels
 
 When `ork run` or `ork consult` starts a worker from a terminal of Herdr, it opens a child terminal
-running `<ork> run follow <id>` with `rm: true` and `no_notify: true` (`notify: false` on the
+running `<ork> run follow <id> --view` with `rm: true` and `no_notify: true` (`notify: false` on the
 created terminal) and these labels:
 
 | Label         | Holds                                                          |
@@ -125,11 +125,15 @@ created terminal) and these labels:
 | `ork.harness` | `claude-code`, `codex`, `antigravity`, `opencode` or `kiro`.   |
 | `ork.model`   | The model identifier.                                          |
 | `ork.effort`  | The effort, when one was requested.                            |
-| `ork.state`   | `working`.                                                     |
+| `ork.state`   | `working`, `blocked`, or `waiting` for its turn in the gate.   |
+| `ork.update`  | What says most about it now, in at most 100 characters.        |
 | `ork.focus`   | The first non-empty line of the task, cut to 100 characters.   |
 
-The child terminal closes and disappears when `ork run follow` exits at the end of the run. Workers
-themselves (`ORK_RUN` set) take no part in session labeling.
+The view brings `ork.state` and `ork.update` up to date, at most every two seconds. A worker is
+`blocked` when it says so, or when its last check failed and nothing came from it for five minutes.
+One that has only been quiet for that long stays `working`, and its update says for how long. The
+terminal goes when the run ends. [Worker activity](../worker-activity.md) describes its pages.
+Workers (`ORK_RUN` set) take no part in session labeling.
 
 ## Which terminal gets them
 

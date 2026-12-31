@@ -5,13 +5,16 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ork_harness::{Launcher, News, Stream, Turn};
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::credits::CreditStop;
-use crate::{ADDITION, ANSWER, COMPLAINTS, Kind, PAUSE, Run, RunError, TAKEN, VARIABLE};
+use crate::events;
+use crate::{
+    ADDITION, ANSWER, COMPLAINTS, Event, Kind, PAUSE, Run, RunError, TAKEN, VARIABLE, What,
+};
 
 /// How long a worker that has closed its output gets to end by itself.
 const LAST: Duration = Duration::from_secs(5);
@@ -79,13 +82,15 @@ struct End {
 
 impl Run {
     /// Lets the worker do what it is told, for so long at most, and tells it more if someone wants
-    /// that. When its CLI gives up because of a refusal, it is sent back to work with the other text.
-    /// Returns its answer. If there is none, the record says why.
+    /// that, in the words that `addition` puts around it. When its CLI gives up because of a refusal,
+    /// it is sent back to work with the other text. Returns its answer. If there is none, the record
+    /// says why.
     pub fn work(
         &mut self,
         launcher: &Launcher,
         text: &str,
         after_refusal: &str,
+        addition: fn(&str) -> String,
         limit: Duration,
     ) -> Result<Option<String>, RunError> {
         let mut text = text.to_owned();
@@ -97,15 +102,20 @@ impl Run {
                 self.end(Err(error.to_string()));
             });
             let end = turn?;
-            (text, from_addition) = match end.addition {
-                Some(addition) => (addition, true),
+            from_addition = end.addition.is_some();
+            let told = match end.addition {
+                Some(added) => {
+                    text = addition(&added);
+                    added
+                }
                 None if end.gave_up && returns < MOST_RETURNS => {
                     returns += 1;
-                    (after_refusal.to_owned(), false)
+                    after_refusal.clone_into(&mut text);
+                    text.clone()
                 }
                 None => return Ok(self.end(end.outcome)),
             };
-            self.log(&format!("> {text}"));
+            self.log(&format!("> {text}"), What::Told(told));
         }
     }
 
@@ -248,12 +258,19 @@ impl Run {
             if !matches!(it, News::Failed(_)) && std::mem::take(pending_taken) {
                 let _ = fs::remove_file(self.directory.join(TAKEN));
             }
-            self.log(&match it {
-                News::Thought(text) => format!("thinking: {}", text.trim()),
-                News::Said(text) => text.trim().to_owned(),
-                News::Did(call) => format!("- {call}"),
-                News::Failed(reason) => format!("! {reason}"),
-            });
+            let (line, what) = match it {
+                News::Thought(text) => {
+                    let text = text.trim().to_owned();
+                    (format!("thinking: {text}"), What::Thought(text))
+                }
+                News::Said(text) => {
+                    let text = text.trim().to_owned();
+                    (text.clone(), What::Said(text))
+                }
+                News::Did(call) => (format!("- {call}"), What::Did(call)),
+                News::Failed(reason) => (format!("! {reason}"), What::Failed(reason)),
+            };
+            self.log(&line, what);
         }
         // Now there is something to go on with, even if this process is killed.
         let session = stream.session();
@@ -274,7 +291,8 @@ impl Run {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
                 if !self.rename_failed {
-                    self.log(&format!("! could not claim {ADDITION}: {e}"));
+                    let reason = format!("could not claim {ADDITION}: {e}");
+                    self.log(&format!("! {reason}"), What::Failed(reason));
                     self.rename_failed = true;
                 }
                 None
@@ -282,10 +300,15 @@ impl Run {
         }
     }
 
-    /// This is for those who look on, so a failure is no reason to stop the work.
-    fn log(&mut self, text: &str) {
-        let entry = entry(self.begun.elapsed().as_secs(), text);
-        let _ = self.log.write_all(entry.as_bytes());
+    /// Writes down what happened, as text and with its kind. This is for those who look on, so a
+    /// failure is no reason to stop the work.
+    fn log(&mut self, text: &str, what: What) {
+        let seconds = self.begun.elapsed().as_secs();
+        let _ = self.log.write_all(entry(seconds, text).as_bytes());
+        // By the same clock as the gate, which writes here too.
+        let at = SystemTime::now().duration_since(UNIX_EPOCH);
+        let at = at.map_or(self.record.started, |it| it.as_secs());
+        let _ = events::add(&self.events, &Event { at, what });
     }
 
     /// What the CLI wrote to its standard error, as far as it is of use.

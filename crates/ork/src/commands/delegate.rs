@@ -1,28 +1,38 @@
 //! ork run and ork consult: hand a task or a question to another model, through its own CLI.
 
+mod labels;
 mod policy;
+mod watch;
 
 use std::path::Path;
-use std::{fmt, io};
+use std::time::Duration;
+use std::{fmt, io, thread};
 
 use ork_delegation::{
-    Kind, Order, Record, Run, RunError, Runs, Steered, real_directory, verify_codex_log,
+    Kind, Order, Record, Run, RunError, Runs, Standing, Steered, real_directory, verify_codex_log,
 };
+use ork_gate::Gate;
 use ork_harness::{Launcher, Worker};
 use ork_home::Home;
 use ork_sessions::{Session, Sessions, worktree};
+use rustix::process::{Signal, kill_current_process_group};
 use serde::Serialize;
 
 use self::policy::{check_allowance, check_policy, watched_codex_home};
+use self::watch::End;
 use crate::age::age;
 use crate::cli::Request;
 use crate::commands::remote::Origin;
 use crate::commands::{home, running, text};
-use crate::environment::{self, Environment};
+use crate::environment::{self, Environment, Pages};
 use crate::error::Error;
 use crate::herdr;
-use crate::output::{self, Format};
+use crate::output::{self, Format, Terminal};
 use crate::texts;
+
+/// A run that is over so soon after its start gets no pages. The terminal that Herdr opens for a
+/// worker can come up after one that failed at once, and has to close by itself.
+const NEW: u64 = 30;
 
 #[derive(Serialize)]
 struct Report {
@@ -76,6 +86,7 @@ pub(crate) fn run(
         &prepared.launcher,
         &prepared.prompt,
         texts::AFTER_REFUSAL,
+        texts::addition,
         request.limit,
     );
     let report = Report {
@@ -178,30 +189,53 @@ fn prepare(
     })
 }
 
-/// Shows what a worker does until it has ended. False if there is no answer.
+/// Shows what a worker does until it has ended, on pages if someone wants that and can see them.
+/// False if there is no answer.
 pub(crate) fn follow(
     id: u32,
+    on_pages: bool,
     origin: Origin<'_>,
     format: Format,
     environment: &Environment,
 ) -> Result<bool, Error> {
-    let runs = Runs::new(home(environment)?.root());
+    let home = home(environment)?;
+    let runs = Runs::new(home.root());
     let command = origin.command(&environment.program);
     let find = || {
         let record = runs.find(id);
         record.map_err(|error| failure(error, &runs, &command))
     };
-    find()?;
-    let mut shown = Ok(());
-    let mut follower = output::Follower::new();
-    let looked = runs.follow(id, |news| {
-        if matches!(format, Format::Text) {
-            shown = follower.passage(news);
+    let mut record = find()?;
+    if runs.standing(&record) == Standing::Stopped {
+        // It may have ended between the two. Nobody changes the record after that.
+        record = find()?;
+    }
+    let age = environment::now().as_secs().saturating_sub(record.started);
+    let has_pages = on_pages
+        && matches!(format, Format::Text)
+        && environment.pages != Pages::None
+        && Terminal::is_there()
+        && (age >= NEW || runs.standing(&record) == Standing::GoesOn);
+    if has_pages {
+        match watch::watch(&runs, &record, Gate::new(home.root()), environment)? {
+            End::Over => {}
+            End::Closed => {
+                output::note(&format!(
+                    "run {id} goes on\nto watch it again: {command} run follow {id} --view"
+                ));
+                return Ok(true);
+            }
+            End::Interrupted => {
+                // The terminal did not send this, because the pages had taken it over.
+                let _ = kill_current_process_group(Signal::INT);
+                // Another thread may be the one that gets it.
+                thread::sleep(Duration::from_secs(1));
+                return Ok(false);
+            }
         }
-        shown.is_ok()
-    });
-    looked.map_err(Error::Look)?;
-    shown?;
+    } else {
+        print_log(id, &runs, format)?;
+    }
     let report = Report {
         record: find()?,
         answer: runs.answer(id),
@@ -211,6 +245,20 @@ pub(crate) fn follow(
     }
     output::note(&conclusion(&report.record, &command));
     Ok(report.answer.is_some())
+}
+
+/// Passes on the log of a run until that has ended.
+fn print_log(id: u32, runs: &Runs, format: Format) -> Result<(), Error> {
+    let mut shown = Ok(());
+    let mut follower = output::Follower::new();
+    let looked = runs.follow(id, |news| {
+        if matches!(format, Format::Text) {
+            shown = follower.passage(news);
+        }
+        shown.is_ok()
+    });
+    looked.map_err(Error::Look)?;
+    Ok(shown?)
 }
 
 /// Tells a worker something while it works.
@@ -230,7 +278,7 @@ pub(crate) fn steer(
     }
     let command = origin.command(&environment.program);
     let steered = runs
-        .steer(id, &texts::addition(&text))
+        .steer(id, &text)
         .map_err(|error| failure(error, &runs, &command))?;
     let note = match steered {
         Steered::Arrived => format!("run {id} was interrupted, and goes on with that"),

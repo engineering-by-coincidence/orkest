@@ -168,15 +168,6 @@ export function harnessIconSpec(harness, liveProgram = null) {
   return HARNESS_ICONS[key] || { icon: "icons/agent.svg", tint: true };
 }
 
-export function isRedundantHarnessBadge(shortName, harness) {
-  const left = cleanText(shortName, 60).toLowerCase();
-  const right = cleanText(harness, 32).toLowerCase();
-  if (!left || !right || left === right || left.startsWith(right) || right.startsWith(left)) {
-    return true;
-  }
-  return right === "agy" && left.startsWith("antigravity");
-}
-
 export function repoBasename(cwd) {
   if (typeof cwd !== "string" || !cwd.trim()) return "";
   // Orkest uses the shared Git directory as the project identity, including for linked worktrees.
@@ -308,13 +299,6 @@ export function normalizeStatus(rawStatus, asking = null) {
   if (["done", "complete", "completed", "accepted", "supported", "finished"].includes(lower)) {
     return "done";
   }
-  return "idle";
-}
-
-export function statusColorKey(status) {
-  if (status === "blocked") return "blocked";
-  if (status === "working") return "working";
-  if (status === "done") return "done";
   return "idle";
 }
 

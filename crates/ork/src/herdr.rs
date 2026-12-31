@@ -210,6 +210,7 @@ pub(crate) fn spawn_worker(
         "run".to_owned(),
         "follow".to_owned(),
         record.id.to_string(),
+        "--view".to_owned(),
     ];
     let env = BTreeMap::from([(
         ork_home::VARIABLE.to_owned(),

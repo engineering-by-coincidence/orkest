@@ -5,8 +5,10 @@
 //! was stopped from outside.
 
 mod credits;
+mod events;
 mod look;
 mod policy;
+mod story;
 mod work;
 
 use std::error::Error;
@@ -20,8 +22,11 @@ use ork_home::{at, create_private, replace};
 use serde::{Deserialize, Serialize};
 
 pub use crate::credits::verify_codex_log;
-pub use crate::look::Steered;
+pub use crate::look::{Seen, Steered, Watch};
 pub use crate::policy::{Policy, Refusal, is_host};
+pub use crate::story::{
+    Event, Job, Live, Mark, Note, Overview, Point, Row, Standing, State, Step, Story, What,
+};
 
 /// Set for a worker, and for everything it starts. It holds the number of the run.
 pub const VARIABLE: &str = "ORK_RUN";
@@ -34,6 +39,8 @@ const KEPT: usize = 100;
 const RECORD: &str = "record.json";
 const PROMPT: &str = "prompt.md";
 const LOG: &str = "log.txt";
+/// The same with the kind of each event, one JSON object on a line. The gate adds to it as well.
+const EVENTS: &str = "events.jsonl";
 const COMPLAINTS: &str = "stderr.txt";
 const ANSWER: &str = "answer.md";
 
@@ -105,6 +112,7 @@ pub struct Run {
     directory: PathBuf,
     begun: Instant,
     log: File,
+    events: File,
     credits_watch: Option<credits::CreditsWatch>,
     rename_failed: bool,
     lock: File,
@@ -239,6 +247,7 @@ impl Runs {
                 failure: None,
             },
             log: File::create(directory.join(LOG))?,
+            events: events::create(&directory)?,
             directory,
             begun: Instant::now(),
             credits_watch: None,
@@ -262,6 +271,21 @@ impl Runs {
     /// The answer of a run, if it has given one.
     pub fn answer(&self, id: u32) -> Option<String> {
         fs::read_to_string(self.path(id).join(ANSWER)).ok()
+    }
+
+    /// What the worker of a run was told first, if it got that far.
+    pub fn prompt(&self, id: u32) -> Option<String> {
+        fs::read_to_string(self.path(id).join(PROMPT)).ok()
+    }
+
+    /// How a run stands. Whoever has its record may have read that before the run ended.
+    pub fn standing(&self, record: &Record) -> Standing {
+        match (&record.failure, record.seconds) {
+            (Some(reason), _) => Standing::Failed(reason.clone()),
+            (None, Some(_)) => Standing::Answered,
+            (None, None) if is_going_on(&self.path(record.id)) => Standing::GoesOn,
+            (None, None) => Standing::Stopped,
+        }
     }
 
     /// The runs that are going on, the oldest first.

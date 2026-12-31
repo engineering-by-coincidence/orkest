@@ -217,6 +217,35 @@ fn list_files(names: &[String]) -> String {
     }
 }
 
+/// What fills the overview of a run while it goes on. A message without a call ends the turn of most
+/// agents, so this says that the work goes on.
+const PROGRESS: &str = "\
+    While you work, say in passing and in a sentence or two when you reach a milestone, change \
+    direction or are blocked. Begin a line with `Done:`, `Blocked:` or `Next:` where that fits, leave \
+    out routine checks, and go on without waiting for an answer.";
+
+/// What the first line of a new thread begins with, for a question and for a task.
+const ROLES: [&str; 2] = ["Question · ", "Task · "];
+
+/// How the parts of an order begin that ork writes itself, in front of the task.
+const PREAMBLE: [&str; 4] = [
+    "Another agent ",
+    "Copied from the main ",
+    "Files from the main ",
+    "Could not copy from the main ",
+];
+
+/// The topic of a task, out of the order that a worker was given.
+pub(crate) fn topic(order: &str) -> String {
+    let first = order.lines().next().unwrap_or_default();
+    if let Some(topic) = ROLES.iter().find_map(|role| first.strip_prefix(role)) {
+        return topic.to_owned();
+    }
+    let mut parts = order.split("\n\n");
+    let is_task = |part: &&str| !PREAMBLE.iter().any(|start| part.starts_with(start));
+    ork_sessions::caption(parts.find(is_task).unwrap_or(first))
+}
+
 /// A new thread starts with the same short subject that Herdr shows. Some harnesses
 /// use the start of the first message as the title in their history.
 pub(crate) fn order(
@@ -227,28 +256,29 @@ pub(crate) fn order(
     new_thread: bool,
 ) -> String {
     let rules = match kind {
-        Kind::Consult => "\
-            Another agent asks you the question below. Your last message goes back to it as the answer, \
-            so put everything into that one. You can read the files here, but you cannot change \
-            anything. What is refused stays refused: do not look for a way around it. Say where you \
-            found what you claim, and what you could not check."
-            .to_owned(),
+        Kind::Consult => format!(
+            "Another agent asks you the question below. {PROGRESS} Your last message goes back to it as \
+             the answer, so put everything into that one. You can read the files here, but you cannot \
+             change anything. What is refused stays refused: do not look for a way around it. Say where \
+             you found what you claim, and what you could not check."
+        ),
         Kind::Run => format!(
             "Another agent gives you the task below. Nobody can answer a question while you work, so \
              decide what is open yourself. Change files in this directory only. Do not commit, push or \
              switch branches unless the task says so. If something is refused, do what the refusal says or \
              leave it, and do not look for a way around it. Other agents share this machine, so put \
-             `{program} gate --` in front of a full test run or a build. Your last message goes back to the other agent as your report: \
+             `{program} gate --` in front of a full test run or a build. {PROGRESS} Your last message goes back to the other agent as your report: \
              what you changed, what you checked and how that went, what you decided, and what is still \
              open."
         ),
     };
     let heading = if new_thread {
+        let [question, task] = ROLES;
         let role = match kind {
-            Kind::Consult => "Question",
-            Kind::Run => "Task",
+            Kind::Consult => question,
+            Kind::Run => task,
         };
-        format!("{role} · {}\n\n", ork_sessions::caption(text))
+        format!("{role}{}\n\n", ork_sessions::caption(text))
     } else {
         String::new()
     };
@@ -272,9 +302,38 @@ pub(crate) fn addition(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use ork_delegation::Kind;
     use ork_harness::Harness;
+    use ork_worktree::{LeftOut, Report};
 
-    use super::{Access, MAX_GUIDE_BYTES, guide};
+    use super::{Access, MAX_GUIDE_BYTES, copied_files, guide, order, topic};
+
+    #[test]
+    fn an_order_still_tells_its_topic() {
+        let task = "\n  Refine   night clouds\n\nKeep them sparse.";
+        let left_out = Report {
+            left_out: Some(LeftOut::GitTimedOut),
+            ..Report::default()
+        };
+        let copied = Report {
+            copied: vec![".env".into()],
+            ..Report::default()
+        };
+        for files in [None, copied_files(&left_out), copied_files(&copied)] {
+            for (kind, new_thread) in [
+                (Kind::Run, true),
+                (Kind::Run, false),
+                (Kind::Consult, true),
+                (Kind::Consult, false),
+            ] {
+                let order = order(kind, files.as_deref(), task, "ork", new_thread);
+                assert_eq!(topic(&order), "Refine night clouds", "{order}");
+            }
+        }
+        // One that goes on with the same work gets nothing but the text.
+        assert_eq!(topic("Go on.\n\nMore."), "Go on.");
+        assert_eq!(topic(""), "");
+    }
 
     #[test]
     fn the_guide_fits_within_the_byte_budget_for_every_harness() {

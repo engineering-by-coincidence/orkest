@@ -4,10 +4,11 @@
 
 import { h_flex, v_flex } from "gpui-base";
 import { div, View } from "gpui-kit";
-import { agents, layout, panes, run, shared, spaces, theme } from "herdr";
+import { agents, layout, panes, run, shared, spaces, terminals, theme } from "herdr";
 
 import { ampBrushedBg } from "./shared/amp-ui.js";
 import { findNode } from "./shared/sidebar.js";
+import { countBlockedWorkers } from "./shared/worker.js";
 
 const EQ_BARS = [
   { min: 4, max: 14, period: 490, color: "#28d964" },
@@ -52,7 +53,7 @@ export default class AmpDeck extends View {
 
     const list = agents();
     let working = 0;
-    let blocked = 0;
+    let blocked = countBlockedWorkers(terminals(), list);
     let done = 0;
     let idle = 0;
     for (const agent of list) {

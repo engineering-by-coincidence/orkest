@@ -25,7 +25,7 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
     agentFaceSeed, allPanes, available, botTint, captionText, clockDisplay, displayName, displayTaskText,
     effort, etched, expanded, identity, isShowUsage, lcdInk, links, model, monoFont, p, paneId, paneInfo,
     progIcon, rawAgentName, reading, repo, repoDisplay, showClock, showGrooves, st, state, stateColor,
-    t, task, toggleStatusBay, visMode, width,
+    t, task, toggleStatusBay, visMode, waits, width,
   } = ctx;
 
   return v_flex().id(`pane-head-${paneId}`).relative().size_full().font_family(monoFont)
@@ -122,14 +122,14 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
               .text_color(
                 st === "idle"
                   ? t.dim
-                  : st === "working"
+                  : st === "working" && !waits
                     ? paneInfo.focused
                       ? p.lcdPhosphor
                       : p.lcdPhosphorDim
                     : stateColor,
               ).tooltip(state).child(
                 ledDot(
-                  st === "idle" ? p.ledOff : st === "working" ? p.lcdPhosphor : stateColor,
+                  st === "idle" ? p.ledOff : st === "working" && !waits ? p.lcdPhosphor : stateColor,
                   st === "blocked",
                 ),
               ).accessibility_label(state)
@@ -279,8 +279,10 @@ function expandedTasks({ allPanes, paneInfo, paneId, captionText, etched, lcdInk
       .when(!tasks.length, (el) => el.whitespace_normal()).child(captionText)))
     .children(tasks.map(({ terminal, agent, status }) => {
       const title = agent.task || agent.alias || "Background task";
-      const state = { working: "RUN", blocked: "HELP", idle: "IDLE", done: "DONE" }[status] || "LIVE";
-      const hint = state + " · " + title;
+      const update = agent.update === title ? "" : agent.update;
+      const state = agent.waits ? "WAIT" : { working: "RUN", blocked: "HELP", idle: "IDLE", done: "DONE" }[status] || "LIVE";
+      const color = status === "blocked" ? t.blocked : agent.waits ? t.accent : p.lcdPhosphor;
+      const hint = [state, title, update].filter(Boolean).join(" · ");
       return Button.new("amp-job-" + paneId + "-" + terminal).tab_stop(true).flex().flex_none().w_full()
         .h(16).items_center().gap(5).text_size(10.5).rounded(2).cursor_pointer().tooltip(hint).accessibility_label(hint)
         .hover((el) => el.bg(p.lcdSlotHover)).focus((el) => el.border_1().border_color(p.lcdPeak))
@@ -288,7 +290,9 @@ function expandedTasks({ allPanes, paneInfo, paneId, captionText, etched, lcdInk
           cx.stop_propagation();
           run("terminal.peek", { terminal });
         })
-        .child(etched(div().w(32).flex_none().text_color(status === "blocked" ? t.blocked : p.lcdPhosphor).child(state)))
-        .child(etched(div().min_w(0).flex_1().truncate().text_color(lcdInk).child(title)));
+        .child(etched(div().w(32).flex_none().text_color(color).child(state)))
+        .child(etched(div().min_w(0).flex_1().truncate().text_color(lcdInk).child(title)))
+        .when(Boolean(update), (el) => el.child(etched(div().min_w(0).flex_1().truncate()
+          .text_color(status === "blocked" ? t.blocked : t.muted).child(update))));
     }));
 }

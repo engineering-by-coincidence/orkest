@@ -196,6 +196,9 @@ pub(crate) enum RunAction {
     Follow {
         /// The number of the run.
         id: u32,
+        /// Open pages in this terminal: an overview, the activity and the raw output.
+        #[arg(long)]
+        view: bool,
     },
     /// Interrupt a worker to tell it something. It remembers everything, and goes on.
     Steer {

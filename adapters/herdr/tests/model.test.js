@@ -22,7 +22,6 @@ import {
   destination,
   detectNotificationTransitions,
   extractSessionsFromStatus,
-  filterIdle,
   formatTerminalRows,
   groupInbox,
   subAgentsOf,
@@ -380,8 +379,6 @@ describe("agentDirectory, restored sessions, remote labels, and inbox", () => {
       grouped.visible.map((r) => r.shortName),
       ["ares", "eris", "nix", "io"],
     );
-
-    assert.equal(filterIdle(rows, " ATLAS ").length, 1);
 
     const step1 = detectNotificationTransitions(new Map(), [
       { terminal: "t3", shortName: "nix", harness: "Agy", status: "working", task: "Testing" },

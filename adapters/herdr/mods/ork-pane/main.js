@@ -32,6 +32,7 @@ import { renderDetails } from "./shared/pane-details.js";
 import { paneUsage, terminalUsage } from "./shared/quota-live.js";
 import { readPaneQuota, stopPaneQuota } from "./shared/remote-quota.js";
 import { checkShell, stopShellCheck } from "./shared/resume.js";
+import { isWaiting } from "./shared/worker.js";
 
 export { isAgentPane, paneContext, paneUsage, taskCaption, taskLinks, terminalUsage };
 
@@ -127,9 +128,10 @@ export default class OrkPane extends View {
       width - (paneInfo.zoomed && width >= 350 ? 96 : 0);
     const model = identity.modelShort;
     const effort = identity.effortLabel || rawEffort;
-    const state =
+    const waits = st === "working" && isWaiting(labels);
+    const state = waits ? "Waiting" :
       { working: "Working", blocked: "Needs you", done: "Done", idle: "Idle" }[st] || (paneInfo.resumed ? "Live" : "Unknown");
-    const stateColor = st === "blocked" ? t.blocked : t.muted;
+    const stateColor = st === "blocked" ? t.blocked : waits ? t.accent : t.muted;
     const tint = paneInfo.focused ? sigColor : t.muted;
     const botTint = st === "blocked" ? t.blocked : tint;
     const details = [

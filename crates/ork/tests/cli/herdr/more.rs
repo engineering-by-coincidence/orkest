@@ -311,7 +311,7 @@ fn a_worker_opens_a_follower_terminal_below_its_session_and_closes_when_done() {
     let spawned = &core.spawned()[0];
     assert_eq!(spawned.parent.as_deref(), Some("t2"));
     assert!(spawned.rm && spawned.no_notify);
-    assert_eq!(spawned.argv[1..], ["run", "follow", "1"]);
+    assert_eq!(spawned.argv[1..], ["run", "follow", "1", "--view"]);
     assert_eq!(spawned.labels.get("ork.run").unwrap(), "1");
     assert_eq!(spawned.labels.get("ork.harness").unwrap(), "codex");
     assert_eq!(spawned.labels.get("ork.model").unwrap(), "gpt-5.4");

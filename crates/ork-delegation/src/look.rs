@@ -2,13 +2,13 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ork_home::{at, replace};
 
-use crate::{ADDITION, LOG, PAUSE, RunError, Runs, TAKEN, is_going_on};
+use crate::{ADDITION, EVENTS, Event, LOG, PAUSE, RunError, Runs, TAKEN, is_going_on};
 
 /// Whoever has something to tell holds this, so that no text takes the place of another one.
 const TURN: &str = "addition.lock";
@@ -28,21 +28,69 @@ pub enum Steered {
     Interrupting,
 }
 
+/// A look at a run that can be repeated. Each one returns only what is new.
+pub struct Watch {
+    directory: PathBuf,
+    log: BufReader<File>,
+    events: Option<BufReader<File>>,
+    /// The start of an event whose end is not written yet.
+    part: Vec<u8>,
+}
+
+/// What is new in a run.
+#[derive(Debug, Default)]
+pub struct Seen {
+    pub log: String,
+    pub events: Vec<Event>,
+    pub goes_on: bool,
+}
+
+impl Watch {
+    pub fn look(&mut self) -> io::Result<Seen> {
+        // Both are read after this question, so nothing at their end is missed.
+        let goes_on = is_going_on(&self.directory);
+        let mut raw = Vec::new();
+        while self.log.read_until(b'\n', &mut raw)? > 0 {}
+        let mut events = Vec::new();
+        while let Some(file) = &mut self.events
+            && file.read_until(b'\n', &mut self.part)? > 0
+        {
+            if self.part.ends_with(b"\n") {
+                // One that makes no sense was written by another version, and is left out.
+                events.extend(serde_json::from_slice(&self.part));
+                self.part.clear();
+            }
+        }
+        Ok(Seen {
+            log: String::from_utf8_lossy(&raw).into_owned(),
+            events,
+            goes_on,
+        })
+    }
+}
+
 impl Runs {
+    /// Begins to look at a run from its start.
+    pub fn watch(&self, id: u32) -> io::Result<Watch> {
+        let directory = self.path(id);
+        let path = directory.join(LOG);
+        let log = File::open(&path).map_err(|error| at(&path, &error))?;
+        let events = File::open(directory.join(EVENTS)).ok();
+        Ok(Watch {
+            directory,
+            log: BufReader::new(log),
+            events: events.map(BufReader::new),
+            part: Vec::new(),
+        })
+    }
+
     /// Passes on the log of a run, line by line, until the run has ended or `show` says that
     /// nobody looks any more.
     pub fn follow(&self, id: u32, mut show: impl FnMut(&str) -> bool) -> io::Result<()> {
-        let directory = self.path(id);
-        let path = directory.join(LOG);
-        let file = File::open(&path).map_err(|error| at(&path, &error))?;
-        let mut log = BufReader::new(file);
+        let mut watch = self.watch(id)?;
         loop {
-            // The log is read after this question, so nothing at its end is missed.
-            let is_going_on = is_going_on(&directory);
-            let mut raw = Vec::new();
-            while log.read_until(b'\n', &mut raw)? > 0 {}
-            let news = String::from_utf8_lossy(&raw);
-            if !show(&news) || !is_going_on {
+            let seen = watch.look()?;
+            if !show(&seen.log) || !seen.goes_on {
                 return Ok(());
             }
             thread::sleep(PAUSE);

@@ -15,7 +15,7 @@ export function attentionInbox(rows, agents = [], snoozes = {}, now = Date.now()
     const isRecent =
       status === "done" && Number.isFinite(since) && since <= now && now - since < 60 * 60_000;
     if (!isWaiting && !isRecent) continue;
-    const key = JSON.stringify([row.terminal, row.session || row.fullName, status, since, row.task]);
+    const key = JSON.stringify([row.terminal, row.session || row.fullName, status, since, row.update || row.task]);
     const item = {
       ...row,
       status: isWaiting ? "blocked" : status,
@@ -77,7 +77,7 @@ export function detectNotificationTransitions(previousMap, rows) {
       notifications.push({
         key,
         title: `${row.shortName} needs attention`,
-        body: row.task || `${row.harness} is waiting for input`,
+        body: row.update || row.task || `${row.harness} is waiting for input`,
         level: "warning",
         terminal: row.terminal,
       });
@@ -127,6 +127,7 @@ export function monitorRows(rows, status, query) {
         row.shortName,
         row.fullName,
         row.task,
+        row.update,
         row.activity,
         row.attention,
         row.space,

@@ -3,7 +3,7 @@ with ORK_RUN=1
      PWD=SANDBOX
 Question · Look it up.
 
-Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+Another agent asks you the question below. While you work, say in passing and in a sentence or two when you reach a milestone, change direction or are blocked. Begin a line with `Done:`, `Blocked:` or `Next:` where that fits, leave out routine checks, and go on without waiting for an answer. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
 
 Look it up.
 
@@ -17,7 +17,7 @@ with ORK_RUN=1
      PWD=SANDBOX
 Question · Look it up.
 
-Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+Another agent asks you the question below. While you work, say in passing and in a sentence or two when you reach a milestone, change direction or are blocked. Begin a line with `Done:`, `Blocked:` or `Next:` where that fits, leave out routine checks, and go on without waiting for an answer. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
 
 Look it up.
 
@@ -29,7 +29,7 @@ And now?
 $ agy --print= --input-format stream-json --output-format stream-json --mode plan --settings {"permissions":{"deny":["write_file(*)","command(*)","execute_url(*)","mcp(*)"]}} --model m-1
 with ORK_RUN=1
      PWD=SANDBOX
-{"event":"user","message":{"content":"Question · Look it up.\n\nAnother agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.\n\nLook it up."}}
+{"event":"user","message":{"content":"Question · Look it up.\n\nAnother agent asks you the question below. While you work, say in passing and in a sentence or two when you reach a milestone, change direction or are blocked. Begin a line with `Done:`, `Blocked:` or `Next:` where that fits, leave out routine checks, and go on without waiting for an answer. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.\n\nLook it up."}}
 
 $ agy --print= --input-format stream-json --output-format stream-json --mode plan --settings {"permissions":{"deny":["write_file(*)","command(*)","execute_url(*)","mcp(*)"]}} --model m-1 --conversation s-1
 with ORK_RUN=2
@@ -43,7 +43,7 @@ with OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny","read":{"*":"allow","*.en
      PWD=SANDBOX
 Question · Look it up.
 
-Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+Another agent asks you the question below. While you work, say in passing and in a sentence or two when you reach a milestone, change direction or are blocked. Begin a line with `Done:`, `Blocked:` or `Next:` where that fits, leave out routine checks, and go on without waiting for an answer. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
 
 Look it up.
 
@@ -59,7 +59,7 @@ with ORK_RUN=1
      PWD=SANDBOX
 Question · Look it up.
 
-Another agent asks you the question below. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
+Another agent asks you the question below. While you work, say in passing and in a sentence or two when you reach a milestone, change direction or are blocked. Begin a line with `Done:`, `Blocked:` or `Next:` where that fits, leave out routine checks, and go on without waiting for an answer. Your last message goes back to it as the answer, so put everything into that one. You can read the files here, but you cannot change anything. What is refused stays refused: do not look for a way around it. Say where you found what you claim, and what you could not check.
 
 Look it up.
 

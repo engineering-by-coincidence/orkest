@@ -8,7 +8,6 @@ import { settings } from "herdr";
 import {
   renderExpandedSpecBar,
   renderMetadata,
-  renderSubTreeOverlay,
   snoozeButton,
 } from "./amp-card-parts.js";
 import { renderAgentInspector } from "./amp-inspector.js";
@@ -22,7 +21,7 @@ import {
   renderDisclosureChevron,
   renderHarnessIcon,
 } from "./amp-widgets.js";
-import { applyListRow } from "./shared/amp-ui.js";
+import { ampTreeLines, applyListRow } from "./shared/amp-ui.js";
 import {
   agentAge,
   formatResetCountdown,
@@ -39,7 +38,7 @@ export function renderInboxItem(view, t, item, isSelected) {
   const subAgents = Array.isArray(item.subAgents) ? item.subAgents : [];
   const repo = repoBasename(item.cwd);
   let report = item.activity;
-  if (item.status === "blocked") {
+  if (item.status === "blocked" && !item.update) {
     let next = "Review session";
     if (item.attention?.startsWith("Permission needed")) next = "Review request";
     if (item.attention?.startsWith("Question")) next = "Reply in session";
@@ -57,7 +56,7 @@ export function renderInboxItem(view, t, item, isSelected) {
   const ageTooltip = isSnoozed ? "Time until restored" : timing.detail || "Status duration";
   const isTight = view.deckWidth < 330;
   const shouldShowStatus =
-    isSnoozed || isSubAgent || subAgents.length > 0 || view.allSpaces || item.status === "blocked";
+    isSnoozed || isSubAgent || subAgents.length > 0 || view.allSpaces || item.waits || item.status === "blocked";
   const isCompact = !isSelected && item.status !== "blocked";
   const nameKey = String(item.shortName || "").toLowerCase();
   const taskKey = String(item.task || "").toLowerCase();
@@ -82,9 +81,11 @@ export function renderInboxItem(view, t, item, isSelected) {
         : ""
       : model;
   const shouldShowMetadata = Boolean(
-    context && (isSelected || (!shouldShowTaskLine && !report) || isSubAgent || isEvent),
+    context && (isSelected || (!shouldShowTaskLine && !report && !item.update) || isSubAgent || isEvent),
   );
-  const status = item.status === "blocked" ? "Needs you" : statusLabel(item.status);
+  const status = item.status === "blocked" ? "Needs you" : item.waits ? "Waiting" : statusLabel(item.status);
+  const updateColor = item.status === "blocked" ? t.blocked : t.muted;
+  const statusColor = item.status === "blocked" ? t.blocked : item.waits ? t.accent : t.muted;
   const p = ampPal(t);
   let railColor = isEvent ? t[item.status] : null;
   if (item.current) railColor = p.lcdPhosphorDim;
@@ -137,7 +138,7 @@ export function renderInboxItem(view, t, item, isSelected) {
     : null;
 
   const treeOverlay = isNested
-    ? renderSubTreeOverlay(treeLines, tk.row.pxPanel, treeLeadPx, treeStepPx, t.border)
+    ? ampTreeLines(treeLines, tk.row.pxPanel + treeLeadPx, t.border, 16, treeStepPx)
     : null;
 
   const card = v_flex().relative().w_full().px(tk.row.pxPanel)
@@ -215,7 +216,7 @@ export function renderInboxItem(view, t, item, isSelected) {
               ),
           ),
         ).child(div().flex_1()).when(shouldShowStatus, (el) =>
-          el.child(agentLabel(status, item.status === "blocked" ? t.blocked : t.muted)),
+          el.child(agentLabel(status, statusColor)),
         ).when(
           Boolean(age && (!shouldShowStatus || !isTight || isSnoozed || item.status === "idle")),
           (el) => el.child(agentLabel(age, t.muted, true).tooltip(ageTooltip)),
@@ -242,10 +243,10 @@ export function renderInboxItem(view, t, item, isSelected) {
           ),
         ),
     ).children(
-      [report, shouldShowTaskLine && item.task].filter(Boolean).map((line) =>
+      [...new Set([report, shouldShowTaskLine && item.task, item.update].filter(Boolean))].map((line) =>
         div().w_full().pl(contentInset).text_size(isSelected ? 13 : 12)
           .when(isSelected, (el) => el.font_medium()).line_height(isSelected ? "17px" : "16px")
-          .text_color((report && line !== report) || isNested ? t.muted : t.foreground)
+          .text_color(line === item.update ? updateColor : (report && line !== report) || isNested ? t.muted : t.foreground)
           .tooltip(line).when(isCompact, (text) => text.truncate())
           .when(!isCompact, (text) => text.whitespace_normal()).child(line),
       ),

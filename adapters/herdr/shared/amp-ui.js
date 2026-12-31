@@ -43,16 +43,6 @@ export function ampExtrudedBevel(p, { isPressed = false } = {}) {
     );
 }
 
-export function ampRecessedFrame(
-  content,
-  p,
-  { isFocused = false, radius = AMP_TOKENS.radius.md } = {},
-) {
-  return div().w_full().rounded(radius).border_r_1().border_b_1()
-    .border_color(isFocused ? p.lcdInsetLight : p.switchBorder)
-    .child(content.rounded(radius).border_t_1().border_l_1().border_color(p.lcdInsetDark));
-}
-
 export function ampGrooves(p, mx = 8, minW = 10) {
   return v_flex().flex_1().min_w(minW).mx(mx).gap(AMP_TOKENS.header.grooveGap).justify_center()
     .child(div().w_full().h(1).bg(p.grooveHiIdle))
@@ -136,6 +126,19 @@ export function ampStatusChip(
   if (indicator) el = el.child(indicator);
   if (label) el = el.child(label);
   return el;
+}
+
+// The lines of a tree to the left of one row, over its whole height, with a branch to the row at `y`.
+export function ampTreeLines(lines, left, color, y, step = 13) {
+  const box = div().absolute().top(0).bottom(0).left(left).w(lines.length * step);
+  for (const [i, line] of lines.entries()) {
+    const at = () => div().absolute().left(i * step);
+    if (line === "│" || line === "├") box.child(at().top(0).bottom(0).w(1.5).bg(color));
+    if (line !== "├" && line !== "└") continue;
+    const top = line === "├" ? y - 6 : 0;
+    box.child(at().top(top).w(9).h(y - top).border_l(1.5).border_b(1.5).rounded_bl(5).border_color(color));
+  }
+  return box;
 }
 
 export function applySectionBand(el, p, { px = AMP_TOKENS.gutter.side, interactive = true } = {}) {

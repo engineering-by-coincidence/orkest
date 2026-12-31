@@ -7,11 +7,11 @@ import { run, shared } from "herdr";
 import { contextLine, describeHelper } from "./shared/navigation.js";
 
 import { AMP_AGENTS_SORT_KEY, AMP_TOKENS } from "./shared/amp-palette.js";
-import { ampChevron, ampLedPip, ampMiniStreamEq, ampStatusChip, applyListRow } from "./shared/amp-ui.js";
+import { ampChevron, ampLedPip, ampMiniStreamEq, ampStatusChip, ampTreeLines, applyListRow } from "./shared/amp-ui.js";
 
 const rank = { blocked: 4, done: 3, working: 2, live: 1.5, idle: 1 };
 export const urgency = (status) => rank[status] ?? 0;
-export const sections = { blocked: "NEEDS YOU", done: "DONE", working: "WORKING", live: "LIVE", idle: "IDLE" };
+export const sections = { blocked: "NEEDS YOU", done: "DONE", working: "WORKING", live: "LIVE", idle: "IDLE", waiting: "WAITING" };
 export const groupedBySpace = () => shared(AMP_AGENTS_SORT_KEY) === "grouped";
 
 export function age(ms) {
@@ -56,6 +56,14 @@ export function mark({ t, p, mono }, status, compact = false, streaming = false,
       });
     }
     return slot.tooltip(streaming ? "Working · streaming output" : "Working").child(indicator);
+  }
+  if (status === "waiting") {
+    const indicator = svg("mods/workspace-chrome/clock.svg").size(10.5).flex_none().text_color(t.accent);
+    const tooltip = "Waiting at the gate";
+    if (compact) return slot.tooltip(tooltip).child(indicator);
+    return ampStatusChip(p, mono, {
+      label: "WAIT", color: t.accent, bg: p.stateTintBg.working, borderColor: `${t.accent}48`, indicator, tooltip,
+    });
   }
   if (status === "done") {
     const indicator = svg("mods/workspace-chrome/check.svg").size(10.5).flex_none()
@@ -110,8 +118,10 @@ export function renderAgentRow(listView, look, a, now, byPriority, labels) {
       : !full && agent && title && agent !== title
         ? title
         : "";
+  const update = a.agent?.update;
+  if (a.agent?.waits) a = { ...a, status: "waiting" };
   return applyListRow(
-    v_flex().id(`agent-${a.address}`).py(subtitle ? 6 : 7).gap(3),
+    v_flex().id(`agent-${a.address}`).py(subtitle || update ? 6 : 7).gap(3),
     p,
     {
       active: a.focused,
@@ -127,8 +137,9 @@ export function renderAgentRow(listView, look, a, now, byPriority, labels) {
         a.focused && "Current",
         a.status === "blocked" ? "Needs you" : a.status,
         task,
+        update,
       ].filter(Boolean).join(" · "),
-    ).tooltip([a.space_name, rawAgent, task, machine].filter(Boolean).join(" · "))
+    ).tooltip([a.space_name, rawAgent, task, update, machine].filter(Boolean).join(" · "))
     .on_hover((over, cx) => {
       if (over) listView.hovered = a.address;
       else if (listView.hovered === a.address) listView.hovered = null;
@@ -174,17 +185,13 @@ export function renderAgentRow(listView, look, a, now, byPriority, labels) {
             ),
           ),
         ).child(mark(look, a.status, byPriority && !a.pinned, isStreaming, `ag-${a.address}`)),
-    ).when(Boolean(subtitle), (el) =>
-      el.child(
-        etched(
-          div().w_full().pl(AMP_TOKENS.agentRow.contentInset)
-            .text_size(AMP_TOKENS.agentRow.taskSize)
-            .line_height(AMP_TOKENS.agentRow.taskLineHeight)
-            .text_color(a.focused ? t.muted : t.dim).truncate().child(subtitle),
-        ),
-      ),
-    );
+    ).children([subtitle, update].filter(Boolean).map((line) =>
+      etched(below(line, line === update && a.status === "blocked" ? t.blocked : a.focused ? t.muted : t.dim)
+        .pl(AMP_TOKENS.agentRow.contentInset))));
 }
+
+const below = (line, color) => div().w_full().text_size(AMP_TOKENS.agentRow.taskSize)
+  .line_height(AMP_TOKENS.agentRow.taskLineHeight).text_color(color).truncate().child(line);
 
 export function taskDisclosure({ t, mono, still }, parent, kids, folded, forced, toggle) {
   const label = kids.every(({ terminal }) => terminal.program?.agent) ? "Helpers" : "Background tasks";
@@ -206,13 +213,15 @@ export function renderAgentSubRow(look, parent, { terminal: k, status, lines }, 
   const etched = (el) => (mono ? el.font_family(mono) : el);
   const pic = appIcon(k.program, AMP_TOKENS.agentRow.iconSize, t);
   const { agent } = describeHelper(k);
+  if (agent.waits) status = "waiting";
   const title = agent.task || agent.alias || k.program?.name || "Agent";
+  const update = agent.update === title ? "" : agent.update;
   const elapsed = k.created_ms > 0 && k.created_ms <= now ? age(now - k.created_ms) : "";
   const state = k.status === "error" ? "Error" : sections[status] || "Live";
-  const hint = contextLine(title, k.name, k.program?.name, state, elapsed);
+  const hint = contextLine(title, update, k.name, k.program?.name, state, elapsed);
   return applyListRow(
     Button.new(`helper-${parent}-${k.address}`).tab_stop(true).flex().focus((s) => s.bg(t.selected))
-      .h(26).pl(28).pr(AMP_TOKENS.row.pxSide).items_center(),
+      .h(update ? 40 : 26).pl(28 + lines.length * 13).pr(AMP_TOKENS.row.pxSide).items_center(),
     p,
     {
       active: k.address === shown,
@@ -222,19 +231,24 @@ export function renderAgentSubRow(look, parent, { terminal: k, status, lines }, 
     },
   ).cursor_pointer().tooltip(hint).accessibility_label(hint).on_click(() =>
       run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }),
-    ).children(
-      lines.map((line) =>
-        div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
-          .when(Boolean(line), (el) => el.border_l(1.5).border_color(t.border))
-          .when(line === "└" || line === "├", (el) => el.border_b(1.5).rounded_bl(6)),
+    ).child(ampTreeLines(lines, 28, t.border, 13)).child(
+      v_flex().flex_1().min_w(0).child(
+        h_flex().w_full().h(17).gap(AMP_TOKENS.agentRow.iconGap).items_center()
+          .when(Boolean(pic), (el) => el.child(pic)).child(
+            etched(
+              div().flex_1().min_w(0).truncate().text_size(AMP_TOKENS.agentRow.taskSize)
+                .text_color(k.address === shown ? t.foreground : t.muted).child(title),
+            ),
+          ).when(Boolean(elapsed), (el) =>
+            el.child(
+              etched(
+                div().flex_none().text_size(AMP_TOKENS.agentRow.badgeSize).text_color(t.dim)
+                  .child(elapsed.toUpperCase()),
+              ),
+            ),
+          ).when(Boolean(status), (el) => el.child(mark(look, status, byPriority, false, `sub-${k.address}`))),
+      ).when(Boolean(update), (el) =>
+        el.child(etched(below(update, status === "blocked" ? t.blocked : t.dim).pl(pic ? 21 : 0))),
       ),
-    ).when(Boolean(pic), (el) => el.child(div().mr(8).child(pic))).child(
-      etched(
-        div().flex_1().min_w(0).truncate().text_size(AMP_TOKENS.agentRow.taskSize)
-          .text_color(k.address === shown ? t.foreground : t.muted)
-          .child(title),
-      ),
-    ).when(Boolean(elapsed), (el) => el.child(etched(div().flex_none().ml(4)
-      .text_size(AMP_TOKENS.agentRow.badgeSize).text_color(t.dim).child(elapsed.toUpperCase()))))
-    .when(Boolean(status), (el) => el.child(mark(look, status, byPriority, false, `sub-${k.address}`)));
+    );
 }
