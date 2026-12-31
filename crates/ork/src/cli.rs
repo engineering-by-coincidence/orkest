@@ -57,7 +57,7 @@ pub(crate) enum Command {
         #[arg(required = true)]
         text: Vec<String>,
     },
-    /// Queue a build, test or check. One independent focused test may run alongside it.
+    /// Queue a build, test or check. One independent job may join when capacity permits.
     Gate(GateOptions),
     /// Answer a harness hook. Harnesses call this; people do not.
     Hook {

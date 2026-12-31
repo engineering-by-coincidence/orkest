@@ -384,6 +384,15 @@ fn package_aliases_do_not_disguise_unsafe_work() {
     )
     .unwrap();
     assert_eq!(policy("npm run lint"), Policy::Focused);
+    assert_eq!(policy("npx vitest run a.test.ts"), Policy::Exclusive);
+    let bin = main.join("node_modules/.bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("vitest"), "").unwrap();
+    assert_eq!(policy("npx vitest run a.test.ts"), Policy::Focused);
+    assert_eq!(
+        policy("npx vitest run test/visual/a.test.ts"),
+        Policy::Exclusive
+    );
     assert_eq!(policy("pnpm run lint --fix"), Policy::Exclusive);
     assert_eq!(policy("pnpm run build"), Policy::Primary);
     assert_eq!(
@@ -435,4 +444,41 @@ fn package_suites_can_host_checks_but_respect_exclusive_and_resource_flags() {
         .run();
     assert_eq!(run.code, Some(0));
     assert_eq!(status(&sandbox)["recent"]["last"]["policy"], "exclusive");
+}
+
+#[test]
+fn independent_build_waits_for_more_headroom_than_a_focused_check() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let sandbox = Sandbox::new();
+    let (main, second) = sandbox.repository();
+    let first = run(&sandbox, &main, false);
+    let gate = Gate::new(&sandbox.ork_home());
+    let mut job = check(second);
+    job.command = "cargo build".into();
+    let turn = gate
+        .enter(
+            &job,
+            Policy::Primary,
+            ork_sessions::worktree,
+            || {
+                static BUSY: AtomicBool = AtomicBool::new(true);
+                let busy_percent = if BUSY.swap(false, Ordering::Relaxed) {
+                    75
+                } else {
+                    50
+                };
+                let sample = Sample {
+                    processors: 24,
+                    busy_percent,
+                    available_mib: 12288,
+                };
+                assert_eq!(sample.pressure(), None);
+                Ok(sample)
+            },
+            |_| assert_eq!(status(&sandbox)["queue"][0]["reason"], "CPU busy"),
+        )
+        .unwrap();
+    assert_eq!(status(&sandbox)["companion"]["pid"], job.pid);
+    drop(turn);
+    release(first, &main);
 }

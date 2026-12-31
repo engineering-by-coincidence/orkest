@@ -1,4 +1,4 @@
-//! Only the primary can invite a focused check. Every new primary drains the previous
+//! Only the primary can invite an independent job. Every new primary drains the previous
 //! check before publishing its name, so neither finishing order can admit a third job.
 
 use std::fs::File;
@@ -180,8 +180,7 @@ impl Gate {
     ) -> Result<File, &'static str> {
         match request.plan.policy() {
             Policy::Exclusive => return Err("exclusive command"),
-            Policy::Primary => return Err("primary slot busy"),
-            Policy::Focused => {}
+            Policy::Primary | Policy::Focused => {}
         }
         let primary = primary.ok_or("unknown holder")?;
         // A live lease is required. Text in a lock file can outlive its author.
@@ -200,7 +199,7 @@ impl Gate {
         }
         let sample = (request.sample)()?;
         measurement.sample = Some(sample);
-        if let Some(reason) = sample.pressure() {
+        if let Some(reason) = sample.admission(request.plan.policy() == Policy::Primary) {
             return Err(reason);
         }
         // The primary may have changed while we were deciding. While we hold the check

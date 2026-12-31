@@ -67,10 +67,12 @@ fn vitest(args: &[String]) -> Policy {
         return Policy::Primary;
     }
     let test = |file: &String| local(file) && (file.contains(".test.") || file.contains(".spec."));
-    if files.len() <= 5 && files.iter().all(test) {
+    if !files.iter().all(test) {
+        Policy::Exclusive
+    } else if files.len() <= 5 {
         Policy::Focused
     } else {
-        Policy::Exclusive
+        Policy::Primary
     }
 }
 
@@ -176,6 +178,14 @@ impl Policy {
         let [tool, args @ ..] = words else {
             return Self::Exclusive;
         };
+        if tool == "npx" && args.first().is_some_and(|bin| bin == "vitest") {
+            return match directory {
+                Some(dir) if dir.join("node_modules/.bin/vitest").is_file() => {
+                    Self::for_command(args)
+                }
+                _ => Self::Exclusive,
+            };
+        }
         if !matches!(tool.as_str(), "pnpm" | "npm") {
             return Self::for_command(words);
         }
@@ -224,7 +234,7 @@ fn package_policy(dir: &Path, name: &str) -> Option<Policy> {
 
 type Scripts = serde_json::Map<String, serde_json::Value>;
 
-/// Only static, non-fixing commands can occupy the companion slot. An alias
+/// Only static, non-fixing commands qualify as focused. An alias
 /// inherits the heaviest step, including lifecycle scripts. Bound cycles and fan-out.
 fn script_policy(scripts: &Scripts, name: &str, budget: &mut u8) -> Option<Policy> {
     *budget = budget.checked_sub(1)?;
@@ -278,7 +288,7 @@ fn steps(scripts: &Scripts, body: &str, budget: &mut u8) -> Option<Policy> {
                 script_policy(scripts, name, budget)?
             }
             ["pnpm" | "npm", "test"] => script_policy(scripts, "test", budget)?,
-            // Conventional build entry points can host a check, never join one.
+            // Conventional builds need the larger capacity budget.
             ["node", script] if build_entry(script) => Policy::Primary,
             ["vite", "build"]
             | ["vitest", "run"]
