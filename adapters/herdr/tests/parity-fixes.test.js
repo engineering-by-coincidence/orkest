@@ -224,6 +224,27 @@ describe("GPUI parity regression fixes", () => {
     }
   });
 
+  // Herdr cuts off a render that takes too long and keeps the old picture until something changes.
+  it("reads the look of the agent list once, however many agents it shows", () => {
+    const host = globalThis.__HERDR_STUBS__.herdr;
+    const { settings, shared } = host;
+    const reads = [2, 12].map((count) => {
+      const agents = Array.from({ length: count }, (_, i) => (
+        { address: "t" + i, pane: "p" + i, space_name: "app", tab_name: "1", status: "working", seq: i }));
+      resetHerdrStubs({ agents, props: { part: "agents" } });
+      let total = 0;
+      host.settings = () => (total++, settings());
+      host.shared = (key) => (total++, shared(key));
+      try {
+        new OrkAmpSide({ part: "agents" }).render(createMockCx());
+      } finally {
+        Object.assign(host, { settings, shared });
+      }
+      return total;
+    });
+    assert.equal(reads[1], reads[0]);
+  });
+
   it("shares Herdr agents.sort and sidebar localStorage keys in ork-amp-side", () => {
     assert.equal(AMP_AGENTS_SORT_KEY, "agents.sort");
 

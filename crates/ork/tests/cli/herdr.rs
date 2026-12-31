@@ -1,6 +1,7 @@
 //! Behaviour tests for Herdr terminal labels, quota renewal, and worker terminals.
 
 mod core;
+mod effort;
 mod more;
 
 use std::collections::BTreeMap;

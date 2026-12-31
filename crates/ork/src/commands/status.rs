@@ -4,6 +4,7 @@ use std::fmt;
 
 use ork_delegation::{Kind, Record, Runs};
 use ork_gate::{Gate, Inside, Quiet};
+use ork_harness::{Effort, Harness};
 use ork_home::Home;
 use ork_sessions::{Session, Sessions};
 use serde::Serialize;
@@ -19,6 +20,9 @@ struct ListedSession {
     #[serde(flatten)]
     session: Session,
     branch: Option<String>,
+    /// The effort that its user has chosen since its last event, which its terminal does not show yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chosen_effort: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -52,6 +56,7 @@ pub(crate) fn look(
         .into_iter()
         .map(|session| ListedSession {
             branch: ork_sessions::branch(&session.worktree),
+            chosen_effort: chosen_effort(&session, environment),
             session,
         })
         .collect();
@@ -65,12 +70,22 @@ pub(crate) fn look(
     })
 }
 
+fn chosen_effort(session: &Session, environment: &Environment) -> Option<String> {
+    let harness = Harness::from_name(&session.harness)?;
+    let usual = || environment.places().home(harness);
+    let home = session.home.clone().or_else(usual);
+    match harness.chosen_effort(&session.id, session.transcript.as_deref(), home.as_deref())? {
+        Effort::Named(level) => Some(level).filter(|it| session.effort.as_ref() != Some(it)),
+        Effort::Default | Effort::Unchanged => None,
+    }
+}
+
 impl fmt::Display for Status {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.sessions.is_empty() {
             writeln!(formatter, "no open sessions")?;
         }
-        let sessions = self.sessions.iter().map(|it| self.session(&it.session));
+        let sessions = self.sessions.iter().map(|it| self.session(it));
         let rows: Vec<_> = sessions
             .chain(self.runs.iter().map(|it| self.run(it)))
             .collect();
@@ -123,7 +138,9 @@ impl fmt::Display for Status {
 }
 
 impl Status {
-    fn session(&self, session: &Session) -> [String; 6] {
+    fn session(&self, listed: &ListedSession) -> [String; 6] {
+        let session = &listed.session;
+        let effort = listed.chosen_effort.as_ref().or(session.effort.as_ref());
         let is_you = self.you.as_ref() == Some(&session.name);
         let (activity, since) = session.activity();
         let age = age(self.now.saturating_sub(since));
@@ -138,7 +155,7 @@ impl Status {
             session.name.clone() + if is_you { " (you)" } else { "" },
             format!("{activity} {age}{agents}"),
             session.harness.clone() + &account.unwrap_or_default(),
-            model(session.model.as_deref(), session.effort.as_deref()),
+            model(session.model.as_deref(), effort.map(String::as_str)),
             session.worktree.display().to_string(),
             session.focus.clone().unwrap_or_default(),
         ]

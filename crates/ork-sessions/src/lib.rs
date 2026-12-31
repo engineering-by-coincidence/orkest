@@ -8,6 +8,7 @@ mod agents;
 mod clear;
 mod focus;
 mod gone;
+mod labels;
 mod life;
 mod name;
 mod note;
@@ -45,6 +46,7 @@ pub(crate) const CLEAR: &str = "clear";
 pub(crate) const ENDED: &str = "ended";
 pub(crate) const NEXT: &str = "next";
 pub(crate) const UNLABELED: &str = "unlabeled";
+pub(crate) const BEHIND: &str = "behind";
 
 /// The open sessions of one ork home.
 pub struct Sessions {
@@ -110,6 +112,9 @@ pub struct Session {
     /// Where its harness keeps a marker file while a turn runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_marker: Option<TurnMarker>,
+    /// Where its harness writes down the conversation, if an event has said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<PathBuf>,
 }
 
 /// What an event says about the effort of a session.
@@ -142,6 +147,7 @@ pub struct Sighting<'a> {
     pub lock: Option<PathBuf>,
     /// Where its harness may keep a marker file while a turn runs.
     pub turn_marker: Option<TurnMarker>,
+    pub transcript: Option<PathBuf>,
 }
 
 /// A session after one of its hooks has seen it.
@@ -203,6 +209,7 @@ impl Sessions {
         };
         let stops = before.as_ref().map_or(0, |before| before.stops);
         let started = before.as_ref().and_then(|before| before.started);
+        let transcript = before.as_ref().and_then(|before| before.transcript.clone());
         let has_started = started.is_none() && seen.state == State::Working;
         let (agents, asking) = agents::retained(before.as_ref(), &seen);
         let (model, effort) = resume::settings(&mut seen, prior, &path, now);
@@ -235,6 +242,7 @@ impl Sessions {
             // A harness that stops using its lock must not make its sessions look closed.
             lock: seen.lock.filter(|lock| life::is_locked(lock) == Some(true)),
             turn_marker: active_turn_marker(seen.state, seen.turn_marker),
+            transcript: seen.transcript.or(transcript),
         };
         let changed = before.as_ref() != Some(&session);
         self.write_recorded(

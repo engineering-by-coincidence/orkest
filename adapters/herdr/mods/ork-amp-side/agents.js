@@ -254,9 +254,12 @@ export class AgentList {
 
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
-    const p = resolveAmpPalette(t, settings(), shared);
+    const cfg = settings();
+    const p = resolveAmpPalette(t, cfg, shared);
+    const monoFont = ampMonoFont(cfg, shared);
+    const reduceMotion = cfg.reduce_motion === true;
+    const look = { t, p, mono: monoFont, still: reduceMotion, streaming: shared(AMP_STREAMING_KEY) || {} };
     if (rail) {
-      const streamingMap = shared(AMP_STREAMING_KEY) || {};
       return ordered.map(({ agent: a }, i) =>
         h_flex().flex_none().justify_center().child(
             h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3).rounded(2).flex_none()
@@ -268,14 +271,7 @@ export class AgentList {
                       div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1)),
                   ),
               ).child(
-                mark(
-                  t,
-                  p,
-                  a.status,
-                  true,
-                  Boolean(a.pane && streamingMap[a.pane]),
-                  `rail-${a.address}`,
-                ),
+                mark(look, a.status, true, Boolean(a.pane && look.streaming[a.pane]), `rail-${a.address}`),
               ),
           ),
       );
@@ -326,8 +322,7 @@ export class AgentList {
       }
     }
 
-    const monoFont = ampMonoFont(settings(), shared);
-    const reduceMotion = settings().reduce_motion === true;
+    const foldHelpers = layoutOptions().helpers === "folded";
     const etched = (el) => (monoFont ? el.font_family(monoFont) : el);
     return groups.flatMap(({ id, label, members, state, colorToken }, groupIndex) => {
       const idle = state === "idle";
@@ -401,7 +396,7 @@ export class AgentList {
         ).child(ampGrooves(p, 2, 8)).when(!open && current, (el) =>
           el.child(div().text_size(11).text_color(t.accent).tooltip("Current session").child("◆")),
         ).when(!open && !byPriority && topStatus && topStatus !== "idle", (el) =>
-          el.child(mark(t, p, topStatus, true, false, `grp-${id}`)),
+          el.child(mark(look, topStatus, true, false, `grp-${id}`)),
         ).child(ampCountBadge(members.length, countColor, p, monoFont));
 
       const choices = helperChoices();
@@ -412,18 +407,18 @@ export class AgentList {
         ? members.flatMap(({ agent: a }) => {
             const kids = helpers.get(a.address);
             const forced = kids.some((k) => k.status === "blocked" || k.terminal.address === shown);
-            const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
+            const folded = (choices[a.address] ?? foldHelpers) && !forced;
             const onToggleHelpers = (_e, cx) => {
               cx.stop_propagation();
               saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
               cx.notify();
             };
             return [
-              renderAgentRow(this, t, a, now, byPriority, labelsByAddress.get(a.address)),
-              ...(kids.length ? [taskDisclosure(t, a.address, kids, folded, forced, onToggleHelpers)] : []),
+              renderAgentRow(this, look, a, now, byPriority, labelsByAddress.get(a.address)),
+              ...(kids.length ? [taskDisclosure(look, a.address, kids, folded, forced, onToggleHelpers)] : []),
               ...(folded
                 ? []
-                : kids.map((k) => renderAgentSubRow(t, a.address, k, shown, listed, byPriority, now))),
+                : kids.map((k) => renderAgentSubRow(look, a.address, k, shown, listed, byPriority, now))),
             ];
           })
         : [];

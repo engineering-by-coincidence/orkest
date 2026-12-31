@@ -1,8 +1,15 @@
 // Both skins render the same effort from live labels, model suffixes and sidebar rows.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import { buildLaunchArgv, LAUNCH_HARNESSES, parseAgentIdentity } from "../shared/identity.js";
-import { agentDetails } from "../shared/model.js";
+import {
+  agentDetails,
+  agentDirectory,
+  buildTelemetrySnapshot,
+  extractSessionsFromStatus,
+} from "../shared/model.js";
+import { collectElementTexts, createMockCx, resetHerdrStubs } from "./helpers/herdr-stubs.js";
+import { withInstalledMods } from "./helpers/installed-mods.js";
 
 const levels = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 
@@ -42,7 +49,6 @@ test("both installed skins distinguish every full and compact badge", async (t) 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { fileURLToPath, pathToFileURL } = await import("node:url");
-  const { collectElementTexts } = await import("./helpers/herdr-stubs.js");
   const home = mkdtempSync(join(tmpdir(), "ork-effort-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const fake = join(home, "ork");
@@ -74,4 +80,68 @@ test("both installed skins distinguish every full and compact badge", async (t) 
     }
     assert.equal(shapes.size, levels.length);
   }
+});
+
+describe("a level that its user has just chosen", () => {
+  let ClassicPane;
+  let AmpPane;
+
+  withInstalledMods(async ({ loadMod }) => {
+    ClassicPane = await loadMod("ork-pane");
+    AmpPane = await loadMod("ork-amp-pane");
+  });
+
+  // The label, what was on file at the last poll and what its user had chosen by then.
+  const cases = [
+    ["high", "high", "max", "max"],
+    ["high", "high", undefined, "high"],
+    // An event has come since the poll, so the label is newer.
+    ["low", "high", "max", "low"],
+    // Herdr has no label yet.
+    ["", "high", "max", "max"],
+    ["", "", "low", "low"],
+  ];
+  const seed = (label, effort, chosen) => {
+    const session = {
+      id: "s-1", name: "phobos", harness: "claude-code", model: "claude-haiku-5-5",
+      effort, chosen_effort: chosen, state: "idle", directory: "/work/app",
+    };
+    const labels = {
+      "ork.session": "s-1", "ork.name": "phobos", "ork.harness": "claude-code",
+      "ork.model": "claude-haiku-5-5", "ork.effort": label, "ork.state": "idle",
+    };
+    const program = { key: "claude", name: "Claude Code", agent: true };
+    const terminals = [
+      { address: "t1", state: "live", cwd: "/work/app", status: "idle", program, labels },
+    ];
+    const panes = [{ pane: "p1", tab: "tab-1", terminal: "t1", status: "idle", program, labels }];
+    return { statusData: { sessions: [session], runs: [] }, terminals, panes };
+  };
+
+  it("shows in the list until an event brings a newer one to the terminal", () => {
+    for (const [label, effort, chosen, shown] of cases) {
+      const { statusData, terminals, panes } = seed(label, effort, chosen);
+      const peers = extractSessionsFromStatus(statusData);
+      const { rows } = agentDirectory({ allSpaces: true, terminals, panes, agents: [], peers });
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].effortLabel, shown, JSON.stringify([label, effort, chosen]));
+    }
+  });
+
+  it("shows in the header of both skins", () => {
+    for (const [label, effort, chosen, shown] of cases) {
+      const { statusData, terminals, panes } = seed(label, effort, chosen);
+      const shared = { "ork.telemetry": buildTelemetrySnapshot(statusData, [], terminals) };
+      for (const Pane of [ClassicPane, AmpPane]) {
+        resetHerdrStubs({ props: { pane: "p1" }, spaces: [], panes, terminals, shared });
+        const pane = new Pane();
+        pane.init({}, createMockCx());
+        pane.barWidth = 760;
+        const texts = collectElementTexts(pane.render(createMockCx())).map((it) => it.toLowerCase());
+        const levelsShown = texts.filter((it) => levels.includes(it));
+        assert.deepEqual(levelsShown, [shown], JSON.stringify([label, effort, chosen]));
+        pane.close?.();
+      }
+    }
+  });
 });

@@ -62,6 +62,14 @@ the name in the tooltip. An explicit effort wins over a model suffix. An unfamil
 keeps its name without a guessed level. The launch menu lists options across models in each
 harness. Check `ork models <harness>` for the levels a particular model offers.
 
+A new level goes on the label with the next event that knows it. When Herdr does not answer in
+time, the event after that writes the labels again. No harness sends a dependable event when its
+user changes the level between two turns. Claude Code (`/effort` and the model picker), Codex and
+Kiro write it to a file at once. `ork status --json` reads that and names the level in
+`chosen_effort` until an event brings it to the label. The plugin shows it when it next asks, at
+most 30 seconds later. The keyboard shortcut of Claude Code, Antigravity, OpenCode and sessions on
+another machine show it only with the next turn.
+
 ### Restoring an interrupted session
 
 On an explicit Claude Code resume within ten minutes of closing, `ork` fills in a missing

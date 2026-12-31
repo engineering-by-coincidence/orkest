@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 
 pub use self::answer::{Answer, Moment};
 use crate::Harness;
-use crate::transcript::codex_effort;
 
 /// The event before a tool call. Every harness so far has the same name for it.
 pub(crate) const BEFORE_TOOL: &str = "PreToolUse";
@@ -65,6 +64,8 @@ pub struct SessionEvent {
     /// Not every event names it.
     pub model: Option<String>,
     pub effort: Effort,
+    /// Where its harness writes down the conversation, if the event says so.
+    pub transcript: Option<PathBuf>,
     /// False for an event from a shared server rather than the session's window.
     pub from_window: bool,
     /// Whether a first prompt from a shared server may wait briefly for its window.
@@ -241,6 +242,7 @@ impl Harness {
             directory: text(event, "/cwd")?.into(),
             model,
             effort,
+            transcript: transcript(event).filter(|_| is_own).map(Path::to_path_buf),
             from_window,
             wait_for_window: self == Self::OpenCode
                 && event.get("wait_for_window") != Some(&json!(false)),
@@ -264,12 +266,9 @@ impl Harness {
         context: EventContext<'_>,
     ) -> (Option<String>, Effort) {
         if self == Self::Kiro {
-            return context
-                .home
-                .filter(|_| matches!(event_name, PROMPT | STOP))
-                .map_or((None, Effort::Unchanged), |home| {
-                    crate::kiro::session_meta(home, id)
-                });
+            return context.home.map_or((None, Effort::Unchanged), |home| {
+                crate::kiro::session_meta(home, id)
+            });
         }
         let field = if self == Self::Antigravity {
             "/modelName"
@@ -278,7 +277,7 @@ impl Harness {
         };
         (
             non_empty(event, field).map(str::to_owned),
-            self.effort(event_name, event),
+            self.effort(event_name, id, event),
         )
     }
 
@@ -314,10 +313,23 @@ impl Harness {
         }
     }
 
-    fn effort(self, event_name: &str, event: &Value) -> Effort {
+    fn effort(self, event_name: &str, id: &str, event: &Value) -> Effort {
+        let chosen = || {
+            self.chosen_effort(id, transcript(event), None)
+                .unwrap_or(Effort::Unchanged)
+        };
         match self {
-            Self::ClaudeCode => non_empty(event, "/effort/level")
-                .map_or(Effort::Unchanged, |level| Effort::Named(level.to_owned())),
+            Self::ClaudeCode => match non_empty(event, "/effort/level") {
+                Some(level) => Effort::Named(level.to_owned()),
+                None if event_name == PROMPT => chosen(),
+                // These name the level of every model that has one.
+                None if matches!(event_name, BEFORE_TOOL | AFTER_TOOL | STOP)
+                    && non_empty(event, "/model").is_some() =>
+                {
+                    Effort::Default
+                }
+                None => Effort::Unchanged,
+            },
             Self::OpenCode => {
                 match non_empty(event, "/effort/level").or_else(|| non_empty(event, "/effort")) {
                     Some("default") => Effort::Default,
@@ -325,10 +337,8 @@ impl Harness {
                     None => Effort::Unchanged,
                 }
             }
-            Self::Codex if event_name == PROMPT => non_empty(event, "/transcript_path")
-                .and_then(codex_effort)
-                .unwrap_or(Effort::Unchanged),
-            Self::Codex | Self::Antigravity | Self::Kiro => Effort::Unchanged,
+            Self::Codex => chosen(),
+            Self::Antigravity | Self::Kiro => Effort::Unchanged,
         }
     }
 
@@ -428,6 +438,10 @@ fn end_of_turn(event: &Value) -> Phase {
         Some("USER_CANCELED") => Phase::Interrupted,
         Some(_) => Phase::Failed,
     }
+}
+
+fn transcript(event: &Value) -> Option<&Path> {
+    non_empty(event, "/transcript_path").map(Path::new)
 }
 
 fn text<'a>(event: &'a Value, pointer: &str) -> Option<&'a str> {

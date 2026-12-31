@@ -253,13 +253,9 @@ impl<'a> Hook<'a> {
             }
             Phase::SubagentStart | Phase::SubagentStop | Phase::Compacted => Ok(nothing),
             Phase::Question => {
-                if self
-                    .sessions
-                    .asks(name, id, event.model.as_deref(), lev, now)
-                    .map_err(Error::Record)?
-                {
-                    self.after_step(id, true, &[]);
-                }
+                let model = event.model.as_deref();
+                let changed = self.sessions.asks(name, id, model, lev, now);
+                self.after_step(id, changed.map_err(Error::Record)?, &[]);
                 Ok(nothing)
             }
             Phase::Step if self.harness == Harness::Kiro => self.on_after_tool(id, event),
@@ -381,6 +377,7 @@ impl<'a> Hook<'a> {
             process,
             lock,
             turn_marker: turn_marker(self.harness, &event.id, self.environment),
+            transcript: event.transcript.clone(),
         };
         mail::finish_handovers(&self.home, Some(self.deadline));
         let now = environment::now().as_secs();
@@ -436,9 +433,7 @@ impl<'a> Hook<'a> {
             };
             self.sessions.sub_agent_works(name, &event.id, agent, now)
         };
-        if recorded.map_err(Error::Record)? {
-            self.after_step(&event.id, true, &[]);
-        }
+        self.after_step(&event.id, recorded.map_err(Error::Record)?, &[]);
         Ok(())
     }
 

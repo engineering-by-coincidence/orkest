@@ -84,6 +84,8 @@ Seen in interactive sessions. The documentation calls a session a conversation.
 | `/clear`, `/exit`, or its process ends or is killed | None                                             |
 
 - Every event has `conversationId`, `cwd` and `modelName`, which has the effort at the end of its name.
+  `/effort` sends none, and only changes the settings that all conversations share (1.6.7). The next
+  `PreInvocation` has the new name.
 - **A sub-agent has a conversation of its own** and sends its own events, from its first `PreInvocation`
   to its `Stop`, without a kind. There `rootConversationId` names the conversation of its parent. In
   all others the two are the same. Interrupting one with `Esc` sends no event.

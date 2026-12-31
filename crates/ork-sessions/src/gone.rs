@@ -7,8 +7,8 @@ use ork_home::{at, beside, replace};
 
 use crate::clear::{self, CODEX_ENDED_KEPT};
 use crate::{
-    CLEAR, ENDED, FOCUS, KEPT, NEXT, NOTE, ROUTE, SESSION, Session, Sessions, State, UNLABELED,
-    life, resume,
+    BEHIND, CLEAR, ENDED, FOCUS, KEPT, NEXT, NOTE, ROUTE, SESSION, Session, Sessions, State,
+    UNLABELED, life, resume,
 };
 
 /// A session whose files were removed because it had ended or died.
@@ -58,7 +58,7 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
 
 /// Removes the side files of a session without touching its `SESSION` record.
 pub(crate) fn remove_rest(path: &Path) -> io::Result<()> {
-    [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED]
+    [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED, BEHIND]
         .into_iter()
         .try_for_each(|kind| remove(&path.with_extension(kind)))
 }
@@ -81,7 +81,7 @@ pub(crate) fn ended_at(path: &Path) -> Option<u64> {
 
 pub(crate) fn clear_markers(path: &Path, reset: bool) {
     let kinds: &[&str] = if reset {
-        &[CLEAR, FOCUS, ENDED, NEXT, UNLABELED, resume::HINT]
+        &[CLEAR, FOCUS, ENDED, NEXT, UNLABELED, BEHIND, resume::HINT]
     } else {
         &[CLEAR]
     };
@@ -140,7 +140,7 @@ impl Sessions {
             return Ok(());
         }
         if read(&path).is_some_and(|it| kept_ended_codex(&it, Some(seen_at), now)) {
-            for kind in [FOCUS, ROUTE, NOTE, CLEAR] {
+            for kind in [FOCUS, ROUTE, NOTE, CLEAR, BEHIND] {
                 remove(&path.with_extension(kind))?;
             }
             if is_still_ended(&path, seen_at) {
@@ -244,7 +244,7 @@ impl Sessions {
 
     fn sweep_orphans(&self, now: u64) {
         resume::sweep(self, now);
-        let all = [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED, NEXT]
+        let all = [FOCUS, ROUTE, NOTE, CLEAR, ENDED, UNLABELED, BEHIND, NEXT]
             .into_iter()
             .flat_map(|k| {
                 self.files(k)
@@ -293,6 +293,7 @@ mod tests {
             process: std::process::id(),
             lock,
             turn_marker: None,
+            transcript: None,
         }
     }
 
@@ -384,7 +385,9 @@ mod tests {
     #[test]
     fn remove_rest_clears_every_side_file_and_leaves_a_new_session_record_alone() {
         let root = temp_root();
-        let sides = ["focus", "route", "note", "clear", "ended", "unlabeled"];
+        let sides = [
+            "focus", "route", "note", "clear", "ended", "unlabeled", "behind",
+        ];
         let path = root.join("fresh.json");
         fs::write(&path, "json").unwrap();
         for ext in sides {

@@ -239,6 +239,14 @@ export function compactModelLabel(rawModel) {
     .replace(EFFORT_SUFFIX, "").trim();
 }
 
+// The label is newer than the last `ork status`, except when its user has chosen a level since the last
+// event. Then the label still shows what was on file.
+export function shownEffort(label, peer) {
+  const onFile = peer?.effort || "";
+  const shown = label || onFile;
+  return shown === onFile && peer?.chosenEffort ? peer.chosenEffort : shown;
+}
+
 export function parseAgentIdentity(fullName, rawModel = "", rawEffort = "") {
   const cleanFull = cleanText(fullName, 120);
   let model = cleanText(rawModel, 80);

@@ -72,6 +72,9 @@ Seen in interactive sessions, with a stand-in for the model.
 - Hook events send no effort. When `UserPromptSubmit` runs, the file at `transcript_path` already has a
   `turn_context` line near its end (`{"type":"turn_context","payload":{"model":"…","effort":"high",…}}`)
   for that turn; `"effort": null` means the default effort.
+- **No event tells that the effort changes** (0.180.0). `/model` and the keyboard shortcut add an
+  `event_msg` line `thread_settings_applied` with `thread_settings.reasoning_effort` at once. In the
+  middle of a turn that is the only one, because `turn_context` comes with the next prompt.
 - **A sub-agent sends its own events,** with the `session_id` of its parent, and with `agent_id` and
   `agent_type` besides. Its parent can send `Stop` while it still runs, and does not say so there. No
   event says when the user has interrupted a sub-agent.
@@ -163,8 +166,8 @@ sandbox: with that mode set, one could write to a directory that a command could
 - **`ork setup` names `ORK_HOME` and `ORK_RUN` in `env_vars`.** Without them the server would look for
   its files in the usual place, and take a worker for a session. `codex doctor` warns that they are not
   set. Leave them so: with `ORK_RUN` set, every session would count as a worker.
-- **Effort comes from the last 256 KB of `transcript_path`** at `UserPromptSubmit`, and is cleared when
-  `turn_context` has `null`.
+- **Effort comes from the last of these two lines** in the last 256 KB of `transcript_path`, at every
+  event of the session itself, and is cleared when that has `null`.
 - **Running sub-agents** come from their events up to `SubagentStop`. Because interrupting one sends no
   event, a prompt that begins a new turn (when the session was not working) empties the list, and
   those still working come back on their next event.
