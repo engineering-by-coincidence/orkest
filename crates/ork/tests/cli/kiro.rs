@@ -299,6 +299,11 @@ fn waking_through_mail_wait_and_reason_when_none_runs() {
 
     // A job that waits does not end while the session works: a hook may hand the mail over first.
     let waiter = kiro_agent(&sandbox, ID, &["mail", "wait", "--for", "9"]).start();
+    wait_until("the job to wait", || {
+        engine
+            .hook(&kiro_event("UserPromptSubmit", ID, root, Value::Null))
+            .is_empty()
+    });
     agent(&sandbox, "codex", "peer", &["mail", "send", &to, "on way"]).run();
     sleep(Duration::from_millis(700));
     let tool = json!({ "tool_name": "execute_bash", "tool_input": { "command": "ls" } });
