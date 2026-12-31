@@ -43,8 +43,23 @@ nonzero exit or signal counts as a failure. Nested commands reuse their parent's
 The Lost column counts abandoned queue entries discovered by a subsequent wait or completion. These are
 reported on the day of discovery. An abandoned entry cannot tell why or exactly when the wait
 ended. It contributes no estimated duration. If the gate process itself dies during execution, its
-result may be missing. A command that retried several times contributes its entire wait to its
-final blocking reason. In JSON, `waited_behind` counts completed commands that yielded to
+result may be missing.
+
+## Why a job waited
+
+`ork status` shows why a holder or waiter needs exclusive access. In JSON, `holder.exclusion`
+distinguishes a benchmark, explicit request, shared resource setting, sensitive workload marker
+or unverified command. An unverified script might be safe, but the gate cannot establish that
+from its arguments and manifest. Check what it launches before changing its classification.
+For a CPU or memory wait, `pressure_at_start` shows the first sample for that reason.
+
+`exclusive_causes` counts completed exclusive runs and their runtime. `wait_by_reason_ms`
+sums time spent sleeping between admission attempts, split when the reason changes. Several
+waiters can accumulate time together. Sampling and setup are excluded. Older records without
+these fields contribute to overall totals only. The separate `blockers` table groups each
+job's entire wait by its final reason.
+
+In JSON, `waited_behind` counts completed commands that yielded to
 an earlier live ticket at least once, even when the final reason changed. Records collected
 before this counter was introduced contribute no observations to it.
 
@@ -52,7 +67,7 @@ before this counter was introduced contribute no observations to it.
 
 The gate appends a record under `gate/trends/` in the ork home. Files are named by UTC day since
 1970. Each completion stores its end time in milliseconds, queue and run durations, scheduling
-category, whether it joined another job, final queue reason and success. Interrupted waits store
+category, whether it joined another job, exclusive cause, queue reasons, sleep times and success. Interrupted waits store
 only a count. No command text, arguments, working directories, session or process IDs, output or
 hardware samples go into this history. No data is sent to a service.
 

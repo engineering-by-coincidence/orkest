@@ -218,3 +218,23 @@ fn a_failed_journal_write_preserves_the_exit_code_and_short_history() {
         "unrelated"
     );
 }
+
+#[test]
+fn measured_waits_do_not_charge_all_elapsed_time_to_the_last_blocker() {
+    let s = Sandbox::new();
+    let mut first = completed(TODAY, 21000, 500, 20000, true);
+    first["reason"] = json!("CPU busy");
+    first["wait_by_reason_ms"] = json!({"earlier waiter": 18000, "CPU busy": 1200});
+    let mut legacy = completed(TODAY, 36000, 500, 12000, false);
+    legacy["policy"] = json!("exclusive");
+    legacy["reason"] = json!("exclusive command");
+    fixture(&s, TODAY, &[first, legacy]);
+    let stats = at_today(&s);
+    let week = &stats["periods"][0];
+    assert_eq!(
+        week["wait_by_reason_ms"],
+        json!({"earlier waiter":18000,"CPU busy":1200})
+    );
+    assert_eq!(week["exclusive_causes"], json!({}));
+    assert_eq!(week["exclusive"]["runs"], 1);
+}

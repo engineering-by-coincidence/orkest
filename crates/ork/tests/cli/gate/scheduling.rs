@@ -38,7 +38,7 @@ fn release(first: Running, directory: &Path) {
     assert_eq!(first.finish().code, Some(0));
 }
 
-fn status(sandbox: &Sandbox) -> Value {
+pub(super) fn status(sandbox: &Sandbox) -> Value {
     let report = sandbox.ork(&["status", "--json"]);
     assert_eq!(report.code, Some(0), "{}", report.stderr);
     serde_json::from_str::<Value>(&report.stdout)
@@ -51,6 +51,7 @@ fn status(sandbox: &Sandbox) -> Value {
 fn check(directory: PathBuf) -> Holder {
     Holder {
         directory,
+        exclusion: None,
         pid: 22,
         command: "cargo test".into(),
     }
@@ -175,7 +176,17 @@ fn pressure_is_rechecked_while_the_primary_is_still_running() {
                 }
                 Ok(sample)
             },
-            |_| assert_eq!(status(&sandbox)["queue"][0]["reason"], "CPU busy"),
+            |_| {
+                let row = &status(&sandbox)["queue"][0];
+                assert_eq!(row["reason"], "CPU busy");
+                assert_eq!(row["pressure_at_start"]["busy_percent"], 95);
+                assert!(
+                    sandbox
+                        .ork(&["status"])
+                        .stdout
+                        .contains("95% busy on 8 CPUs")
+                );
+            },
         )
         .unwrap();
     assert!(gate.holds(check.pid));

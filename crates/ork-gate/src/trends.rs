@@ -2,6 +2,7 @@
 
 mod report;
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::FileExt;
@@ -10,7 +11,7 @@ use std::path::Path;
 use ork_home::create_private;
 use serde::{Deserialize, Serialize};
 
-use crate::{Gate, Policy};
+use crate::{Exclusion, Gate, Policy};
 
 pub use report::Report;
 
@@ -27,6 +28,10 @@ pub(super) enum Event {
 /// Separate from the short diagnostic history. No hardware sample, paths, ids or arguments.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Completion {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclusion: Option<Exclusion>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wait_by_reason_ms: BTreeMap<String, u64>,
     pub finished_ms: u64,
     pub policy: Policy,
     pub wait_ms: u64,

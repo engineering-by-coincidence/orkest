@@ -75,7 +75,7 @@ pub(crate) fn run(
     if !matches!(plan, Plan::Normal(_)) {
         output::note("gate: waiting up to 30s for exclusive access and 3 quiet seconds");
     }
-    let turn = match enter(&gate, &words, plan, environment) {
+    let turn = match enter(&gate, &words, plan, options.exclusive, environment) {
         Ok(turn) => Some(turn),
         Err(error)
             if error.kind() == std::io::ErrorKind::WouldBlock
@@ -142,9 +142,11 @@ fn enter(
     gate: &Gate,
     words: &[String],
     plan: Plan,
+    explicit: bool,
     environment: &Environment,
 ) -> std::io::Result<Turn> {
     let holder = Holder {
+        exclusion: plan.exclusion(words, explicit, environment.shared_resource.is_some()),
         pid: std::process::id(),
         command: ork_gate::summary(words),
         directory: environment.directory.clone().unwrap_or_default(),

@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::Serialize;
 
-use super::{Completion, DAY, KEEP, Policy};
+use super::{Completion, DAY, Exclusion, KEEP, Policy};
 
 #[derive(Serialize)]
 pub struct Report {
@@ -34,6 +34,14 @@ struct Period {
     primary_without_check: Outcomes,
     exclusive: Outcomes,
     blockers: BTreeMap<String, Blocker>,
+    wait_by_reason_ms: BTreeMap<String, u64>,
+    exclusive_causes: BTreeMap<Exclusion, Usage>,
+}
+
+#[derive(Default, Serialize)]
+struct Usage {
+    runs: usize,
+    run_ms: u64,
 }
 
 #[derive(Default, Serialize)]
@@ -128,8 +136,19 @@ impl Data<'_> {
         let index = |day| self.runs.partition_point(|r| r.day() < day);
         let rows = self.runs.get(index(from)..index(to)).unwrap_or_default();
         let mut blockers = BTreeMap::<String, Blocker>::new();
+        let mut exclusive_causes = BTreeMap::<Exclusion, Usage>::new();
+        let mut wait_by_reason_ms = BTreeMap::<String, u64>::new();
         let mut overlap_ms = 0;
         for run in rows {
+            if let Some(cause) = run.exclusion {
+                let usage = exclusive_causes.entry(cause).or_default();
+                usage.runs += 1;
+                usage.run_ms = usage.run_ms.saturating_add(run.run_ms);
+            }
+            for (label, ms) in &run.wait_by_reason_ms {
+                let total = wait_by_reason_ms.entry(label.clone()).or_default();
+                *total = total.saturating_add(*ms);
+            }
             if run.joined {
                 overlap_ms += self.overlap(run);
             }
@@ -172,6 +191,8 @@ impl Data<'_> {
             }),
             exclusive: Outcomes::of(rows, |r| r.policy == Policy::Exclusive),
             blockers,
+            exclusive_causes,
+            wait_by_reason_ms,
         }
     }
 }
@@ -312,6 +333,29 @@ impl Period {
                 "\nCompleted commands that waited behind another queued command: {}",
                 self.waited_behind
             )?;
+        }
+        if !self.exclusive_causes.is_empty() {
+            writeln!(
+                f,
+                "\nExclusive access by cause                     Runs    Runtime"
+            )?;
+            for (cause, usage) in &self.exclusive_causes {
+                writeln!(
+                    f,
+                    "  {:<42} {:>5} {:>10}",
+                    cause.to_string(),
+                    usage.runs,
+                    duration(usage.run_ms)
+                )?;
+            }
+        }
+        if !self.wait_by_reason_ms.is_empty() {
+            writeln!(f, "\nMeasured queue sleep by reason (completed jobs)")?;
+            let mut reasons: Vec<_> = self.wait_by_reason_ms.iter().collect();
+            reasons.sort_by_key(|(_, ms)| std::cmp::Reverse(**ms));
+            for (label, ms) in reasons {
+                writeln!(f, "  {label:<52} {:>10}", duration(*ms))?;
+            }
         }
         if !self.blockers.is_empty() {
             writeln!(
