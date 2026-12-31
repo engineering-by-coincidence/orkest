@@ -63,6 +63,8 @@ fn stats_do_not_start_a_command_or_require_a_previous_run() {
 #[test]
 fn overlap_is_the_intersection_in_either_finish_order_including_midnight() {
     let sandbox = Sandbox::new();
+    let mut build = completed(TODAY, 4000, 1000, 150, true);
+    *build.get_mut("policy").unwrap() = json!("primary");
     // The first host ran from -2s to -0.5s. The check ran from -1s to +0.5s.
     fixture(
         &sandbox,
@@ -76,7 +78,7 @@ fn overlap_is_the_intersection_in_either_finish_order_including_midnight() {
             // Finish events may be written out of order, several checks can share a host.
             completed(TODAY, 9000, 7000, 0, false),
             completed(TODAY, 500, 1500, 150, true),
-            completed(TODAY, 4000, 1000, 150, true),
+            build,
             completed(TODAY, 8000, 1500, 300, true),
             // No recorded host. The command counts, its runtime cannot prove any overlap.
             completed(TODAY, 12000, 800, 150, true),
@@ -86,6 +88,8 @@ fn overlap_is_the_intersection_in_either_finish_order_including_midnight() {
     let week = &stats["periods"][0];
     assert_eq!(week["overlap_ms"], 3000);
     assert_eq!(week["shared"]["runs"], 4);
+    assert_eq!(week["primary_shared"]["runs"], 1);
+    assert_eq!(week["focused_shared"]["runs"], 3);
     assert_eq!(week["primary_with_check"]["runs"], 2);
     assert_eq!(week["primary_without_check"]["runs"], 0);
     assert_eq!(week["all"]["runs"], 6);

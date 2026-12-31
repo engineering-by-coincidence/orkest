@@ -1,6 +1,6 @@
 [package]
 name = "ork-gate"
-description = "Lets one heavy command run at a time across the machine"
+description = "Schedules independent jobs within machine capacity"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

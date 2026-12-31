@@ -25,6 +25,8 @@ struct Period {
     overlap_ms: u64,
     all: Outcomes,
     shared: Outcomes,
+    focused_shared: Outcomes,
+    primary_shared: Outcomes,
     focused_queued: Outcomes,
     focused_no_queue: Outcomes,
     primary: Outcomes,
@@ -157,14 +159,16 @@ impl Data<'_> {
             overlap_ms,
             all: Outcomes::of(rows, |_| true),
             shared: Outcomes::of(rows, |r| r.joined),
+            focused_shared: Outcomes::of(rows, |r| r.joined && r.policy == Policy::Focused),
+            primary_shared: Outcomes::of(rows, |r| r.joined && r.policy == Policy::Primary),
             focused_queued: Outcomes::of(rows, |r| alone(r) && r.reason.is_some()),
             focused_no_queue: Outcomes::of(rows, |r| alone(r) && r.reason.is_none()),
             primary: Outcomes::of(rows, |r| r.policy == Policy::Primary),
             primary_with_check: Outcomes::of(rows, |r| {
-                r.policy == Policy::Primary && self.hosted(r)
+                r.policy == Policy::Primary && !r.joined && self.hosted(r)
             }),
             primary_without_check: Outcomes::of(rows, |r| {
-                r.policy == Policy::Primary && !self.hosted(r)
+                r.policy == Policy::Primary && !r.joined && !self.hosted(r)
             }),
             exclusive: Outcomes::of(rows, |r| r.policy == Policy::Exclusive),
             blockers,
@@ -282,10 +286,11 @@ impl Period {
             "\nLast 30 days          Runs Failed  Wait p50  Wait p95   Run p50   Run p95 Total p95"
         )?;
         for (label, group) in [
-            ("Focused, shared", &self.shared),
+            ("Focused, shared", &self.focused_shared),
+            ("Primary, shared", &self.primary_shared),
             ("Focused, queued", &self.focused_queued),
             ("Focused, no queue", &self.focused_no_queue),
-            ("Primary with check", &self.primary_with_check),
+            ("Primary hosting", &self.primary_with_check),
             ("Primary alone", &self.primary_without_check),
             ("Exclusive", &self.exclusive),
         ] {

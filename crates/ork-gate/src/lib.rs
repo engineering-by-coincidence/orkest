@@ -1,6 +1,6 @@
-//! One heavy command at a time, across every session on the machine.
+//! Machine-wide scheduling for builds, tests and checks.
 //!
-//! A second lock can admit one independent, focused check. The operating system releases
+//! A second lock can admit one independent job. The operating system releases
 //! both locks on exit, so a crash cannot leave the gate shut.
 
 mod benchmark;

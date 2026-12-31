@@ -29,6 +29,7 @@ fn only_narrow_tests_can_join() {
                 "tsc -p tsconfig.json",
                 "pytest",
                 "vitest run",
+                "vitest run a.test.ts b.test.ts c.test.ts d.test.ts e.test.ts f.test.ts",
             ][..],
         ),
         (

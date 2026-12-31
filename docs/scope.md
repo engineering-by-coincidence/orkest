@@ -19,9 +19,8 @@ store or a harness.
    relaying anything. Where that is not possible the message waits for the recipient's next turn,
    and the sender is told which of the two happened. It also hears when a recipient ends without
    having read its message.
-3. **The gate.** Heavy commands, such as full test suites, builds and project-wide checks, run one
-   at a time across the machine. One small check in an independent checkout can join when CPU
-   and memory permit. `--exclusive` reserves the gate for one command. Benchmarks also wait for
+3. **The gate.** Builds, test suites and project-wide checks share a machine-wide queue.
+   One independent job may join when CPU and memory permit. `--exclusive` reserves the gate for one command. Benchmarks also wait for
    a quiet host. An urgent benchmark asks agents to yield and takes the next free turn.
    A reboot pause holds new work and keeps a private handoff under `gate/` with session
    locations, focus and confirmed next steps. See [quiet time](quiet.md). The gate reports waiters
@@ -156,19 +155,21 @@ against the real CLI:
 
 ## Sharing the gate
 
-The oldest live ticket gets the next main turn. Only an urgent benchmark takes priority.
-While a shareable job runs, the oldest compatible focused check can use the second slot even
-if a build is ahead of it. A read-only caller can wait but cannot reserve a place.
-Filtered Cargo tests, pytest cases, up to five Vitest files and recognized npm or pnpm lint
-and typecheck scripts can join. The gate follows local script aliases and lifecycle steps.
-Builds and broad checks can host one check. Unknown commands, recognized sensitive tests,
-explicit overrides such as `CARGO_TARGET_DIR` and shared directories stay exclusive.
+The oldest ticket gets the next main turn unless an urgent benchmark takes priority.
+Read-only callers cannot reserve a place. The first waiter may join an independent job.
+The oldest compatible focused check may also join ahead of a waiting build. Focused work
+includes filtered Cargo tests, pytest cases, up to five Vitest files and recognized npm or
+pnpm lint and typecheck scripts. Larger Vitest lists count as broad. `npx vitest` needs a
+local install to share. The gate checks script aliases and lifecycle steps. Unknown or sensitive
+commands, shared directories and overrides such as `CARGO_TARGET_DIR` stay exclusive.
 Use `ork gate --exclusive -- <command>` for shared services, fixed ports or timing-sensitive scripts.
 
-Sharing needs four processors, at least half the CPU idle and 4 GiB available. Linux samples
+Focused work needs four logical processors, at least two idle processor equivalents,
+20% idle CPU and 4 GiB available. A second broad job needs 12 logical processors,
+eight idle equivalents, 50% idle CPU and 12 GiB available. Linux samples
 150 ms and checks cgroup limits. macOS samples one second and needs normal memory pressure.
 It counts free pages and pageable file cache less the kernel reserve. Uncertain readings keep
-the check waiting. Both commands finish before the next build starts.
+the check waiting. The next main turn waits for both jobs to finish.
 
 `ork status` shows active commands, each waiter's age and why it queued. `ork status --json`
 includes totals and the last result under `gate.recent`. The last 40 records in
