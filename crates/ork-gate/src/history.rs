@@ -219,6 +219,8 @@ pub(crate) struct Measurement {
     pub same_harness: bool,
     pub waited_behind: bool,
     pub reason: Option<&'static str>,
+    /// What the last look at the gate gave as the reason.
+    pub glimpse: Option<&'static str>,
     pub sample: Option<Sample>,
 }
 

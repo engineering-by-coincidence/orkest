@@ -105,18 +105,7 @@ impl Gate {
         waiting: impl FnOnce(Option<Holder>),
     ) -> io::Result<Turn> {
         let start = Instant::now();
-        let mut measurement = Measurement {
-            exclusion: request.holder.exclusion,
-            wait_by_reason_ms: BTreeMap::new(),
-            gate: self.clone(),
-            policy: request.plan.policy(),
-            wait: Duration::ZERO,
-            joined: false,
-            same_harness: false,
-            waited_behind: false,
-            reason: None,
-            sample: None,
-        };
+        let mut measurement = Measurement::new(self, request);
         let mut ticket = None;
         let mut callback = Some(waiting);
         let mut queue = |reason, blocker, sample| {
@@ -150,7 +139,7 @@ impl Gate {
                     return Ok(measurement.turn(start, check, None, peer));
                 }
                 Admission::Wait(reason, blocker) => {
-                    measurement.waited_behind |= reason == "earlier waiter";
+                    let reason = measurement.steady(reason);
                     let label = wait_label(reason, blocker.as_ref());
                     measurement.reason = Some(queue(reason, blocker, measurement.sample));
                     measurement.park(label);
@@ -292,6 +281,29 @@ fn wait_label(reason: &'static str, blocker: Option<&Holder>) -> String {
 }
 
 impl Measurement {
+    fn new(gate: &Gate, request: &Request<'_>) -> Self {
+        Self {
+            exclusion: request.holder.exclusion,
+            wait_by_reason_ms: BTreeMap::new(),
+            gate: gate.clone(),
+            policy: request.plan.policy(),
+            wait: Duration::ZERO,
+            joined: false,
+            same_harness: false,
+            waited_behind: false,
+            reason: None,
+            glimpse: None,
+            sample: None,
+        }
+    }
+
+    /// A holder that comes or goes is for a moment without its name or its lease. That is not why this
+    /// job waits, so another reason takes the place of the last one when it is seen twice in a row.
+    fn steady(&mut self, reason: &'static str) -> &'static str {
+        let is_new = self.glimpse.replace(reason) != Some(reason);
+        self.reason.filter(|_| is_new).unwrap_or(reason)
+    }
+
     // Measure only time actually parked. Sampling, setup and historical rows have no attribution.
     fn park(&mut self, label: String) {
         let start = Instant::now();
@@ -332,4 +344,41 @@ fn companion_turn<'a>(
         .enumerate()
         .filter(wants_slot)
         .any(|(_, t)| conflict(&active.directory, &t.holder.directory, worktree).is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_seen_for_one_moment_does_not_replace_the_last_one() {
+        let holder = Holder {
+            directory: "/repo".into(),
+            harness: None,
+            exclusion: None,
+            pid: 7,
+            command: "cargo test".into(),
+        };
+        let request = Request {
+            holder: &holder,
+            plan: Policy::Primary.into(),
+            worktree: Path::to_path_buf,
+            sample: || Err("unused"),
+        };
+        let mut measurement = Measurement::new(&Gate::new(Path::new("/nowhere")), &request);
+        let mut told = Vec::new();
+        for reason in [
+            "same checkout", "unknown holder", "same checkout", "low memory", "low memory",
+            "exclusive holder",
+        ] {
+            let steady = measurement.steady(reason);
+            measurement.reason = Some(steady);
+            told.push(steady);
+        }
+        let expected = [
+            "same checkout", "same checkout", "same checkout", "same checkout", "low memory",
+            "low memory",
+        ];
+        assert_eq!(told, expected);
+    }
 }
