@@ -3,16 +3,10 @@
 
 import { Button, h_flex, v_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
-import { run, settings, shared } from "herdr";
+import { run, shared } from "herdr";
 import { contextLine, describeHelper } from "./shared/navigation.js";
 
-import {
-  AMP_AGENTS_SORT_KEY,
-  AMP_STREAMING_KEY,
-  AMP_TOKENS,
-  ampMonoFont,
-  resolveAmpPalette,
-} from "./shared/amp-palette.js";
+import { AMP_AGENTS_SORT_KEY, AMP_TOKENS } from "./shared/amp-palette.js";
 import { ampChevron, ampLedPip, ampMiniStreamEq, ampStatusChip, applyListRow } from "./shared/amp-ui.js";
 
 const rank = { blocked: 4, done: 3, working: 2, live: 1.5, idle: 1 };
@@ -35,8 +29,8 @@ export function appIcon(program, size, t) {
     : image(program.icon).size(size).flex_none();
 }
 
-export function mark(t, p, status, compact = false, streaming = false, id = "ag") {
-  const mono = ampMonoFont(settings(), shared);
+// `look` holds what `rows` read once: a read from Herdr per row adds up to hundreds in one render.
+export function mark({ t, p, mono }, status, compact = false, streaming = false, id = "ag") {
   if (status === "blocked") {
     return ampStatusChip(p, mono, {
       label: compact ? "!" : "ATTN",
@@ -94,19 +88,10 @@ export function mark(t, p, status, compact = false, streaming = false, id = "ag"
   return slot;
 }
 
-export function renderAgentRow(
-  listView,
-  t,
-  a,
-  now,
-  byPriority,
-  labels,
-) {
-  const p = resolveAmpPalette(t, settings(), shared);
-  const monoFont = ampMonoFont(settings(), shared);
-  const etched = (el) => (monoFont ? el.font_family(monoFont) : el);
-  const streamingMap = shared(AMP_STREAMING_KEY) || {};
-  const isStreaming = Boolean(a.pane && streamingMap[a.pane]);
+export function renderAgentRow(listView, look, a, now, byPriority, labels) {
+  const { t, p, mono } = look;
+  const etched = (el) => (mono ? el.font_family(mono) : el);
+  const isStreaming = Boolean(a.pane && look.streaming[a.pane]);
   const duration = age(now - listView.changed[a.address].at).toUpperCase();
   const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
   const pic = appIcon(a.program, 13.5, t);
@@ -188,7 +173,7 @@ export function renderAgentRow(
                 .text_color(t.dim).child(duration),
             ),
           ),
-        ).child(mark(t, p, a.status, byPriority && !a.pinned, isStreaming, `ag-${a.address}`)),
+        ).child(mark(look, a.status, byPriority && !a.pinned, isStreaming, `ag-${a.address}`)),
     ).when(Boolean(subtitle), (el) =>
       el.child(
         etched(
@@ -201,8 +186,7 @@ export function renderAgentRow(
     );
 }
 
-export function taskDisclosure(t, parent, kids, folded, forced, toggle) {
-  const mono = ampMonoFont(settings(), shared);
+export function taskDisclosure({ t, mono, still }, parent, kids, folded, forced, toggle) {
   const label = kids.every(({ terminal }) => terminal.program?.agent) ? "Helpers" : "Background tasks";
   const id = `helper-fold-${parent}`;
   const action = (folded ? "Show " : "Hide ") + label.toLowerCase();
@@ -212,15 +196,14 @@ export function taskDisclosure(t, parent, kids, folded, forced, toggle) {
     .pr(AMP_TOKENS.row.pxSide).items_center().gap(AMP_TOKENS.agentRow.iconGap)
     .accessibility_label(contextLine(forced ? label : action, String(kids.length)))
     .when(Boolean(mono), (el) => el.font_family(mono)).text_size(AMP_TOKENS.type.section).text_color(t.muted)
-    .child(forced ? div().w(10) : ampChevron(id + "-arrow", !folded, t.muted, 10, settings().reduce_motion === true))
+    .child(forced ? div().w(10) : ampChevron(id + "-arrow", !folded, t.muted, 10, still))
     .child(div().flex_1().min_w(0).truncate().child(label.toUpperCase()))
     .child(div().flex_none().text_color(t.accent).child(String(kids.length)));
 }
 
-export function renderAgentSubRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority, now) {
-  const p = resolveAmpPalette(t, settings(), shared);
-  const monoFont = ampMonoFont(settings(), shared);
-  const etched = (el) => (monoFont ? el.font_family(monoFont) : el);
+export function renderAgentSubRow(look, parent, { terminal: k, status, lines }, shown, listed, byPriority, now) {
+  const { t, p, mono } = look;
+  const etched = (el) => (mono ? el.font_family(mono) : el);
   const pic = appIcon(k.program, AMP_TOKENS.agentRow.iconSize, t);
   const { agent } = describeHelper(k);
   const title = agent.task || agent.alias || k.program?.name || "Agent";
@@ -253,5 +236,5 @@ export function renderAgentSubRow(t, parent, { terminal: k, status, lines }, sho
       ),
     ).when(Boolean(elapsed), (el) => el.child(etched(div().flex_none().ml(4)
       .text_size(AMP_TOKENS.agentRow.badgeSize).text_color(t.dim).child(elapsed.toUpperCase()))))
-    .when(Boolean(status), (el) => el.child(mark(t, p, status, byPriority, false, `sub-${k.address}`)));
+    .when(Boolean(status), (el) => el.child(mark(look, status, byPriority, false, `sub-${k.address}`)));
 }

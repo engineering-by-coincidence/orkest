@@ -77,9 +77,12 @@ Seen in interactive sessions.
 | It is killed with `kill -9`                              | None                                                                                 |
 
 - Every event has `session_id`, `cwd` and `transcript_path`. Most have `model` (including those that
-  end a turn) and `{"effort": {"level": "high"}}`; `SessionStart` lacks `effort` and can lack `model`,
-  and `UserPromptSubmit` lacks both. With a custom title, Claude Code reports `session_title`
-  at `SessionStart` and [`UserPromptSubmit`](https://code.claude.com/docs/en/hooks#userpromptsubmit-input).
+  end a turn) and, if it has levels, `{"effort": {"level": "high"}}`; `SessionStart` lacks `effort` and
+  can lack `model`, and `UserPromptSubmit` lacks both. With a custom title, Claude Code reports
+  `session_title` at `SessionStart` and [`UserPromptSubmit`](https://code.claude.com/docs/en/hooks#userpromptsubmit-input).
+- **No event tells that the effort changes between two turns** (2.1.358). `/effort` and the model picker
+  add a `user` row with `rowSource` `local` to the transcript at once, such as `Set effort level to
+  max …`. The keyboard shortcut leaves nothing, so the next tool call or `Stop` is the first to tell.
 - `Stop` lists in `background_tasks` what still runs, each with an `id`, a `type` (`shell` or
   `subagent`) and a `status`. When a sub-agent there ends, the session goes on.
 - **A sub-agent sends its own events,** with the `session_id` of its parent, `agent_id`, and (on
@@ -173,8 +176,8 @@ also one that it may not signal. `ps` does not run there. Hooks run outside it.
 - **Claude Code chooses the conversation title.** At `UserPromptSubmit`, if the custom title exactly
   matches the current internal Ork name, the hook replaces it with the agent's saved focus when
   available. Other titles are left alone. With `source` `compact`, the hook repeats the guide.
-- **Model and effort stay** from the last event of the session itself that named them, and across
-  `/clear` unless `SessionStart` names another.
+- **Model and effort stay** from the last event of the session itself that named them, or from such a
+  row until the agent answers, and across `/clear` unless `SessionStart` names another.
 - **A session whose `Stop` names a running sub-agent is still working;** a background shell command
   can be a server and does not count. **Running sub-agents** come from their events up to
   `SubagentStop`, and `Stop` of the session drops any not still `running` in `background_tasks`.

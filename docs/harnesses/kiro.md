@@ -53,7 +53,7 @@ whose pid is in the lease (below). Shortened, with made-up ids:
 
 - Tools are named `execute_bash`, `mcp_<server>_<tool>` and, for a sub-agent, `invoke_sub_agent`.
 - **No event names the model or the effort.** `sessions/<hash>/<session_id>/session.json` in the
-  home has `modelId`, and `effortLevel` while the model has one. Both followed `/model`.
+  home has `modelId`, and `effortLevel` while the model has one. Both followed `/model` and `/effort`.
 - A hook and a shell command of the agent have `KIRO_SESSION_ID`, `KIRO_HOME` and `KIRO_VERSION`
   in their environment, and the engine as their parent. Shell commands of sub-agents were not seen.
 

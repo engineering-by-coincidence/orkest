@@ -139,6 +139,17 @@ fn sample<'a>() -> SessionLabels<'a> {
     }
 }
 
+/// True when a terminal carries the session. This core always answers.
+fn synced(
+    core: &mut Core<&mut FakeCore>,
+    context: &Context,
+    session: &SessionLabels<'_>,
+    is_open: &impl Fn(&str) -> bool,
+    is_working: &impl Fn(&str) -> bool,
+) -> bool {
+    sync_on(core, context, session, is_open, is_working).unwrap()
+}
+
 #[test]
 fn only_changed_labels_are_sent_and_unknown_ones_are_removed() {
     let mut fake = FakeCore::default();
@@ -149,7 +160,7 @@ fn only_changed_labels_are_sent_and_unknown_ones_are_removed() {
 
     let ctx = context("t1", 100);
     let mut session = sample();
-    assert!(sync_on(
+    assert!(synced(
         &mut Core::with_transport(&mut fake),
         &ctx,
         &session,
@@ -175,7 +186,7 @@ fn only_changed_labels_are_sent_and_unknown_ones_are_removed() {
 
     // Identical state sends no terminal.label request at all.
     fake.calls.clear();
-    assert!(sync_on(
+    assert!(synced(
         &mut Core::with_transport(&mut fake),
         &ctx,
         &session,
@@ -189,7 +200,7 @@ fn only_changed_labels_are_sent_and_unknown_ones_are_removed() {
     session.agents = 2;
     session.quota =
         Some(r#"{"read":100,"windows":[{"name":"5h","minutes":300,"left":80.0,"resets":500}]}"#);
-    sync_on(
+    synced(
         &mut Core::with_transport(&mut fake),
         &ctx,
         &session,
@@ -208,7 +219,7 @@ fn only_changed_labels_are_sent_and_unknown_ones_are_removed() {
     session.focus = None;
     session.agents = 0;
     session.quota = None;
-    sync_on(
+    synced(
         &mut Core::with_transport(&mut fake),
         &ctx,
         &session,
@@ -240,7 +251,7 @@ fn codex_shared_server_matches_unique_window_and_skips_ambiguous_ones() {
     first.harness = "codex";
 
     // Two unlabeled codex windows in /work -> ambiguous, take none.
-    assert!(!sync_on(
+    assert!(!synced(
         &mut Core::with_transport(&mut fake),
         &ctx,
         &first,
@@ -251,7 +262,7 @@ fn codex_shared_server_matches_unique_window_and_skips_ambiguous_ones() {
 
     // Move t2 to /other -> t1 is now unique in /work.
     fake.terminals[1].cwd = PathBuf::from("/other");
-    assert!(sync_on(
+    assert!(synced(
         &mut Core::with_transport(&mut fake),
         &ctx,
         &first,
@@ -266,7 +277,7 @@ fn codex_shared_server_matches_unique_window_and_skips_ambiguous_ones() {
     second.id = "s-2";
     second.name = "blarf-app-09";
     second.harness = "codex";
-    assert!(sync_on(
+    assert!(synced(
         &mut Core::with_transport(&mut fake),
         &ctx,
         &second,
@@ -281,7 +292,7 @@ fn codex_shared_server_matches_unique_window_and_skips_ambiguous_ones() {
     cleared.id = "s-1-cleared";
     cleared.replaced = Some("s-1");
     cleared.harness = "codex";
-    assert!(sync_on(
+    assert!(synced(
         &mut Core::with_transport(&mut fake),
         &ctx,
         &cleared,
@@ -304,7 +315,7 @@ fn clear_many_skips_empty_lists_and_batches_multiple_gone_sessions_in_one_listin
         session.id = id;
         let sid = u32::try_from((index + 1) * 100).unwrap();
         let addr = format!("t{}", index + 1);
-        sync_on(
+        synced(
             &mut Core::with_transport(&mut fake),
             &context(&addr, sid),
             &session,
@@ -349,7 +360,7 @@ fn nested_turn_leaves_outer_working_session_alone_and_resume_clears_former_termi
     fake.add("t2", 200, "/work", None);
 
     let outer = sample();
-    sync_on(
+    synced(
         &mut Core::with_transport(&mut fake),
         &context("t1", 100),
         &outer,
@@ -360,7 +371,7 @@ fn nested_turn_leaves_outer_working_session_alone_and_resume_clears_former_termi
     let mut inner = sample();
     inner.id = "s-inner";
     inner.name = "inner-01";
-    assert!(!sync_on(
+    assert!(!synced(
         &mut Core::with_transport(&mut fake),
         &context("t1", 100),
         &inner,
@@ -377,7 +388,7 @@ fn nested_turn_leaves_outer_working_session_alone_and_resume_clears_former_termi
     assert_eq!(fake.labels("t1").get("ork.session").unwrap(), "s-1");
 
     // Resuming s-1 in t2 clears s-1's labels from t1.
-    assert!(sync_on(
+    assert!(synced(
         &mut Core::with_transport(&mut fake),
         &context("t2", 200),
         &outer,

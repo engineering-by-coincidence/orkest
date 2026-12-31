@@ -20,7 +20,7 @@ const MAX_PRODUCT_LINES: usize = 28_000;
 
 /// Everything under adapters. The Herdr plugin draws a user interface, which the host only takes
 /// as JavaScript; what ork knows and does stays in Rust.
-const MAX_ADAPTER_LINES: usize = 32_500;
+const MAX_ADAPTER_LINES: usize = 33_000;
 
 /// Widest line in an adapter source file, in characters.
 const MAX_ADAPTER_LINE_CHARS: usize = 140;

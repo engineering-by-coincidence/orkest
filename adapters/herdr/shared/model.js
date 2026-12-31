@@ -12,6 +12,7 @@ import {
   normalizeStatus,
   parseAgentIdentity,
   shortMartianName,
+  shownEffort,
 } from "./identity.js";
 import {
   attentionInbox,
@@ -345,7 +346,7 @@ export function agentDirectory({
 
     const fullName = peer?.name || row.fullName || "agent";
     const model = row.model || peer?.model || term?.labels?.["ork.model"] || "";
-    const effort = row.effort || peer?.effort || term?.labels?.["ork.effort"] || "";
+    const effort = shownEffort(row.effort || term?.labels?.["ork.effort"], peer);
     const identity = parseAgentIdentity(fullName, model, effort);
     const paneName = cleanText(agent?.pane_name, 120);
     const labelState = term?.labels?.["ork.state"];

@@ -24,6 +24,7 @@ import {
   programInk,
   repoBasename,
   shortMartianName,
+  shownEffort,
   taskCaption,
   taskLinks,
 } from "./shared/identity.js";
@@ -106,7 +107,7 @@ export default class OrkPane extends View {
     const displayName =
       paneInfo.name || shortMartianName(fullAgentName, paneInfo.program?.name || "agent");
     const rawModel = field("model") || sharedAgent?.modelShort || "";
-    const rawEffort = field("effort") || sharedAgent?.effortLabel || "";
+    const rawEffort = shownEffort(field("effort"), sharedAgent) || sharedAgent?.effortLabel || "";
     const identity = parseAgentIdentity(fullAgentName, rawModel, rawEffort);
     const sigColor = t[martianColorKey(fullAgentName)] || t.accent;
 

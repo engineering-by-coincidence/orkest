@@ -190,8 +190,9 @@ secrets). Unless `OPENCODE_DISABLE_CLAUDE_CODE=1` is set, OpenCode also reads `~
 - **Presence comes from the window.** Its plugin reports its pid, the session on screen, each change
   of it, and the end. A window killed with `kill -9` is found by its pid. A session is open while a
   window shows it. Before the first prompt a window has no session, so it is not listed.
-- **Working and idle** come from `session.execution.*`, model and effort from `context`. A sub-agent
-  has a `parentID` in what `ctx.session.get({ sessionID })` returns on the server.
+- **Working and idle** come from `session.execution.*`, model and effort from `context`, so a variant
+  that is chosen while the session is idle shows right after the next prompt. A sub-agent has a
+  `parentID` in what `ctx.session.get({ sessionID })` returns on the server.
 - **The refusal** is `throw new Error(reason)` in `tool.execute.before` for `tool === "shell"`,
   which covers Code Mode as well.
 - **What the agent is told** goes into the conversation with `ctx.session.synthetic`.

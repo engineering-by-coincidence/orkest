@@ -71,6 +71,28 @@ fn first_prompt_delivers_plain_text_guide_worktree_files_wait_reminder_and_sessi
 }
 
 #[test]
+fn a_level_that_no_event_tells_of_shows_in_status_at_once_and_on_file_at_any_event() {
+    let sandbox = Sandbox::new();
+    let kiro_home = sandbox.path("kiro-home");
+    write_session_meta(&kiro_home, ID, "claude-haiku-5.5", Some("high"));
+    let mut engine = Engine::start(&sandbox, &kiro_home, ID);
+    let root = Path::new("/");
+    engine.hook(&kiro_event("UserPromptSubmit", ID, root, Value::Null));
+    assert_eq!(session(&sandbox)["effort"], "high");
+
+    write_session_meta(&kiro_home, ID, "claude-haiku-5.5", Some("low"));
+    let status = sandbox.prepare(&["status", "--json"]);
+    let status = status.env("KIRO_HOME", &kiro_home).run().stdout;
+    let listed = &serde_json::from_str::<Value>(&status).unwrap()["sessions"][0];
+    assert_eq!(listed["effort"], "high");
+    assert_eq!(listed["chosen_effort"], "low");
+
+    let step = json!({ "tool_name": "fs_read" });
+    engine.hook(&kiro_event("PostToolUse", ID, root, step));
+    assert_eq!(session(&sandbox)["effort"], "low");
+}
+
+#[test]
 fn clear_inherits_name_and_unread_mail_while_quit_and_shutdown_end_the_session() {
     let sandbox = Sandbox::new();
     let root = Path::new("/");

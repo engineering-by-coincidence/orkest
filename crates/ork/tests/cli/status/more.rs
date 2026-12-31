@@ -58,7 +58,7 @@ fn effort_stays_from_the_last_event_that_knew_it_in_claude_code() {
 }
 
 #[test]
-fn codex_effort_comes_from_the_transcript_at_prompt_time_only() {
+fn codex_effort_comes_from_the_transcript_at_any_event_that_names_it() {
     let sandbox = Sandbox::new();
     let transcript = sandbox.path("transcript.jsonl");
     let write_turn = |effort: Value| {
@@ -85,11 +85,13 @@ fn codex_effort_comes_from_the_transcript_at_prompt_time_only() {
     assert_eq!(session(&sandbox)["effort"], "high");
     assert_eq!(row(&sandbox)[3], "gpt-5.4 (high)");
 
-    // Later events do not read the transcript again.
+    // Later events read it again, because no prompt has to come before a change.
     write_turn(json!("low"));
+    send(&sandbox, "codex", &event("Stop", ID, Value::Null));
+    assert_eq!(session(&sandbox)["effort"], "high");
     let stop = event("Stop", ID, json!({ "transcript_path": transcript }));
     send(&sandbox, "codex", &stop);
-    assert_eq!(session(&sandbox)["effort"], "high");
+    assert_eq!(session(&sandbox)["effort"], "low");
 
     // A new prompt with effort null resets it to unknown (the default effort).
     write_turn(json!(null));

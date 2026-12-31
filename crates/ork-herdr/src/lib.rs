@@ -6,9 +6,9 @@
 mod rpc;
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use std::{fs, io};
 
 use crate::rpc::{Child, Core, Exchange, Terminal};
 
@@ -61,7 +61,7 @@ pub struct WorkerTerminal<'a> {
 }
 
 /// Updates the labels of a session's terminal, and removes any `gone_ids` in the same connection.
-/// Returns true when a terminal carries this session.
+/// Returns true when a terminal carries this session, and an error when its labels may be old.
 pub fn sync(
     context: &Context,
     session: &SessionLabels<'_>,
@@ -69,7 +69,7 @@ pub fn sync(
     deadline: Option<Instant>,
     is_open: impl Fn(&str) -> bool,
     is_working: impl Fn(&str) -> bool,
-) -> bool {
+) -> io::Result<bool> {
     let mut core = Core::connect(&context.socket, deadline);
     let synced = sync_on(&mut core, context, session, &is_open, &is_working);
     clear_many_on(&mut core, context, gone_ids);
@@ -123,27 +123,25 @@ fn sync_on<Transport: Exchange>(
     session: &SessionLabels<'_>,
     is_open: &impl Fn(&str) -> bool,
     is_working: &impl Fn(&str) -> bool,
-) -> bool {
+) -> io::Result<bool> {
     let from_env = core.get(&context.terminal).ok().filter(is_live);
     let belongs = from_env
         .as_ref()
         .is_some_and(|terminal| belongs_to(terminal, context.process_session));
     let (chosen, listed) = if let Some(terminal) = from_env.filter(|_| belongs) {
         if busy_with_other(&terminal, session.id, is_working) {
-            return false;
+            return Ok(false);
         }
         let need_list = label_of(&terminal) != Some(session.id) || session.replaced.is_some();
         let listed = need_list.then(|| core.list().ok());
         (terminal, listed.flatten())
     } else {
-        let Ok(terminals) = core.list() else {
-            return false;
-        };
+        let terminals = core.list()?;
         let Some(chosen) = choose(&terminals, session, is_open) else {
-            return false;
+            return Ok(false);
         };
         if busy_with_other(&chosen, session.id, is_working) {
-            return false;
+            return Ok(false);
         }
         (chosen, Some(terminals))
     };
@@ -158,8 +156,8 @@ fn sync_on<Transport: Exchange>(
         }
     }
     let desired = desired_session_labels(session);
-    let _ = apply_diff(core, &chosen, &desired);
-    true
+    apply_diff(core, &chosen, &desired)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -348,7 +346,7 @@ fn apply_diff<Transport: Exchange>(
     core: &mut Core<Transport>,
     terminal: &Terminal,
     desired: &BTreeMap<&'static str, String>,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
     let diff = label_diff(&terminal.labels, desired);
     core.label(&terminal.address, &diff)
 }

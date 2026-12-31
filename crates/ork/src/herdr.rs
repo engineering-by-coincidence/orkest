@@ -13,7 +13,8 @@ use ork_sessions::{Recorded, Session, Sessions, State, caption};
 use crate::commands::quota;
 use crate::environment::{self, Environment};
 
-/// Syncs or refreshes Herdr after a command or tool step, clearing any `gone` ids in one call.
+/// Syncs or refreshes Herdr after a command or tool step, clearing any `gone` ids in one call. What
+/// Herdr missed at an earlier event is synced now.
 pub(crate) fn after_step(
     home: &Home,
     sessions: &Sessions,
@@ -22,7 +23,7 @@ pub(crate) fn after_step(
     deadline: Instant,
     environment: &Environment,
 ) {
-    if changed {
+    if changed || sessions.has_old_labels(harness, id) {
         let target = (harness, id);
         sync_session(
             home,
@@ -57,8 +58,9 @@ pub(crate) fn sync_recorded(
     gone.sort();
     gone.dedup();
     let replaced = recorded.replaced.as_ref().map(|old| old.id.as_str());
-    if force || recorded.changed || replaced.is_some() {
-        let target = (&recorded.session.harness[..], &recorded.session.id[..]);
+    let target = (&recorded.session.harness[..], &recorded.session.id[..]);
+    let is_behind = || sessions.has_old_labels(target.0, target.1);
+    if force || recorded.changed || replaced.is_some() || is_behind() {
         sync_session(
             home,
             sessions,
@@ -99,7 +101,7 @@ fn sync_session(
         return;
     };
     if write_labels(
-        home,
+        (home, sessions),
         &open,
         &session,
         (replaced, &gone),
@@ -174,7 +176,8 @@ pub(crate) fn renew_label(
     }
     let now = environment::now().as_secs();
     let open = sessions.open(now).unwrap_or_default();
-    let _ = write_labels(home, &open, session, (None, &[]), None, environment);
+    let stores = (home, sessions);
+    let _ = write_labels(stores, &open, session, (None, &[]), None, environment);
 }
 
 /// Removes the labels of owned session id strings from Herdr in one interaction.
@@ -226,8 +229,9 @@ pub(crate) fn spawn_worker(
     ork_herdr::spawn_worker(context, caller.map(|own| own.id.as_str()), &worker);
 }
 
+/// Returns true when a terminal carries the session.
 fn write_labels(
-    home: &Home,
+    (home, sessions): (&Home, &Sessions),
     open: &[Session],
     session: &Session,
     transition: (Option<&str>, &[&str]),
@@ -252,14 +256,16 @@ fn write_labels(
         quota: quota.as_deref(),
         directory: &session.directory,
     };
-    ork_herdr::sync(
+    let synced = ork_herdr::sync(
         context,
         &labels,
         gone,
         deadline,
         |id| open.iter().any(|other| other.id == id),
         |id| open.iter().any(|other| other.id == id && other.is_busy()),
-    )
+    );
+    sessions.note_labels(session, synced.is_ok());
+    synced.unwrap_or(false)
 }
 
 fn quota_label(home: &Home, session: &Session) -> Option<String> {
