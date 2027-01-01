@@ -24,7 +24,7 @@ pub struct Worktree {
     /// Nothing if its HEAD is detached.
     pub branch: Option<String>,
     pub head: String,
-    /// Seconds since someone last changed its files at the top, its index or its HEAD.
+    /// Seconds since Git last did something in it, such as a commit, a checkout or a change of its index.
     pub idle: u64,
     /// True in a folder for the worktrees of agents. One elsewhere is for its user to remove.
     pub is_for_a_task: bool,
@@ -158,15 +158,28 @@ fn worktree(main: &Path, git: Option<&Path>, busy: &[PathBuf], entry: &Entry) ->
     }
 }
 
-/// Seconds since someone last did something there that leaves a trace.
+/// Seconds since Git last did something there. Its directory is no sign of that, because there are
+/// programs that put a file into every worktree.
 fn idle(path: &Path, checkout: Option<&LinkedWorktree>) -> u64 {
-    let traces = checkout.into_iter().flat_map(|it| {
-        let names = ["HEAD", "index", "logs/HEAD"];
-        names.map(|name| it.git_dir.join(name))
-    });
-    let times = traces
-        .chain([path.to_path_buf()])
-        .filter_map(|it| fs::metadata(it).ok()?.modified().ok());
-    let newest = times.max().unwrap_or_else(SystemTime::now);
+    let changed = |path: PathBuf| fs::metadata(path).ok()?.modified().ok();
+    let times = match checkout {
+        Some(it) => [
+            changed(it.git_dir.join("HEAD")),
+            changed(it.git_dir.join("index")),
+            last_entry(&it.git_dir.join("logs/HEAD")),
+        ],
+        None => [changed(path.to_path_buf()), None, None],
+    };
+    let newest = times.into_iter().flatten().max();
+    let newest = newest.unwrap_or_else(SystemTime::now);
     newest.elapsed().unwrap_or_default().as_secs()
+}
+
+/// When Git last wrote a line to this log. A clean-up by Git changes the file as well.
+fn last_entry(log: &Path) -> Option<SystemTime> {
+    let log = fs::read(log).ok()?;
+    let log = String::from_utf8_lossy(&log);
+    let (who_and_when, _) = log.lines().next_back()?.split_once('\t')?;
+    let seconds = who_and_when.rsplit(' ').nth(1)?.parse().ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
 }

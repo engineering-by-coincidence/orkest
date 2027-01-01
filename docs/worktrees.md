@@ -26,7 +26,7 @@ the repository ignores it already.
 - All its commits are on a remote, as far as the last `git fetch` or `git push` tells.
 - No open session, no worker and no other program of the user works in it.
 - No other worktree or repository is in it.
-- Nobody has used it for three days: changed what is at its top, its index or its `HEAD`.
+- Git did nothing in it for three days: no commit, no checkout and no change of its index.
 - Its ignored `.env` files are the same as in the main checkout.
 - It is not locked. `git worktree lock <path>` keeps one for good.
 
