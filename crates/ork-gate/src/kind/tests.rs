@@ -1,4 +1,4 @@
-use super::{Kind, kind};
+use super::{Kind, commands, kind};
 
 fn heavy(line: &str) -> Option<String> {
     super::heavy(line, "ork")
@@ -200,6 +200,35 @@ fn a_command_that_is_only_mentioned_is_not_heavy() {
     ] {
         assert_eq!(heavy(line), None, "{line}");
     }
+}
+
+#[test]
+fn each_command_is_read_without_what_only_wraps_it() {
+    let line = "cd web && CI=1 timeout 5 git fetch; sh -c 'git status && env A=1 ls -a'";
+    let read: Vec<String> = commands(line).iter().map(|it| it.words.join(" ")).collect();
+    assert_eq!(read, ["cd web", "git fetch", "git status", "ls -a"]);
+}
+
+#[test]
+fn each_command_says_which_shell_runs_it() {
+    let line = "a && (b; (c)) && (d) && e `f` $(g) && sh -c 'h; (i)' && sh -c 'j' && k";
+    let found = commands(line);
+    let shell = |name: &str| {
+        let command = found
+            .iter()
+            .find(|it| it.words.first().is_some_and(|it| it == name));
+        command.map_or_default(|it| it.shell.clone())
+    };
+    for name in ["a", "e", "k"] {
+        assert!(shell(name).is_empty(), "{name}");
+    }
+    assert!(shell("c").len() == 2 && shell("c").starts_with(&shell("b")));
+    assert!(shell("i").len() == 2 && shell("i").starts_with(&shell("h")));
+    let mut own = ["b", "d", "f", "g", "h", "j"].map(shell).to_vec();
+    assert!(own.iter().all(|it| it.len() == 1), "{own:?}");
+    own.sort();
+    own.dedup();
+    assert_eq!(own.len(), 6);
 }
 
 fn kind_of(line: &str) -> Kind {

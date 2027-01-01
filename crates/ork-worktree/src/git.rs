@@ -1,6 +1,7 @@
-//! Running Git in the main worktree, within a shared time limit.
+//! Running Git in a worktree, within a time limit.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fmt;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -52,6 +53,40 @@ struct Output {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     truncated: bool,
+}
+
+impl From<io::Error> for GitError {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+impl fmt::Display for GitError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Missing => "git is not on PATH",
+            Self::TimedOut => "git took too long",
+            Self::TooMany => "git said too much",
+            Self::Failed(reason) => reason,
+        })
+    }
+}
+
+/// What a Git command prints, if it succeeds.
+pub(crate) fn text(
+    git: Option<&Path>,
+    directory: &Path,
+    arguments: &[&str],
+    deadline: Instant,
+) -> Result<String, GitError> {
+    let output = run(git, directory, arguments, b"", deadline)?;
+    if output.code != Some(0) {
+        return Err(GitError::Failed(complaint(&output)));
+    }
+    if output.truncated {
+        return Err(GitError::TooMany);
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Keeps only the paths among `paths` that Git leaves untracked and ignores in `worktree`.

@@ -78,6 +78,40 @@ pub fn heavy(line: &str, gate: &str) -> Option<String> {
     first_heavy(line, gate, MAX_SCRIPTS)
 }
 
+/// A command in a shell command line, without what only wraps it.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Plain {
+    pub words: Vec<String>,
+    /// Tells the shells apart that run the commands: what starts with that of another command runs in
+    /// the same shell or below it, and does not change the directory of the one above.
+    pub shell: Vec<usize>,
+}
+
+/// Each command in a shell command line. A script for another shell counts as the commands in it.
+pub fn commands(line: &str) -> Vec<Plain> {
+    plain(line, &[], MAX_SCRIPTS)
+}
+
+fn plain(line: &str, outer: &[usize], scripts: usize) -> Vec<Plain> {
+    let each = |(index, command): (usize, &shell::Command)| {
+        let words = unwrapped(&command.words);
+        let shell = [outer, &command.shell].concat();
+        match (script(words), scripts.checked_sub(1)) {
+            (Some(script), Some(left)) => {
+                // Far from every place in the line, where the other ones start.
+                let own = [&*shell, &[usize::MAX - index]].concat();
+                plain(script, &own, left)
+            }
+            _ => vec![Plain {
+                words: words.to_vec(),
+                shell,
+            }],
+        }
+    };
+    let found = shell::commands(line);
+    found.iter().enumerate().flat_map(each).collect()
+}
+
 fn first_heavy(line: &str, gate: &str, scripts: usize) -> Option<String> {
     shell::commands(line).iter().find_map(|command| {
         let mut start = start(&command.words);

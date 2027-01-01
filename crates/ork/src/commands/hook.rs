@@ -12,7 +12,7 @@ use ork_mail::{Mail, Taken};
 use ork_sessions::{Effort, Recorded, Session, Sessions, Sighting, State, SubAgent, SubAgents};
 
 use self::helpers::{effort, first_files, join, populate, prepare_gate, turn_marker, welcome};
-use crate::commands::{home, mail, note_route};
+use crate::commands::{home, mail, note_route, worktree};
 use crate::environment::{self, Environment};
 use crate::error::Error;
 use crate::herdr;
@@ -78,7 +78,8 @@ fn on_command(
     prepare_gate(environment);
     let program = &environment.program;
     let answer = |letters: Option<&str>| harness.answer(Moment::Command, letters, None);
-    if let Some(reason) = helpers::yield_command(command, environment) {
+    let reason = helpers::yield_command(command, environment);
+    if let Some(reason) = reason.or_else(|| helpers::misplaced(command, environment)) {
         return Ok((Some(Answer::Json(harness.refusal(&reason))), None));
     }
     if let Some(heavy) = ork_gate::heavy(&command.line, program) {
@@ -466,6 +467,7 @@ impl<'a> Hook<'a> {
         super::gate::note_prompt(&self.home, &recorded.session);
         if recorded.has_started {
             helpers::note_session(&self.home, &recorded.session, self.environment);
+            worktree::tidy_later(&self.home, &recorded.session.directory, self.environment);
         }
         // Only replace our own call sign. Leave native automatic titles and user titles alone.
         let session = &recorded.session;

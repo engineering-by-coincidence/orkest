@@ -32,6 +32,7 @@ pub(crate) enum Error {
     IsWorker,
     NoText,
     NoDirectory(PathBuf, io::Error),
+    NoRepository,
     BrokenWorktree {
         worktree: PathBuf,
         policy: PathBuf,
@@ -132,6 +133,7 @@ impl Error {
             Self::NoDirectory(path, error) => {
                 write!(formatter, "cannot work in {}: {error}", path.display())
             }
+            Self::NoRepository => write!(formatter, "this is not in a Git repository"),
             Self::BrokenWorktree { worktree, policy } => {
                 broken_worktree(formatter, worktree, policy)
             }

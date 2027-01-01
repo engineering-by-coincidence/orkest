@@ -3,10 +3,12 @@
 mod mail;
 mod pane;
 
+use std::path::Path;
+
 use ork_delegation::Kind;
 use ork_harness::Harness;
 use ork_sessions::{Session, State};
-use ork_worktree::{LeftOut, Report as WorktreeReport};
+use ork_worktree::{FOLDER, LeftOut, Report as WorktreeReport};
 
 pub(crate) use self::mail::{
     MAIL_NEXT_PROMPT, delivery, ended_unread, notice, send_elsewhere, start_mail_wait, unread,
@@ -71,7 +73,7 @@ impl<'a> Access<'a> {
 
 /// The same advice reaches hook-only agents and clients that use MCP.
 const CHECKOUT: &str = "Check `git status` and peers. Agree on overlaps. For parallel edits or dirty trees \
-    use a separate worktree per repo rules or in ignored .worktrees/. Pass `--in` to workers. Review read-only in place.";
+    use a separate worktree in the repository's .worktrees/. Pass `--in` to workers. Review read-only in place.";
 
 const ISOLATE: &str =
     "`--exclusive` for shared services, `--benchmark` for timings. If deferred (75), retry later.";
@@ -168,6 +170,16 @@ pub(crate) fn refusal(command: &str, program: &str) -> String {
         "This is a heavy command, and other agents share this machine. To check a change, test or \
          lint only the files it touches. If you need the whole run, put `{program} gate --` right in \
          front of the command, and it waits for its turn: `{program} gate -- {command}`"
+    )
+}
+
+/// Why a worktree may not be added somewhere else, and its path in the one place for them.
+pub(crate) fn misplaced(right: &Path, program: &str) -> String {
+    format!(
+        "All worktrees of a repository go into `{FOLDER}/` of its main checkout, and nowhere else. \
+         There `{program}` removes each one when it is finished, so they do not pile up. Add it as `{}` \
+         instead.",
+        right.display()
     )
 }
 

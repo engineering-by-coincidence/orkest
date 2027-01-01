@@ -188,3 +188,18 @@ pub(super) fn yield_command(
     }
     Some(message)
 }
+
+/// Why a command may not add a worktree where it would, and where that belongs.
+pub(super) fn misplaced(
+    command: &ork_harness::Command,
+    environment: &Environment,
+) -> Option<String> {
+    let commands = ork_gate::commands(&command.line);
+    let (directory, home) = (
+        command.directory.as_deref()?,
+        environment.user_home.as_deref(),
+    );
+    let commands = commands.iter().map(|it| (&*it.words, &*it.shell));
+    let right = ork_worktree::misplaced(commands, directory, home)?;
+    Some(texts::misplaced(&right, &environment.program))
+}

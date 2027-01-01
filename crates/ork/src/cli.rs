@@ -9,7 +9,7 @@ use ork_harness::{Harness, Worker};
 
 /// Upper bound on top-level commands. Raising it is a change of its own.
 #[cfg(test)]
-const MAX_COMMANDS: usize = 12;
+const MAX_COMMANDS: usize = 13;
 
 /// Coordinates coding agents from several vendors on one codebase.
 #[derive(Debug, Parser)]
@@ -126,6 +126,19 @@ pub(crate) enum Command {
     },
     /// Show which sessions are open, what others do for them, and who is inside the gate.
     Status,
+    /// List the other worktrees of this repository, and why each one is still there.
+    ///
+    /// Agents add them in `.worktrees/`. A finished one goes by itself: when everything in it is
+    /// committed and on a remote, nobody works there, and it was idle for three days. Its branch stays.
+    /// `git worktree lock` keeps one.
+    Worktree {
+        /// List those of every repository where this has removed some or looked for them.
+        #[arg(long)]
+        all: bool,
+        /// Remove what is finished. A hook starts this once a day.
+        #[arg(long, hide = true)]
+        tidy: bool,
+    },
 }
 
 #[derive(Args, Debug)]

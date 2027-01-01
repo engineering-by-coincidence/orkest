@@ -13,6 +13,8 @@ const MAX_DEPTH: usize = 16;
 /// A simple command: its words, and the text they were read from.
 pub(crate) struct Command {
     pub(crate) words: Vec<String>,
+    /// Where each subshell around it starts in the line, the outermost first.
+    pub(crate) shell: Vec<usize>,
     source: String,
     /// Where each word starts in the source.
     starts: Vec<usize>,
@@ -35,6 +37,7 @@ pub(crate) fn commands(line: &str) -> Vec<Command> {
         found: Vec::new(),
         heredocs: Vec::new(),
         depth: 0,
+        shell: Vec::new(),
     };
     reader.list(false).map_or_else(Vec::new, |()| reader.found)
 }
@@ -46,6 +49,8 @@ struct Reader<'line> {
     /// Here documents whose text starts on the next line.
     heredocs: Vec<Heredoc>,
     depth: usize,
+    /// The subshells around the next letter.
+    shell: Vec<usize>,
 }
 
 struct Heredoc {
@@ -102,6 +107,10 @@ impl Reader<'_> {
         if self.depth > MAX_DEPTH {
             return None;
         }
+        if nested {
+            let start = self.position();
+            self.shell.push(start);
+        }
         let mut simple = Simple::default();
         let mut closed = !nested;
         while let Some((start, letter)) = self.rest.next() {
@@ -133,6 +142,9 @@ impl Reader<'_> {
             }
         }
         self.end_command(&mut simple);
+        if nested {
+            self.shell.pop();
+        }
         self.depth -= 1;
         closed.then_some(())
     }
@@ -193,7 +205,13 @@ impl Reader<'_> {
                 letter => inner.push(letter),
             }
         }
-        self.found.extend(commands(&inner));
+        let end = self.position();
+        let outer = [&*self.shell, &[end]].concat();
+        self.found
+            .extend(commands(&inner).into_iter().map(|mut it| {
+                it.shell.splice(0..0, outer.iter().copied());
+                it
+            }));
         word.push_str("$()");
         Some(())
     }
@@ -245,6 +263,7 @@ impl Reader<'_> {
             source: source.to_owned(),
             starts: words.iter().map(|word| word.start - first.start).collect(),
             words: words.into_iter().map(|word| word.text).collect(),
+            shell: self.shell.clone(),
         });
     }
 

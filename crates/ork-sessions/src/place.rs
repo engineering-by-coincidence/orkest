@@ -23,6 +23,14 @@ pub fn in_main_worktree(directory: &Path) -> PathBuf {
     Place::of(directory).in_main_worktree(directory)
 }
 
+/// The main worktree of the repository around a directory, by its real path. Nothing in a bare
+/// repository, in a submodule, outside of a repository, and in one whose Git directory is not in it.
+pub fn main_worktree(directory: &Path) -> Option<PathBuf> {
+    let place = Place::of(directory);
+    let main = fs::canonicalize(place.main_worktree()?).ok()?;
+    (place.linked_git.is_some() || place.worktree == main).then_some(main)
+}
+
 /// The registered linked worktree around a directory, the main worktree of its repository and its
 /// own Git directory, when all three exist. In the main worktree itself, in a bare repository, in
 /// a submodule, in an unregistered copy and outside of a repository this is nothing.
