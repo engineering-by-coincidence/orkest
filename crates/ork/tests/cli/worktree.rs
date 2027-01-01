@@ -62,19 +62,25 @@ impl Site {
         self.0.main.join(path)
     }
 
-    /// Nobody has touched the worktree for four days.
+    /// Git did nothing in the worktree for four days. What others do there does not count.
     fn leave(&self, path: &Path, name: &str) {
         let then = SystemTime::now() - Duration::from_hours(4 * 24);
         let own = self.0.main.join(".git/worktrees").join(name);
-        for trace in [
-            path,
-            &own.join("HEAD"),
-            &own.join("index"),
-            &own.join("logs/HEAD"),
-        ] {
-            let file = File::open(trace).expect("git has made this");
+        let log = fs::read_to_string(own.join("logs/HEAD")).expect("git has made this");
+        let seconds = then.duration_since(SystemTime::UNIX_EPOCH);
+        let seconds = seconds.expect("it is after 1970").as_secs();
+        let old = log.lines().map(|line| {
+            let (who_and_when, what) = line.split_once('\t').unwrap_or((line, ""));
+            let who = who_and_when.rsplitn(3, ' ').last().unwrap_or_default();
+            format!("{who} {seconds} +0000\t{what}\n")
+        });
+        let old: String = old.collect();
+        fs::write(own.join("logs/HEAD"), old).expect("the log can be written");
+        for trace in ["HEAD", "index"] {
+            let file = File::open(own.join(trace)).expect("git has made this");
             file.set_modified(then).expect("its time can be set");
         }
+        fs::create_dir_all(path.join(".agents")).expect("the directory can be made");
     }
 
     fn ork(&self, arguments: &[&str]) -> Run {
