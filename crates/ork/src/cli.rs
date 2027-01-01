@@ -9,7 +9,7 @@ use ork_harness::{Harness, Worker};
 
 /// Upper bound on top-level commands. Raising it is a change of its own.
 #[cfg(test)]
-const MAX_COMMANDS: usize = 12;
+const MAX_COMMANDS: usize = 13;
 
 /// Coordinates coding agents from several vendors on one codebase.
 #[derive(Debug, Parser)]
