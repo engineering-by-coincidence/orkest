@@ -4,19 +4,20 @@ Coordinates coding agents from several vendors on one codebase
 Usage: ork [OPTIONS] <COMMAND>
 
 Commands:
-  consult  Ask another model, which can read here but change nothing
-  focus    Say what this session is doing, for the other agents
-  gate     Queue a build, test or check. Coordinate independent jobs across harnesses
-  hook     Answer a harness hook. Harnesses call this; people do not
-  mail     Send mail to other sessions, and read theirs
-  mcp      Serve presence and mail as MCP tools. Harnesses start this; people do not
-  models   List the models that each CLI on this machine offers, by their exact names
-  paths    Show where this program keeps its state
-  quota    Show the quota left on each account on this machine
-  run      Hand a task to another model, which works here by itself
-  setup    Install the hooks and the MCP server in every harness on this machine
-  status   Show which sessions are open, what others do for them, and who is inside the gate
-  help     Print this message or the help of the given subcommand(s)
+  consult   Ask another model, which can read here but change nothing
+  focus     Say what this session is doing, for the other agents
+  gate      Queue a build, test or check. Coordinate independent jobs across harnesses
+  hook      Answer a harness hook. Harnesses call this; people do not
+  mail      Send mail to other sessions, and read theirs
+  mcp       Serve presence and mail as MCP tools. Harnesses start this; people do not
+  models    List the models that each CLI on this machine offers, by their exact names
+  paths     Show where this program keeps its state
+  quota     Show the quota left on each account on this machine
+  run       Hand a task to another model, which works here by itself
+  setup     Install the hooks and the MCP server in every harness on this machine
+  status    Show which sessions are open, what others do for them, and who is inside the gate
+  worktree  List the other worktrees of this repository, and why each one is still there
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
       --json       Print the report as JSON, if the command has one
@@ -324,3 +325,26 @@ Options:
       --on <HOST>  Do it on another machine, over SSH. The user names the hosts that can be reached
   -h, --help       Print help
   -V, --version    Print version
+
+$ ork worktree --help
+List the other worktrees of this repository, and why each one is still there.
+
+Agents add them in `.worktrees/`. A finished one goes by itself: when everything in it is committed and on a remote, nobody works there, and it was idle for three days. Its branch stays. `git worktree lock` keeps one.
+
+Usage: ork worktree [OPTIONS]
+
+Options:
+      --all
+          List those of every repository where this has removed some or looked for them
+
+      --json
+          Print the report as JSON, if the command has one
+
+      --on <HOST>
+          Do it on another machine, over SSH. The user names the hosts that can be reached
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version

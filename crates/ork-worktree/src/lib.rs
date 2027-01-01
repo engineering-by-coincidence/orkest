@@ -1,10 +1,15 @@
-//! Copying the ignored files that a linked Git worktree needs from its main worktree.
+//! Linked Git worktrees: where they belong, which ones can go, and the ignored files that each one
+//! needs from its main worktree.
 //!
 //! Nothing here reads the process environment or touches an agent's variables. File contents are
 //! copied byte for byte and never read as text, parsed or shown.
 
 mod copy;
 mod git;
+mod judge;
+mod place;
+mod state;
+mod tidy;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -15,6 +20,9 @@ use crate::copy::{
     CopyOutcome, Targets, copy_one, destination_needed, is_safe_relative, source_size,
 };
 use crate::git::GitError;
+pub use crate::place::{FOLDER, misplaced};
+pub use crate::state::{IDLE, State, Worktree, list};
+pub use crate::tidy::{Removed, Worktrees};
 
 /// Most files copied into a worktree in one go.
 pub const MAX_FILES: usize = 200;
@@ -292,7 +300,7 @@ fn fail(path: impl Into<String>, error: &std::io::Error) -> Failure {
 
 fn into_left_out(error: GitError) -> LeftOut {
     match error {
-        GitError::Missing => LeftOut::GitFailed("git is not on PATH".to_owned()),
+        GitError::Missing => LeftOut::GitFailed(error.to_string()),
         GitError::TimedOut => LeftOut::GitTimedOut,
         GitError::TooMany => LeftOut::TooManyFiles { limit: MAX_FILES },
         GitError::Failed(reason) => LeftOut::GitFailed(reason),

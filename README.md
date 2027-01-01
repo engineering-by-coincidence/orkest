@@ -36,8 +36,9 @@ OpenCode and Kiro:
 - **Quota.** `ork quota` shows what is left of each account, when it resets, and whether it lasts until
   then: Claude Code in every home, Codex, Antigravity and Kiro, and the balance at OpenRouter if there is
   a key for it. It asks again when a number is more than three minutes old, or ten for Antigravity.
-- **Files for a worktree.** A session or a worker that starts in a linked worktree of Git gets the ignored
-  files that it needs from the main one, such as `.env`. [More about it below](#files-for-a-worktree).
+- **Worktrees.** Agents add them in `.worktrees/` of the main checkout and nowhere else, and `ork` removes
+  each one when it is finished. `ork worktree` lists the others and what keeps them. A session or a worker
+  that starts in one gets the ignored files that it needs, such as `.env`. [The rules](docs/worktrees.md).
 - **Herdr.** In a terminal of Herdr, `ork` labels its terminals with what a session or a worker is
   doing. `ork run --pane` opens [an agent in a pane of its own](docs/hosts/herdr-panes.md) there.
 
@@ -108,28 +109,6 @@ name, and no log is kept. To change that, add it to `sandbox.filesystem.allowWri
 - **Desktop quota.** The optional [macOS menu bar app](adapters/macos/README.md) and
   [Plasma 6 widget](adapters/plasma/README.md) show `ork quota` on the desktop; `ork setup` does
   not install them.
-
-## Files for a worktree
-
-Check `git status` and `ork status` before editing. For independent work alongside another writer or
-unrelated local changes, use a separate Git worktree and pass its path to `ork run --in`. Coordinate
-changes to the same files by mail. See [parallel work and review](docs/parallel-work.md).
-
-A registered linked Git worktree lacks what Git ignores. When a session starts in one — at `SessionStart`
-in Claude Code and OpenCode, or at the first prompt in Codex, Antigravity and Kiro — and before `ork run`
-starts a worker there, `ork` copies from the main worktree every regular file that Git leaves untracked
-and ignores in both worktrees and that is either:
-
-- in the root of the main worktree with a name that begins with `.env`; or
-- matched by `.worktreeinclude` in the root of the main worktree (`.gitignore` syntax, with `!` for
-  exceptions).
-
-Existing files and links are never overwritten, copies are staged in the worktree's own Git directory
-with mode `0600` (new directories `0700`) and renamed into place — skipped if that is on another file
-system — and the agent's environment is untouched. At most 200 files and 50 MB are copied, with
-`.env` files first if there is more; without an answer from Git nothing is copied, and the agent is
-told why files were left out. When files are copied, the agent is told their names once.
-`ork consult` copies nothing.
 
 ## Limit what may be used where
 

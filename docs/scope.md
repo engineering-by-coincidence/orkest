@@ -11,8 +11,7 @@ store or a harness.
    asking its user or gone, and a one-line caption of what it is doing. A session registers through
    its harness's hooks, however it was started. Its name identifies it for mail and Herdr, leaving
    conversation titles for topics. After `/clear` it keeps its name and unread mail where the harness
-   reports the clear. A session that starts in a worktree where another is open, working or idle,
-   is told so. Agents learn when to use a separate worktree for independent edits.
+   reports the clear. A session that starts in a worktree where another is open is told so.
 2. **Mail.** A session sends a message to another session, or to every session in a project,
    whatever harness or account either runs under. The user can send one too, from a host
    application. An idle recipient is woken through its harness's own queue, without the user
@@ -45,9 +44,9 @@ store or a harness.
    uses). The numbers come from the vendors' own CLIs and services without a prompt to a model, and
    each says how old it is. They are renewed when someone looks, and in Herdr also while agents
    work, so no program has to stay running for them.
-6. **Files for a worktree.** An agent that starts in a linked worktree finds there what Git ignores
-   but the project needs: the `.env` files of the main checkout, and what its `.worktreeinclude`
-   names. Nothing is overwritten, and the agent is told what was copied.
+6. **[Worktrees](worktrees.md).** Agents add them in one folder, and a hook refuses any other place.
+   Once a day `ork` removes those in it that are finished and unused, and it says what keeps the
+   others. An agent that starts in one finds there what Git ignores but the project needs.
 7. **Wiring.** Setup installs, checks or removes hooks and MCP servers. It respects the
    [OpenCode opt-out](harnesses/opencode.md). With `lsof` and `ps`, `ork setup --check` can flag
    servers still using a replaced executable. Reconnect those servers when their sessions are idle.
@@ -75,9 +74,10 @@ store or a harness.
 | `ork consult`      | Ask another model for a review or an investigation, in its CLI's no-write mode.  |
 | `ork models`       | List the exact model identifiers each installed CLI offers.                      |
 | `ork quota`        | What is left of each account's allowance, balance and spending, as text or JSON. |
+| `ork worktree`     | List the other worktrees of a repository, and why each one is still there.       |
 | `ork paths`        | Show where `ork` keeps its state.                                                |
 
-That is all twelve the gate allows. `--help` after any command lists its options, `--json` prints a
+That is all thirteen the gate allows. `--help` after any command lists its options, `--json` prints a
 report as JSON, `--on <host>` runs `status`, `quota`, `models`, `consult`, `run` and `mail send` on
 another machine over `ssh`, and a `-` at the end of a text reads the rest from standard input. The
 MCP tools mirror `status`, `focus` and `mail` on this machine; they offer nothing a command lacks.

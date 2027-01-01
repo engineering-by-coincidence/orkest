@@ -12,6 +12,7 @@ pub(crate) mod quota;
 mod remote;
 mod setup;
 mod status;
+mod worktree;
 
 use std::io;
 use std::process::ExitCode;
@@ -102,6 +103,7 @@ pub(crate) fn run(cli: &Cli, environment: &Environment) -> Result<ExitCode, Erro
             output::emit(&status::run(environment)?, format)?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Worktree { all, tidy } => worktrees(*all, *tidy, format, environment),
     }
 }
 
@@ -125,6 +127,21 @@ fn check_opencode(command: &Command, environment: &Environment) -> Result<(), Er
         return Err(Error::OpenCodeDisabled);
     }
     Ok(())
+}
+
+/// Lists the worktrees, or removes what nobody needs without a word.
+fn worktrees(
+    all: bool,
+    tidy: bool,
+    format: Format,
+    environment: &Environment,
+) -> Result<ExitCode, Error> {
+    if tidy {
+        worktree::tidy(environment)?;
+    } else {
+        output::emit(&worktree::run(all, environment)?, format)?;
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Asks a question. A session that is open in a pane cannot answer it in another process.

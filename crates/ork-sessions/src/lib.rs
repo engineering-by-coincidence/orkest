@@ -31,7 +31,8 @@ use crate::gone::{clear_markers, is_open, open, read, remove, remove_rest};
 pub use crate::life::TurnMarker;
 use crate::place::Place;
 pub use crate::place::{
-    LinkedWorktree, branch, broken_worktree, in_main_worktree, linked_worktree, worktree,
+    LinkedWorktree, branch, broken_worktree, in_main_worktree, linked_worktree, main_worktree,
+    worktree,
 };
 
 /// Seconds after which a session that nothing was heard of is dropped. Its next event brings it

@@ -44,6 +44,8 @@ pub enum Event {
 
 pub struct Command {
     pub line: String,
+    /// Where it runs, if the event says so.
+    pub directory: Option<PathBuf>,
     /// The session whose agent can be told something now. None when a sub-agent runs the command, and
     /// where nobody would read it before a tool.
     pub reader: Option<String>,
@@ -192,6 +194,7 @@ impl Harness {
         };
         Some(Command {
             line,
+            directory: text(event, "/cwd").map(PathBuf::from),
             reader: reader.map(str::to_owned),
             session: self.session_at(event_name, Phase::Step, event, context),
         })

@@ -1,6 +1,6 @@
 [package]
 name = "ork-worktree"
-description = "Ignored files that a linked Git worktree needs from its main one"
+description = "Linked Git worktrees: where they belong, what each needs and which can go"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ork-home = { workspace = true }
 ork-sessions = { workspace = true }
 rustix = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

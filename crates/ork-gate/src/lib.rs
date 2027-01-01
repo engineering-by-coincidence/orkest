@@ -32,7 +32,7 @@ pub use crate::capacity::Sample;
 pub use crate::exclusion::Exclusion;
 use crate::history::Measurement;
 pub use crate::history::{Recent, Waiting};
-pub use crate::kind::{Kind, during_pause, heavy, kind, summary, unexpected_task};
+pub use crate::kind::{Kind, Plain, commands, during_pause, heavy, kind, summary, unexpected_task};
 pub use crate::logs::Log;
 pub use crate::policy::Policy;
 pub use crate::quiet::{Checkpoint, Handoff, Quiet};

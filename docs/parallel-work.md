@@ -7,7 +7,7 @@ change can address how long logs are retained. Neither test needs the other chan
 ## Brief a worker
 
 Check `git status`, `git worktree list` and `ork status`. Agree on shared files before
-editing. Give each writer a separate worktree and name one person or session to integrate.
+editing. Give each writer a [worktree](worktrees.md) and name one person or session to integrate.
 A read-only reviewer can inspect the writer's checkout.
 
 Use this brief in a session or with `ork run --in <worktree>` and the selected harness and model.
@@ -37,7 +37,7 @@ Use `ork run follow <number> --view` for progress, see
    Exit 75 with a deferral message means the check still needs to run. Keep the output
    path so another session can inspect it without repeating the run.
 4. Record the revision, evidence, remaining risks and what was actually installed or
-   published. Remove finished worktrees after confirming their changes are safe.
+   published. Push what has to stay: `ork` removes [finished worktrees](worktrees.md) by itself.
 
 Use [gate statistics](gate-stats.md) to compare turnaround, failures, interrupted waits
 and overlap. A higher number of simultaneous jobs alone says little about delivery time.

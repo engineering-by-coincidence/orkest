@@ -32,3 +32,4 @@ mod support;
 mod terminal;
 mod wake;
 mod worker;
+mod worktree;
