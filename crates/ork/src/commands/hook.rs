@@ -265,7 +265,7 @@ impl<'a> Hook<'a> {
                 Ok(nothing)
             }
             Phase::Prompt => match self.record(event, State::Working)? {
-                Some(recorded) => self.on_prompt(&recorded, event.session_title.as_deref()),
+                Some(recorded) => self.on_prompt(&recorded, event),
                 None => Ok(nothing),
             },
             Phase::Stop { sub_agents } => {
@@ -463,7 +463,7 @@ impl<'a> Hook<'a> {
     }
 
     /// Copies missing worktree files on first sighting, or takes the note saved when the session opened.
-    fn on_prompt(&self, recorded: &Recorded, current_title: Option<&str>) -> Result<Step, Error> {
+    fn on_prompt(&self, recorded: &Recorded, event: &SessionEvent) -> Result<Step, Error> {
         super::gate::note_prompt(&self.home, &recorded.session);
         if recorded.has_started {
             helpers::note_session(&self.home, &recorded.session, self.environment);
@@ -471,7 +471,7 @@ impl<'a> Hook<'a> {
         }
         // Only replace our own call sign. Leave native automatic titles and user titles alone.
         let session = &recorded.session;
-        let title = if current_title == Some(session.name.as_str()) {
+        let title = if event.session_title.as_deref() == Some(session.name.as_str()) {
             self.sessions
                 .get(&session.harness, &session.id, environment::now().as_secs())
                 .and_then(|open| open.focus)
@@ -490,7 +490,8 @@ impl<'a> Hook<'a> {
         };
         let guide = recorded.has_started.then(|| texts::guide(access));
         let wait = self.wait_reminder(&mailbox);
-        let start = join([files, welcome, guide]);
+        let hint = helpers::prompt_hint(event, self.environment, self.deadline);
+        let start = join([files, welcome, guide, hint]);
         let besides =
             start.as_ref().map_or(0, String::len) + wait.as_ref().map_or(0, |it| it.len() + 2);
         let (letters, taken) = mail::take_letters(&self.home, &mailbox, access, besides, |_| true)?;

@@ -50,7 +50,7 @@ Agents in Claude Code, Codex and Antigravity also get presence and mail as tools
 `ork`. These work where a sandbox stops the commands; OpenCode and Kiro use the commands.
 Hooks and the server tell each session what `ork` is for at its first prompt — and after compaction in
 Claude Code, Codex and OpenCode, while Antigravity and Kiro have no hook that reaches the agent then —
-so nothing has to be added to project instruction files.
+so project files need no edits. Codex and Claude Code also support [optional Jev hints](docs/jev.md).
 
 - **Herdr plugin.** [adapters/herdr](adapters/herdr/README.md) installs the `ork` panel, pane header,
   tab bar and layout into Herdr Desktop without touching your settings or modified files.
