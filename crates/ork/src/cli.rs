@@ -129,8 +129,8 @@ pub(crate) enum Command {
     /// List the other worktrees of this repository, and why each one is still there.
     ///
     /// Agents add them in `.worktrees/`. A finished one goes by itself: when everything in it is
-    /// committed and on a remote, nobody works there, and it was idle for three days. Its branch stays.
-    /// `git worktree lock` keeps one.
+    /// committed and on a remote or squash-merged, nobody works there, and it was idle for three days.
+    /// Its branch stays. `git worktree lock` keeps one.
     Worktree {
         /// List those of every repository where this has removed some or looked for them.
         #[arg(long)]

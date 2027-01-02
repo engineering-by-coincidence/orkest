@@ -48,17 +48,13 @@ pub enum State {
     Overlooked,
     /// A rebase, a merge or the like has stopped halfway. Only Git's record in it can go on.
     Halfway,
-    /// It has commits that are on no remote.
-    Unpushed {
-        commits: u32,
-        /// The default branch of the remote has the same change already, after a squash merge.
-        is_merged: bool,
-    },
+    /// It has commits that are on no remote, and that no squash merge has brought there.
+    Unpushed { commits: u32 },
     /// A `.env` file of it is not the same in the main worktree, and Git would not bring it back.
     OwnFiles,
     /// Another worktree or repository is in it, where Git does not look.
     Around { other: PathBuf },
-    /// Everything in it is committed and on a remote.
+    /// Everything in it is committed, and on a remote or squash-merged there.
     Finished,
     /// Git did not tell.
     Unknown { reason: String },

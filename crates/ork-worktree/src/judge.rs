@@ -50,9 +50,10 @@ pub(crate) fn state(
         let reason = format!("git counted `{}` commits", commits.trim());
         GitError::Failed(reason)
     })?;
-    if commits > 0 {
-        let is_merged = is_merged(git, path).unwrap_or(false);
-        return Ok(State::Unpushed { commits, is_merged });
+    // After a squash merge, the branch still has the commits. Without a branch, nothing would.
+    let has_branch = ork_sessions::branch(path).is_some();
+    if commits > 0 && !(has_branch && is_merged(git, path).unwrap_or(false)) {
+        return Ok(State::Unpushed { commits });
     }
     if is_idle && let Some(other) = other_repository(path)? {
         return Ok(State::Around { other });
