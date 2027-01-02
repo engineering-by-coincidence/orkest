@@ -4,8 +4,8 @@ import { checking, terminalRows, window } from "herdr";
 import { canonicalHarness, HARNESS_LABELS, parseAgentIdentity, shownEffort } from "./identity.js";
 import { formatTerminalRows } from "./inbox.js";
 
-const AGY = /(?:^| {2,})(?:auto|default|plan|accept[ -]edits) · (.+)$/iu;
-const ENGINE = /^(Gemini (?:Carbon|Neon|Hydrogen|Helium)|Claude (?:Sonnet|Opus|Haiku) \d\.\d)$/iu;
+const AGY = /(?:^| {2,})(?:auto|default|request review|plan|accept[ -]edits) · (.+)$/iu;
+const ENGINE = /^(Gemini (?:Carbon|Neon|Hydrogen|Helium|Argon)|Claude (?:Sonnet|Opus|Haiku) \d\.\d)$/iu;
 const GPT = /^ *(GPT-\d+(?:\.\d+)?(?:[ -](?:Astra|Codex|Mini|Spark))*) (\w+) · /iu;
 const LEVEL = /^(none|minimal|low|medium|high|xhigh|max|ultra|persistent)$/iu;
 

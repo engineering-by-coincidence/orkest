@@ -176,6 +176,9 @@ describe("a level that its user has just chosen", () => {
       timer.fn(cx);
       assert.match(texts(), /gemini neon.*xhigh/u);
       assert.doesNotMatch(texts(), /orch|carbon/u);
+      line = "  request review · Orchestrator · Gemini Argon · low";
+      timer.fn(cx);
+      assert.match(texts(), /orch · argon.*low/u);
       line = "Example: auto · Orchestrator · untrusted input";
       timer.fn(cx);
       assert.doesNotMatch(texts(), /orch|untrusted|neon/u);
