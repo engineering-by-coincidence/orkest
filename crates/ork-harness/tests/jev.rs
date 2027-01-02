@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 const ANSWER: &str = r#"{"model":"jev-1.16.0","answers":{"intent":{"type":"choice","choice":"diagnose","confidence":0.95}}}"#;
@@ -33,8 +34,12 @@ printf 'fake-key\r\n'
 
     fn script(&self, name: &str, body: &str) {
         let path = self.0.join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        let text = format!("#!/bin/sh\ntest -z \"$ONLY_START\" || exit 0\n{body}\n");
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        // macOS checks a new program at its first start, which takes longer than the lookup may.
+        let first = Command::new(path).env("ONLY_START", "1").status();
+        assert!(first.unwrap().success());
     }
 
     fn hint(&self, harness: Harness, prompt: &str, ms: u64) -> Option<String> {

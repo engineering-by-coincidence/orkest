@@ -329,7 +329,7 @@ Options:
 $ ork worktree --help
 List the other worktrees of this repository, and why each one is still there.
 
-Agents add them in `.worktrees/`. A finished one goes by itself: when everything in it is committed and on a remote, nobody works there, and it was idle for three days. Its branch stays. `git worktree lock` keeps one.
+Agents add them in `.worktrees/`. A finished one goes by itself: when everything in it is committed and on a remote or squash-merged, nobody works there, and it was idle for three days. Its branch stays. `git worktree lock` keeps one.
 
 Usage: ork worktree [OPTIONS]
 

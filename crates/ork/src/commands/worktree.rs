@@ -201,14 +201,9 @@ fn reason(worktree: &Worktree) -> String {
             let other = other.strip_prefix(&worktree.path).unwrap_or(other);
             format!("another repository may be in it, at {}", other.display())
         }
-        State::Unpushed { commits, is_merged } => {
+        State::Unpushed { commits } => {
             let plural = if *commits == 1 { "" } else { "s" };
-            let merged = if *is_merged {
-                ", but squash-merged"
-            } else {
-                ""
-            };
-            format!("{commits} commit{plural} on no remote{merged}")
+            format!("{commits} commit{plural} on no remote")
         }
         State::OwnFiles => "its .env files are not those of the main worktree".to_owned(),
         State::Finished if !worktree.is_for_a_task => {

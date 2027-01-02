@@ -23,7 +23,9 @@ the repository ignores it already.
 
 - It has no changes and no new files without a commit, Git was not told to overlook any, and no rebase,
   merge or the like has stopped halfway in it.
-- All its commits are on a remote, as far as the last `git fetch` or `git push` tells.
+- All its commits are on a remote, as far as the last `git fetch` or `git push` tells. Or it has a branch,
+  and one commit on the default branch of `origin` makes the same change as all of it together, apart from
+  white space. That is what a squash merge leaves once the remote branch is gone.
 - No open session, no worker and no other program of the user works in it.
 - No other worktree or repository is in it.
 - Git did nothing in it for three days: no commit, no checkout and no change of its index.
@@ -33,8 +35,8 @@ the repository ignores it already.
 It looks once a day in each repository, in the background, when a session gets its first prompt there.
 Then it runs `git worktree remove` without `--force`. **The branch stays**, and `git worktree add
 .worktrees/<task> <branch>` brings the worktree back. The commit of one without a branch stays for 30
-days, as `refs/ork/removed/<commit>`. What Git ignores is gone, such as build output and reports. If the system does not tell where programs work (`lsof` on macOS, `/proc` on Linux), everything
-stays.
+days, as `refs/ork/removed/<commit>`. What Git ignores is gone, such as build output and reports. If the
+system does not tell where programs work (`lsof` on macOS, `/proc` on Linux), everything stays.
 
 A worktree anywhere else is for its user to remove.
 
@@ -47,13 +49,12 @@ every repository where it has looked.
 ```text
 .worktrees/search-index  feat/search-index  2m  in use
 .worktrees/login-form    fix/login-form     5d  has changes without a commit
-.worktrees/old-parser    feat/old-parser    9d  3 commits on no remote, but squash-merged
+.worktrees/old-parser    feat/old-parser    9d  3 commits on no remote
 removed 2d ago: .worktrees/typo (docs/typo)
 ```
 
-After a squash merge, the commits of a branch are on no remote once its remote branch is gone. The list
-says when one commit on the default branch makes the same change, apart from white space. `git worktree remove <path>` is safe
-then. In a sandbox where Git may not write, the list cannot tell.
+To see a squash merge, Git has to write a commit for the comparison. In a sandbox where it may not, such a
+worktree is listed with its commits on no remote.
 
 ## Files that Git ignores
 

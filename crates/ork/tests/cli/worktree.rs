@@ -117,8 +117,8 @@ fn only_what_nobody_needs_any_more_is_removed() {
     let at = |name: &str| main.join(".worktrees").join(name);
     fs::write(main.join(".env"), "A=1\n").unwrap();
     let names = [
-        "busy", "changed", "done", "env", "locked", "merged", "open", "recent", "same-env",
-        "stripped", "unpushed",
+        "busy", "changed", "done", "env", "locked", "open", "recent", "same-env", "stripped",
+        "unpushed",
     ];
     for name in names {
         site.add(name);
@@ -129,11 +129,6 @@ fn only_what_nobody_needs_any_more_is_removed() {
     fs::remove_file(at("stripped").join(".git")).unwrap();
     site.git(&["worktree", "lock", ".worktrees/locked"]);
     site.commit(&at("unpushed"), "a.txt", "feat: a");
-    site.commit(&at("merged"), "b.txt", "feat: b");
-    site.commit(main, "b.txt", "feat: b (#1)");
-    fs::write(main.join("b.txt"), "other text\n").unwrap();
-    site.git(&["commit", "-qam", "fix: b"]);
-    site.push();
     let start = json!({ "source": "startup", "cwd": at("open") });
     let start = event("SessionStart", ID, start);
     send(site.sandbox(), "claude-code", &start);
@@ -151,7 +146,6 @@ fn only_what_nobody_needs_any_more_is_removed() {
         ("env", "own-files"),
         ("linked", "finished"),
         ("locked", "locked"),
-        ("merged", "unpushed"),
         ("open", "in-use"),
         ("recent", "finished"),
         ("stripped", "gone"),
@@ -163,7 +157,6 @@ fn only_what_nobody_needs_any_more_is_removed() {
     let text = site.ork(&["worktree"]).stdout;
     for (name, reason) in [
         ("env", "its .env files are not those of the main worktree"),
-        ("merged", "1 commit on no remote, but squash-merged"),
         ("recent", "finished, and goes when idle for 3d"),
         ("unpushed", "1 commit on no remote"),
     ] {
@@ -182,6 +175,53 @@ fn only_what_nobody_needs_any_more_is_removed() {
     );
     // The branch is still there.
     site.git(&["rev-parse", "--verify", "-q", "refs/heads/done"]);
+}
+
+#[test]
+fn a_squash_merged_worktree_goes_and_its_branch_stays() {
+    let site = Site::new();
+    let main = &site.0.main;
+    let at = |name: &str| main.join(".worktrees").join(name);
+    let names = ["detached", "env", "merged", "more", "partly"];
+    for name in names {
+        site.add(name);
+        site.commit(&at(name), "a.txt", "feat: a");
+        site.commit(&at(name), "b.txt", "feat: b");
+    }
+    site.git_at(&at("detached"), &["checkout", "-q", "--detach"]);
+    fs::write(at("env").join(".env"), "A=1\n").unwrap();
+    site.commit(&at("more"), "c.txt", "feat: c");
+    fs::write(at("partly").join("b.txt"), "better text\n").unwrap();
+    site.git_at(&at("partly"), &["commit", "-qam", "fix: b"]);
+    // One commit for both, and the default branch has gone on since.
+    fs::write(main.join("a.txt"), "text\n").unwrap();
+    site.git(&["add", "a.txt"]);
+    site.commit(main, "b.txt", "feat: a and b (#1)");
+    fs::write(main.join("b.txt"), "other text\n").unwrap();
+    site.git(&["commit", "-qam", "fix: b"]);
+    for name in names {
+        site.leave(&at(name), name);
+    }
+    // Not before it is on the remote.
+    let unpushed = |name: &str| (name.to_owned(), "unpushed".to_owned());
+    assert!(site.states().contains(&unpushed("merged")));
+    site.push();
+
+    let branch = fs::read_to_string(main.join(".git/refs/heads/merged")).unwrap();
+    site.ork(&["worktree", "--tidy"]);
+    assert!(!at("merged").exists());
+    let expected = [
+        unpushed("detached"),
+        ("env".to_owned(), "own-files".to_owned()),
+        ("linked".to_owned(), "finished".to_owned()),
+        unpushed("more"),
+        unpushed("partly"),
+    ];
+    assert_eq!(site.states(), expected);
+    let kept = fs::read_to_string(main.join(".git/refs/heads/merged")).unwrap();
+    assert_eq!(kept, branch);
+    site.git(&["worktree", "add", "-q", ".worktrees/merged", "merged"]);
+    assert!(at("merged").join("b.txt").exists());
 }
 
 #[test]
