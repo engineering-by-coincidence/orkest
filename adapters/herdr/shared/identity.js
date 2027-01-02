@@ -224,6 +224,9 @@ export function botIconForStatus(status) {
 export function compactModelLabel(rawModel) {
   const text = cleanText(rawModel, 60).split("/").at(-1) || "";
   if (!text) return "";
+  if (/^gemini-pro-orchestrator(?:-neon)?$/iu.test(text)) {
+    return text.endsWith("-neon") ? "Orchestrator · Neon" : "Orchestrator · Carbon";
+  }
   return text
     .replace(/^claude-/iu, "")
     .replace(/-\d{8}$/u, "")
@@ -255,7 +258,7 @@ export function parseAgentIdentity(fullName, rawModel = "", rawEffort = "") {
   const parts = cleanFull.split("-");
   const tailHex = parts.at(-1) || "";
   const isMartian = parts.length >= 3 && /^[0-9a-f]{2}$/iu.test(tailHex);
-  if (parts.length >= 4 && isMartian) {
+  if (!rawModel && parts.length >= 4 && isMartian) {
     const effortIdx = parts.findLastIndex(
       (part, idx) =>
         idx > 0 && idx < parts.length - 1 && Object.hasOwn(EFFORT_LEVELS, part.toLowerCase()),

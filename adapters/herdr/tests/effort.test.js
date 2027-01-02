@@ -144,4 +144,64 @@ describe("a level that its user has just chosen", () => {
       }
     }
   });
+
+  it("tracks the attached CLI when its mode, model, effort or program changes without another hook", () => {
+    for (const Pane of [ClassicPane, AmpPane]) {
+      const { terminals, panes } = seed("high", "high", "max");
+      const { labels, program } = terminals[0];
+      Object.assign(labels, { "ork.harness": "antigravity", "ork.model": "gemini-4-carbon-high", "ork.effort": "" });
+      program.key = "agy";
+      let line = "? shortcuts    auto · Orchestrator · Gemini Carbon · high · 2 tools";
+      const terminalRows = (address, from, count) => {
+        if (address !== "t1" || !line) return null;
+        return { total: 22, rows: count ? [{ cells: [...line].map(text => ({ text })) }] : [] };
+      };
+      resetHerdrStubs({ isChecking: false, props: { pane: "p1" }, panes, terminals, terminalRows });
+      const pane = new Pane();
+      const cx = createMockCx();
+      pane.init({}, cx);
+      pane.barWidth = 760;
+      const texts = () => collectElementTexts(pane.render(cx)).join("|").toLowerCase();
+      assert.match(texts(), /orch · carbon.*high/u);
+      const timer = pane.barWatch.timer;
+      line = "  plan · Orchestrator · Claude Sonnet 5.5 · medium";
+      timer.fn(cx);
+      assert.match(texts(), /orch · claude sonnet 5.5.*medium/u);
+      pane.barWidth = 260;
+      line = "auto · Orchestrator";
+      timer.fn(cx);
+      assert.match(texts(), /orch/u);
+      pane.barWidth = 760;
+      line = "  auto · Gemini Neon · xhigh";
+      timer.fn(cx);
+      assert.match(texts(), /gemini neon.*xhigh/u);
+      assert.doesNotMatch(texts(), /orch|carbon/u);
+      line = "Example: auto · Orchestrator · untrusted input";
+      timer.fn(cx);
+      assert.doesNotMatch(texts(), /orch|untrusted|neon/u);
+      line = "  GPT-6.3 Astra medium · /work";
+      program.key = "codex";
+      assert.match(texts(), /gpt-6.3 astra.*medium/u);
+      assert.equal(timer.cancelled, true);
+      const current = pane.barWatch.timer;
+      line = "";
+      current.fn(cx);
+      assert.doesNotMatch(texts(), /astra|carbon|high|medium/u);
+      pane.close();
+      assert.equal(current.cancelled, true);
+    }
+  });
+
+  it("does not carry a previous model's effort into a replacement", () => {
+    assert.equal(parseAgentIdentity("agent-old-max-ac", "new").effortLabel, "");
+    for (const [suffix, label] of [["", "Carbon"], ["-neon", "Neon"]]) {
+      const item = parseAgentIdentity("agent", "gemini-pro-orchestrator" + suffix);
+      assert.equal(item.modelShort, "Orchestrator · " + label);
+    }
+    const { statusData, terminals, panes } = seed("", "high", "max");
+    terminals[0].labels["ork.model"] = "new";
+    const peers = extractSessionsFromStatus(statusData);
+    const { rows } = agentDirectory({ allSpaces: true, terminals, panes, agents: [], peers });
+    assert.equal(rows[0].effortLabel, "");
+  });
 });

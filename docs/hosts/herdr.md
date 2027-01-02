@@ -65,8 +65,14 @@ time, the event after that writes the labels again. No harness sends a dependabl
 user changes the level between two turns. Claude Code (`/effort` and the model picker), Codex and
 Kiro write it to a file at once. `ork status --json` reads that and names the level in
 `chosen_effort` until an event brings it to the label. The plugin shows it when it next asks, at
-most 30 seconds later. The keyboard shortcut of Claude Code, Antigravity, OpenCode and sessions on
-another machine show it only with the next turn.
+most 30 seconds later. Other changes can take until the next turn.
+
+Both pane bars check the attached Antigravity or Codex footer every 800 ms while visible.
+They recognize model and effort in the standard status line. Antigravity shows `Orch` beside
+the current model when the footer says Orchestrator. Narrow panes can show just `Orch`.
+Only the recognized fields stay in the view. No screen text goes to a file, hook or service.
+Hidden or unfamiliar footers leave the bar using session data. A local Codex process that
+changes conversation inside a shell can still be recognized by its session and direct child PID.
 
 ### Restoring an interrupted session
 
