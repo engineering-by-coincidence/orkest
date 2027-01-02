@@ -332,7 +332,8 @@ export function agentDirectory({
 
     const fullName = peer?.name || row.fullName || "agent";
     const model = row.model || peer?.model || term?.labels?.["ork.model"] || "";
-    const effort = shownEffort(row.effort || term?.labels?.["ork.effort"], peer);
+    const matching = !peer?.model || peer.model === model;
+    const effort = shownEffort(row.effort || term?.labels?.["ork.effort"], matching ? peer : null);
     const identity = parseAgentIdentity(fullName, model, effort);
     const paneName = cleanText(agent?.pane_name, 120);
     const onLabel = labelState(term?.labels);

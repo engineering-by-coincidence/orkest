@@ -76,10 +76,10 @@ export function renderFullOrExpandedPaneDeck(view, ctx) {
                       ),
                     ),
                 ),
-            ).when(available >= 300 && Boolean(model || progIcon), (el) =>
+            ).when(identity.orchestrated || (available >= 300 && Boolean(model || progIcon)), (el) =>
               el.child(
                 h_flex().flex_initial().min_w(0).overflow_hidden().items_center().gap(5)
-                  .tooltip([model, effort].filter(Boolean).join(" · "))
+                  .tooltip([identity.description || model, effort].filter(Boolean).join(" · "))
                   .when(Boolean(progIcon), (inner) =>
                     inner.child(div().flex_none().opacity(0.85).child(progIcon)),
                   ).when(Boolean(model), (inner) =>

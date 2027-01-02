@@ -98,6 +98,12 @@ const PROBE = String.raw`
     [ "$?" = 1 ] || exit 1
     echo 0; exit
   }
+  # Codex can switch conversation without changing its launch arguments.
+  if [ -n "$4" ]; then
+    for child in $children; do
+      if [ "$child" = "$4" ]; then echo 1; exit; fi
+    done
+  fi
   table=$(ps -ww -p "$(echo "$children" | paste -sd, -)" -o ppid= -o comm= -o args=) || exit 1
   printf '%s\n' "$table" | awk -v parent="$1" -v id="$2" -v app="$3" '
     function base(s) { sub(/^.*\//, "", s); return s }
@@ -113,8 +119,10 @@ const PROBE = String.raw`
     END { if (found) print 1; else exit 1 }'
 `;
 
-async function running(target) {
-  const result = await exec("/bin/sh", ["-c", PROBE, "ork", String(target.pid), target.session, target.app],
+async function running(target, display = false) {
+  const peer = display && !target.machine && target.app === "codex" && shared("ork.telemetry")?.agentsBySession?.[target.session];
+  const pid = peer?.harness === "codex" && Number.isSafeInteger(peer.process) && peer.process > 0 ? String(peer.process) : "";
+  const result = await exec("/bin/sh", ["-c", PROBE, "ork", String(target.pid), target.session, target.app, ...(pid ? [pid] : [])],
     { on: target.machine || null, timeout: 2500 }).catch(() => null);
   const flag = result?.stdout?.trim();
   return result?.code === 0 && /^[01]$/.test(flag) ? flag === "1" : null;
@@ -134,7 +142,7 @@ export async function refreshBackground() {
     if (pane.tab === active || !pane.program?.shell) continue;
     const target = resumeTarget(pane, list);
     if (!target) continue;
-    const live = await running(target);
+    const live = await running(target, true);
     if (current(target)) publishShell(target, live);
   }
 }
@@ -151,7 +159,7 @@ export function checkShell(view, cx, pane, list) {
       if (check.busy || window()?.visible === false) return;
       check.busy = true;
       ctx.spawn(async (asyncCx) => {
-        const live = await running(target);
+        const live = await running(target, true);
         check.busy = false;
         if (view.shellCheck !== check || !current(target)) return;
         publishShell(target, live);

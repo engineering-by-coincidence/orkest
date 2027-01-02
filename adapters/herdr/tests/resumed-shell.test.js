@@ -63,6 +63,24 @@ test("both headers recognize a live resume inside Bash and retire it when it exi
   }
 });
 
+test("a local Codex can switch session in the same process, but a remote PID is unrelated", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ork-switched-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "pgrep"), '#!/bin/sh\n[ "$2" = 42 ] && [ "$4" = codex ] && echo 5\n', { mode: 0o700 });
+  writeFileSync(join(dir, "ps"), '#!/bin/sh\necho "42 codex codex resume previous"\n', { mode: 0o700 });
+  const exec = async (cmd, args) => {
+    const r = spawnSync(cmd, args, { encoding: "utf8", env: { PATH: dir + ":/usr/bin:/bin" } });
+    return { code: r.status, stdout: r.stdout };
+  };
+  for (const [terminal, process, expected] of [["t1", 5, true], ["t1", 7, false], ["box/t1", 5, false]]) {
+    const shared = { "ork.telemetry": { agentsBySession: { [session]: { harness: "codex", process } } } };
+    const panes = [{ ...pane, terminal, tab: "hidden" }];
+    resetHerdrStubs({ panes, terminals: [{ ...term, address: terminal }], isChecking: false, exec, shared });
+    await refreshBackground();
+    assert.equal(Boolean(confirmedPanes()[0].resumed), expected);
+  }
+});
+
 test("the Winamp roster discovers a restored shell before its tab is opened", async () => {
   const exec = async () => ({ code: 0, stdout: "1" });
   resetHerdrStubs({ panes: [{ ...pane, tab: "hidden" }], terminals: [term], isChecking: false, exec });

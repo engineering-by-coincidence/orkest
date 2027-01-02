@@ -2,6 +2,7 @@
 // Two rows keep the current task visible as pane width changes.
 /* eslint-disable unicorn/max-nested-calls -- GPUI fluent element trees compose nested .child(...) calls. */
 
+import { barIdentity, stopBar } from "./shared/bar-identity.js";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { div, svg, View } from "gpui-kit";
 import { focused, panes, props, run, settings, shared, terminals, theme } from "herdr";
@@ -20,11 +21,9 @@ import {
 import {
   botIconForStatus,
   martianColorKey,
-  parseAgentIdentity,
   programInk,
   repoBasename,
   shortMartianName,
-  shownEffort,
   taskCaption,
   taskLinks,
 } from "./shared/identity.js";
@@ -55,6 +54,7 @@ export default class OrkPane extends View {
       this.details.clear();
       return;
     }
+    stopBar(this);
     stopShellCheck(this);
     stopPaneQuota(this);
     this.copyTimer?.cancel?.();
@@ -69,7 +69,7 @@ export default class OrkPane extends View {
     const list = terminals();
     const { paneInfo: shown, liveTerm } = paneContext(source, focused(), list, allPanes);
     const paneInfo = checkShell(this, cx, shown, list);
-    if (!paneInfo) { stopPaneQuota(this); return div(); }
+    if (!paneInfo) { stopBar(this); stopPaneQuota(this); return div(); }
 
     const base = theme();
     const background = paneInfo.program_background;
@@ -77,6 +77,7 @@ export default class OrkPane extends View {
     const labels = liveTerm?.labels && typeof liveTerm.labels === "object" ? liveTerm.labels : {};
 
     if (!isAgentPane(paneInfo, labels)) {
+      stopBar(this);
       stopPaneQuota(this);
       return renderPlainShellHeader(
         this,
@@ -107,9 +108,7 @@ export default class OrkPane extends View {
       "agent";
     const displayName =
       paneInfo.name || shortMartianName(fullAgentName, paneInfo.program?.name || "agent");
-    const rawModel = field("model") || sharedAgent?.modelShort || "";
-    const rawEffort = shownEffort(field("effort"), sharedAgent) || sharedAgent?.effortLabel || "";
-    const identity = parseAgentIdentity(fullAgentName, rawModel, rawEffort);
+    const { identity, harness, rawModel } = barIdentity(this, cx, paneInfo, field, sharedAgent, fullAgentName);
     const sigColor = t[martianColorKey(fullAgentName)] || t.accent;
 
     const st = resolvePaneStatus(paneInfo.status, field("state"));
@@ -126,8 +125,8 @@ export default class OrkPane extends View {
     const width = this.barWidth / (Number(settings().zoom) || 1);
     const available =
       width - (paneInfo.zoomed && width >= 350 ? 96 : 0);
-    const model = identity.modelShort;
-    const effort = identity.effortLabel || rawEffort;
+    const model = identity.orchestrated && available < 300 ? "Orch" : identity.modelShort;
+    const effort = identity.effortLabel;
     const waits = st === "working" && isWaiting(labels);
     const state = waits ? "Waiting" :
       { working: "Working", blocked: "Needs you", done: "Done", idle: "Idle" }[st] || (paneInfo.resumed ? "Live" : "Unknown");
@@ -137,19 +136,18 @@ export default class OrkPane extends View {
     const details = [
       fullAgentName,
       state,
-      [model, effort].filter(Boolean).join(" · "),
+      [identity.description || model, effort].filter(Boolean).join(" · "),
       repo,
       task,
     ]
       .filter(Boolean)
       .join("\n");
-    const harness = field("harness") || paneInfo.program?.key || sharedAgent?.harness || "";
     const reading = readPaneQuota(this, cx,
       telemetry,
       paneInfo.terminal,
       liveTerm,
       harness,
-      rawModel || model,
+      rawModel,
     );
     const isShowUsage = width >= 400;
     const taskWidth = width - (isShowUsage && reading?.label?.length > 20 ? 100 : 0);
@@ -212,13 +210,13 @@ export default class OrkPane extends View {
                   .child(this.isCopied ? "Copied" : displayName),
               ),
           )
-          .when(available >= 300 && Boolean(model || progIcon || effort), (el) =>
+          .when(identity.orchestrated || (available >= 300 && Boolean(model || progIcon || effort)), (el) =>
             el.child(
               h_flex()
                 .min_w(0)
                 .items_center()
                 .gap(6)
-                .tooltip([model, effort].filter(Boolean).join(" · "))
+                .tooltip([identity.description || model, effort].filter(Boolean).join(" · "))
                 .when(Boolean(progIcon), (inner) => inner.child(progIcon))
                 .when(Boolean(model), (inner) =>
                   inner.child(

@@ -206,6 +206,7 @@ export function extractSessionsFromStatus(statusData) {
     entries.push({
       kind: "session",
       session: id,
+      process: s.process,
       name,
       harness: cleanText(s.harness || "", 32),
       account: cleanText(s.account || s.home || "", 200),
@@ -278,11 +279,13 @@ export function buildTelemetrySnapshot(statusData, quotaAccounts = [], terminals
     const identity = parseAgentIdentity(peer.name, peer.model, peer.effort);
     const record = {
       session: peer.session,
+      process: statusFailed ? undefined : peer.process,
       runId: peer.runId ?? null,
       fullName: peer.name,
       task: peer.rawFocus,
       shortName: identity.shortName,
       harness: peer.harness,
+      model: peer.model,
       modelShort: identity.modelShort,
       effort: peer.effort,
       chosenEffort: peer.chosenEffort || "",
