@@ -4,7 +4,7 @@ import { layout, props, run, settings, shared, spaces, theme } from "herdr";
 import { PaneActions } from "./pane-actions.js";
 import { ampMonoFont } from "./shared/amp-palette.js";
 import { contextLine, navigationPanes, tabContext } from "./shared/navigation.js";
-import { measurePane } from "./shared/pane-details.js";
+import { locatePane, measurePane } from "./shared/pane-details.js";
 import { findNode } from "./shared/sidebar.js";
 
 export default class PaneTitle extends View {
@@ -41,6 +41,11 @@ export default class PaneTitle extends View {
       .bg(info.focused ? t.chrome : t.background).text_color(info.focused ? t.foreground : t.muted)
       .border_b_1().border_color(t.border)
       .on_size_change(({ width }) => measurePane(pane, width))
+      .on_window_mouse_move(({ bounds, pressed_button }) => {
+        if (!split || info.zoomed || pressed_button || !Number.isFinite(bounds?.x) || this.left === bounds.x) return;
+        this.left = bounds.x;
+        locatePane(pane, bounds.x);
+      })
       .on_hover((over, cx) => { this.hover = over; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
       .child(h_flex().flex_1().min_w(0).items_center().gap(8).tooltip(hint)
