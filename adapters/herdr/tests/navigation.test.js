@@ -330,3 +330,48 @@ for (const style of ["ork", "ork-amp"]) {
     }
   });
 }
+
+for (const style of ["ork", "ork-amp"]) {
+  test(style + " keeps adjacent columns aligned when two panes share the right column", async () => {
+    const group = [...panes, { ...panes[2], pane: "pd" }].map(p => ({ ...p, tab: "a" }));
+    const layout = JSON.parse(readFileSync(join(dir, "layouts", style + ".json"), "utf8"));
+    const props = { role: "details" };
+    const widths = { pa: 499, pb: 168, pc: 329, pd: 329 };
+    resetHerdrStubs({ ...world, props, layout, panes: group, shared: { "ork.paneWidths": widths } });
+    const footer = await mount(style + "-pane", props);
+    footer.render(cx).handlers.on_size_change({ width: 1004 }, cx);
+    const weights = () => footer.render(cx).childrenList.map(child => child.attrs.flex_grow);
+    assert.deepEqual(weights(), [501, 170, 165, 165]);
+    group.reverse();
+    assert.deepEqual(weights(), [165, 165, 170, 501]);
+    group[0].zoomed = true;
+    const { measurePane } = await import(join(dir, "mods", style + "-pane/shared/pane-details.js"));
+    measurePane("pd", 1002);
+    group[0].zoomed = false;
+    assert.deepEqual(weights(), [165, 165, 170, 501]);
+    group.splice(1, 1);
+    assert.deepEqual(weights(), [331, 170, 501]);
+    footer.close();
+  });
+}
+
+test("identical header widths use painted positions to locate the stacked pair", async () => {
+  const group = panes.map(p => ({ ...p, tab: "a" }));
+  const props = { role: "details" };
+  const layout = JSON.parse(readFileSync(join(dir, "layouts/ork-amp.json"), "utf8"));
+  const shared = { "ork.paneWidths": { pa: 600, pb: 600, pc: 600 } };
+  resetHerdrStubs({ ...world, props, layout, panes: group, shared, settings: { zoom: 1.5 }, layoutOptions: { pane_gaps: "8" } });
+  const footer = await mount("ork-amp-pane", props);
+  footer.render(cx).handlers.on_size_change({ width: 1218 }, cx);
+  const { locatePane } = await import(join(dir, "mods/ork-pane-title/shared/pane-details.js"));
+  const weights = () => footer.render(cx).childrenList.map(child => child.attrs.flex_grow);
+  locatePane("pa", 150);
+  locatePane("pb", 765);
+  locatePane("pc", 765);
+  assert.deepEqual(weights(), [402, 197, 197]);
+  locatePane("pb", 150);
+  assert.deepEqual(weights(), [197, 197, 402]);
+  footer.render(cx).handlers.on_size_change({ width: 1833 }, cx);
+  assert.deepEqual(weights(), [402, 402, 402]);
+  footer.close();
+});

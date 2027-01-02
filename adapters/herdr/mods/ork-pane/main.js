@@ -62,7 +62,7 @@ export default class OrkPane extends View {
   }
 
   render(cx) {
-    if (this.details) return renderDetails(this.details, OrkPane, cx);
+    if (this.details) return renderDetails(this, OrkPane, cx);
     const paneId = this.paneId || props()?.pane;
     const allPanes = panes();
     const source = allPanes.find((item) => item.pane === paneId);

@@ -299,7 +299,7 @@ export default class AmpPane extends View {
   }
 
   render(cx) {
-    if (this.details) return renderDetails(this.details, AmpPane, cx);
+    if (this.details) return renderDetails(this, AmpPane, cx);
     if (!checking() && herdrWindow()?.visible && !this.sampler) {
       this.startSampler(cx);
     }
