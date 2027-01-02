@@ -9,6 +9,7 @@ mod event;
 mod file;
 mod hooks;
 mod installation;
+mod jev;
 mod json;
 mod kiro;
 mod models;

@@ -203,3 +203,20 @@ pub(super) fn misplaced(
     let right = ork_worktree::misplaced(commands, directory, home)?;
     Some(texts::misplaced(&right, &environment.program))
 }
+
+pub(super) fn prompt_hint(
+    event: &SessionEvent,
+    environment: &Environment,
+    deadline: std::time::Instant,
+) -> Option<String> {
+    let (variable, value) = environment.jev_bus.as_ref()?;
+    if quiet_notice(environment, false).is_some() {
+        return None;
+    }
+    event.jev_hint(
+        Path::new("/usr/bin/secret-tool"),
+        Path::new("/usr/bin/curl"),
+        (variable, value),
+        deadline,
+    )
+}

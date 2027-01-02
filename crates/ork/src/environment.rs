@@ -33,6 +33,7 @@ pub(crate) struct Environment {
     /// Where Kiro has a marker for each running turn. Its hooks are told.
     pub(crate) kiro_turns: Option<PathBuf>,
     openrouter_key: Option<String>,
+    pub(crate) jev_bus: Option<(&'static str, OsString)>,
     pub(crate) path: OsString,
     pub(crate) temporary: PathBuf,
     /// This binary.
@@ -116,17 +117,7 @@ impl Environment {
         let is_hook = args.iter().any(|argument| argument == "hook");
         let is_kiro_hook = is_hook && args.iter().any(|argument| argument == "kiro");
         let parent = parent_id();
-        let herdr = match (
-            text(ork_herdr::TERMINAL_VARIABLE),
-            directory(ork_herdr::SOCKET_VARIABLE),
-        ) {
-            (Some(terminal), Some(socket)) => Some(ork_herdr::Context {
-                terminal,
-                socket,
-                process_session: session_leader(parent),
-            }),
-            _ => None,
-        };
+        let herdr = herdr_context(text, directory, parent);
         Self {
             program: Path::new(&program)
                 .file_name()
@@ -157,6 +148,7 @@ impl Environment {
                 .map(|base| base.join("opencode")),
             kiro_home: directory("KIRO_HOME"),
             kiro_turns: directory("KIRO_TURN_MARKER_DIR"),
+            jev_bus: jev_bus(text, directory),
             openrouter_key: text("OPENROUTER_API_KEY"),
             path: std::env::var_os("PATH").unwrap_or_default(),
             temporary: std::env::temp_dir(),
@@ -378,4 +370,32 @@ fn session_leader(parent: u32) -> Option<u32> {
     let pid = i32::try_from(parent).ok().and_then(Pid::from_raw);
     let leader = getsid(pid).or_else(|_| getsid(None)).ok()?;
     u32::try_from(leader.as_raw_nonzero().get()).ok()
+}
+
+fn herdr_context(
+    text: impl Fn(&'static str) -> Option<String>,
+    directory: impl Fn(&'static str) -> Option<PathBuf>,
+    parent: u32,
+) -> Option<ork_herdr::Context> {
+    Some(ork_herdr::Context {
+        terminal: text(ork_herdr::TERMINAL_VARIABLE)?,
+        socket: directory(ork_herdr::SOCKET_VARIABLE)?,
+        process_session: session_leader(parent),
+    })
+}
+
+fn jev_bus(
+    text: impl Fn(&'static str) -> Option<String>,
+    directory: impl Fn(&'static str) -> Option<PathBuf>,
+) -> Option<(&'static str, OsString)> {
+    if text("ORK_JEV").as_deref() != Some("marked") {
+        return None;
+    }
+    if let Some(address) = text("DBUS_SESSION_BUS_ADDRESS") {
+        return (address.starts_with("unix:") && !address.contains(';'))
+            .then(|| ("DBUS_SESSION_BUS_ADDRESS", address.into()));
+    }
+    let runtime = directory("XDG_RUNTIME_DIR")?;
+    (runtime.is_absolute() && runtime.join("bus").symlink_metadata().is_ok())
+        .then(|| ("XDG_RUNTIME_DIR", runtime.into_os_string()))
 }

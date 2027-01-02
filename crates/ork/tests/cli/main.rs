@@ -15,6 +15,7 @@ mod harness;
 mod help;
 mod herdr;
 mod hook;
+mod jev;
 mod kiro;
 mod mail;
 mod mcp;

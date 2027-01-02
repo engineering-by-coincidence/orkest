@@ -62,6 +62,7 @@ pub struct SessionEvent {
     pub phase: Phase,
     /// An explicit title reported by Claude Code at prompt submission.
     pub session_title: Option<String>,
+    pub(crate) marked_prompt: Option<String>,
     /// What the agent of the session said last, where the end of a turn tells that.
     pub last_message: Option<String>,
     /// Why its turn failed, where the event tells that.
@@ -241,6 +242,13 @@ impl Harness {
             id: id.to_owned(),
             agent: sub_agent.unwrap_or(id).to_owned(),
             agent_kind: self.agent_kind(event).filter(|_| !is_own),
+            marked_prompt: match (self, event_name) {
+                (Self::Codex | Self::ClaudeCode, PROMPT) if is_own => text(event, "/prompt")
+                    .and_then(|s| s.strip_prefix("jev: "))
+                    .filter(|s| s.len() <= 1500 && !s.trim().is_empty())
+                    .map(str::to_owned),
+                _ => None,
+            },
             session_title: match (self, event_name) {
                 (Self::ClaudeCode, PROMPT) => non_empty(event, "/session_title").map(str::to_owned),
                 _ => None,
